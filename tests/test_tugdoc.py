@@ -11,6 +11,13 @@ def read(name):
 
 
 class TugDocTests(unittest.TestCase):
+    def test_wrong_zone_name_is_an_error(self):
+        errs, warns = T.lint(["[N x]", "Run to [G21.8,56.9Stormwind]"])
+        self.assertTrue(any("Stormwind City" in e for e in errs), errs)
+        errs, warns = T.lint(["[N x]", "Run to [G21.8,56.9Stormwind City]", "Go [G1,2Zorkland]"])
+        self.assertEqual(errs, [])
+        self.assertTrue(any("Zorkland" in w for w in warns))
+
     def test_roundtrip_is_lossless_and_keeps_line_endings(self):
         for f in glob.glob(FIX + "/*.lua"):
             with open(f, newline="", encoding="utf-8") as fh:

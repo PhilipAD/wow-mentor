@@ -49,6 +49,15 @@ def header_counts(lines):
     return c
 
 
+# Zone names Guidelime accepts in [G x,y Zone] (as used across the pack). A wrong name stops the whole guide from parsing in game.
+ZONES = ("Alterac Mountains|Arathi Highlands|Ashenvale|Azshara|Badlands|Blasted Lands|Burning Steppes|Darkshore|Darnassus|Deadwind Pass|Desolace|Dun Morogh|"
+         "Durotar|Duskwood|Dustwallow Marsh|Eastern Plaguelands|Elwynn Forest|Felwood|Feralas|Hillsbrad Foothills|Ironforge|Loch Modan|Moonglade|Mulgore|"
+         "Orgrimmar|Redridge Mountains|Riverglades|Searing Gorge|Silithus|Silverpine Forest|Stonetalon Mountains|Stormwind City|Stranglethorn Vale|"
+         "Swamp of Sorrows|Tanaris|Teldrassil|The Barrens|The Hinterlands|Thousand Needles|Thunder Bluff|Tirisfal Glades|Undercity|Un'Goro Crater|"
+         "Western Plaguelands|Westfall|Wetlands|Winterspring|Zephras Isle").split("|")
+ZONE_TAG = re.compile(r"\[G ?[\d.]+ ?, ?[\d.]+ ?([^\]\[]+?)\]")
+
+
 def lint(lines, base=None):
     """base = header counts of the file before the edit: a file may keep an odd header count it already had, but not gain one."""
     errs, warns = [], []
@@ -62,6 +71,14 @@ def lint(lines, base=None):
             errs.append("line %d: %d characters (limit %d)" % (i, len(line), MAX_LINE))
         if "\r" in line or "\n" in line:
             errs.append("line %d: stray newline" % i)
+        for zone in ZONE_TAG.findall(line):
+            zone = zone.split("[")[0].strip()
+            if zone and zone not in ZONES:
+                near = [z for z in ZONES if z.startswith(zone) or zone.startswith(z) or z.replace("The ", "") == zone]
+                if near:
+                    errs.append("line %d: zone %r is not a Guidelime zone name, use %r (a wrong name stops the whole guide from loading)" % (i, zone, near[0]))
+                else:
+                    warns.append("line %d: zone %r is not in the known zone list (check the spelling)" % (i, zone))
         for tag in re.findall(r"\[([A-Z]{1,3})(?=[^A-Za-z]|\])", line):
             if tag not in KNOWN_TAGS:
                 warns.append("line %d: tag [%s...] is not used anywhere in the pack (typo?)" % (i, tag))
