@@ -1,5 +1,7 @@
 # Changelog
 
+- Error guard: the addon reports Lua errors and Guidelime guide parse errors as `addon_error` events; `wowui guard --watch` (a launchd service) records them as incidents (`wowui incidents`), undoes a guide edit that made a guide fail to parse, and restarts dead services. The tug linter now rejects a wrong zone name in `[G x,y Zone]`.
+
 - Mentor chat tab: Mentor chat lines now go to their own chat tab named "Mentor" (made once, out of combat; right-click the tab to move it to its own window). `/wfui mentortab off` returns them to the main window.
 
 - `wowui points`: reads your talent ranks from the feed and shows the next talent points (Wrack path, with the 20 and 30 point gates) and the next Legacy point on the `points` overlay panel; `--watch` keeps it current. Legacy points are not visible to addons, so their state is a small file set with `--legacy-free` and `--legacy-spent`.

@@ -1062,9 +1062,53 @@ function C.tick()
 	if C.state and C.state.tick then part("state", C.state.tick, now) end
 end
 
+---------------------------------------------------------------- error watch
+-- Every Lua error (from any addon) and every Guidelime guide parse error becomes an "addon_error" event, so the mentor sees it the
+-- moment it happens and can fix the guide or the code. The same text is reported once per 5 minutes and at most 30 times a session.
+local errSeen, errCount = {}, 0
+local GUIDE_ERR = { "Parsing guide", "zone not found", "guide could not be parsed", "Guidelime error" }
+function C.reportError(source, text)
+	text = U.str(text)
+	if not text or text == "" then return end
+	text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("\n", " | ")
+	local key = text:sub(1, 120)
+	local now = U.now()
+	if errCount >= 30 or (errSeen[key] and now - errSeen[key] < 300) then return end
+	errSeen[key] = now
+	errCount = errCount + 1
+	C.event("addon_error", { source = source, text = text:sub(1, 300) })
+end
+function C.hookErrors()
+	if S.errorsHooked then return end
+	S.errorsHooked = true
+	pcall(function()
+		local old = geterrorhandler and geterrorhandler()
+		if seterrorhandler and old then
+			seterrorhandler(function(msg)
+				pcall(C.reportError, "lua", msg)
+				return old(msg)
+			end)
+		end
+	end)
+	local frames = { ChatFrame1, ChatFrame2, ChatFrame3, ChatFrame4, ChatFrame5, ChatFrame6, ChatFrame7 }
+	for i = 1, 7 do
+		local f = frames[i]
+		if f and hooksecurefunc then
+			pcall(hooksecurefunc, f, "AddMessage", function(_, msg)
+				local m = U.str(msg)
+				if not m then return end
+				for _, pat in ipairs(GUIDE_ERR) do
+					if m:find(pat, 1, true) then pcall(C.reportError, "guidelime", m); return end
+				end
+			end)
+		end
+	end
+end
+
 function C.start()
 	if S.started then return end
 	S.started = true
+	C.hookErrors()
 	S.startedAt = U.now()
 	if not S.quests.scanned then part("quests", C.scanQuests) end
 	C_Timer.NewTicker(1, C.tick)

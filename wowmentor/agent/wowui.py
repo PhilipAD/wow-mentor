@@ -828,6 +828,81 @@ def cmd_points(a):
         time.sleep(a.every)
 
 
+def _self(a_args):
+    import subprocess
+    r = subprocess.run([sys.argv[0]] + list(a_args), capture_output=True, text=True, timeout=120)
+    return r.stdout
+
+
+def cmd_incidents(a):
+    from . import guard as G
+    since = time.time() - a.hours * 3600 if a.hours else 0
+    print(json.dumps({"ok": True, "incidents": G.read_incidents(since, a.limit)}))
+
+
+def guard_once(a, G, state):
+    """One pass: new addon_error events, dead services. Returns the incidents written."""
+    out = []
+    res = get_ok(a, events_route(argparse.Namespace(types="addon_error", limit=50, wait=None), state.get("since")))
+    state["since"] = res.get("next", state.get("since"))
+    for e in res.get("events", []):
+        d = e.get("data") or {}
+        text = d.get("text") or ""
+        action = ""
+        title = G.guide_title_from_error(text)
+        if title and d.get("source") == "guidelime":
+            cands = []
+            for path in G.find_guides(_self(["tug", "list"]), title):
+                try:
+                    vs = json.loads(_self(["tug", "history", path])).get("versions", [])
+                except ValueError:
+                    continue
+                cands.append((path, G.newest_edit(vs)))
+            try:
+                last = json.loads(_self(["tug", "status"])).get("reload", {}).get("last_edit_id")
+            except ValueError:
+                last = None
+            pick = G.pick_revert(cands, last)
+            hour = [t for t in state.setdefault("reverts", []) if time.time() - t < 3600]
+            state["reverts"] = hour
+            if pick and len(hour) < G.MAX_REVERTS_PER_HOUR:
+                r = _self(["tug", "restore", pick[0], str(pick[1]), "--note", "guard: guide failed to parse after edit %d, undone" % pick[1]])
+                hour.append(time.time())
+                action = "undid edit %d on %s" % (pick[1], pick[0])
+                send(base_url(a), {"op": "coach", "text": "A guide error was caught (%s). I undid my last edit to %s: reload to apply." % (text[:80], pick[0].split("/")[-1]), "chat": False, "toast": False}, None)
+            else:
+                action = "no safe automatic fix; the mentor will look at it"
+        else:
+            action = "recorded"
+        out.append(G.incident("addon_error", text, action, {"source": d.get("source"), "eid": e.get("eid")}))
+    # services
+    if sys.platform == "darwin":
+        import subprocess
+        txt = subprocess.run(["launchctl", "list"], capture_output=True, text=True).stdout
+        for label in G.dead_services(txt):
+            subprocess.run(["launchctl", "kickstart", "-k", "gui/%d/%s" % (os.getuid(), label)], capture_output=True)
+            out.append(G.incident("service_down", label, "restarted"))
+    return out
+
+
+def cmd_guard(a):
+    from . import guard as G
+    state = {"since": None}
+    if state["since"] is None:
+        state["since"] = get_ok(a, "events?limit=1")["last_eid"]
+    while True:
+        try:
+            for r in guard_once(a, G, state):
+                print(json.dumps(r), flush=True)
+        except SystemExit:
+            pass
+        except Exception as e:
+            print(json.dumps({"guard_error": type(e).__name__}), flush=True)
+        if not a.watch:
+            return
+        time.sleep(a.every)
+
+
 def cmd_verdict(a):
     if a.clear:
         run(a, {"op": "verdict", "clear": True})
@@ -1908,6 +1983,8 @@ def main():
     p = add("points", cmd_points, "what to spend the next talent point and Legacy point on (--panel updates the `points` overlay panel, --watch repeats)")
     p.add_argument("--panel", action="store_true"); p.add_argument("--watch", action="store_true"); p.add_argument("--every", type=float, default=45.0)
     p.add_argument("--legacy-free", type=int, help="Legacy points you have free (the game does not report them to addons)"); p.add_argument("--legacy-spent", action="append", help="'Perk=rank', repeatable")
+    p = add("guard", cmd_guard, "watch for game errors (Lua, Guidelime parse) and dead services: undo a broken guide edit, restart services, write incidents"); p.add_argument("--watch", action="store_true"); p.add_argument("--every", type=float, default=20.0)
+    p = add("incidents", cmd_incidents, "what the guard caught and did (read this at the start of a session)"); p.add_argument("--hours", type=float, default=0); p.add_argument("--limit", type=int, default=50)
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")
