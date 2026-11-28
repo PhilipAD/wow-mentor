@@ -713,6 +713,10 @@ def combat_write(C, fights, path_latest, path_hist, new):
             fh.write(json.dumps({k: f[k] for k in ("start", "seconds", "kind", "dps", "damage", "active_pct", "dot_uptime", "taken", "deaths", "kills")}) + "\n")
 
 
+def no_source(t):
+    return re.sub(r"\s*\((?:Wowhead|wowfdb|wowcamp|Blizzard|Warcraft)[^\n]*\)$", "", t or "")
+
+
 def combat_panel_ops(C, fights):
     """Text-only updates for the `fights` panel (created once, then only its text changes, so wherever the player puts it stays)."""
     def line(f):
@@ -726,15 +730,18 @@ def combat_panel_ops(C, fights):
     avg = ", ".join("%s %d" % (k.replace("pack", "pack "), round(sum(v) / len(v))) for k, v in sorted(by.items())) or "none yet"
     ops = [{"op": "child", "panel": "fights", "component": {"id": "last", "type": "text", "text": ("Last: " + " | ".join(line(f) for f in last[:2])) if last else "No fights logged yet. Fight something with /combatlog on."}},
            {"op": "child", "panel": "fights", "component": {"id": "avg", "type": "text", "muted": True, "text": "Average DPS: " + avg}},
-           {"op": "child", "panel": "fights", "component": {"id": "tip", "type": "text", "text": ("Fix: " + tips[0]) if tips else "Clean so far. Keep DoTs up and queue the next spell early."}}]
+           {"op": "child", "panel": "fights", "component": {"id": "tip", "type": "text", "text": ("Fix: " + no_source(tips[0])) if tips else "Clean so far. Keep DoTs up and queue the next spell early."}}]
     from . import combatknow as K
     refs = [t for t in tips[1:] if t.endswith(")") and any(v in t for v in K.SOURCES.values())]
     if not refs and fights:
         mt = K.matchup_tip(K.class_from_spells(fights[-1].get("enemy_spells", []))) if fights[-1]["kind"] == "pvp" else None
         kt = K.BY_KIND.get(fights[-1]["kind"])
         refs = [mt] if mt else ["%s (%s)" % (kt[0][0], K.SOURCES[kt[0][1]])] if kt else []
-    ops.append({"op": "child", "panel": "fights", "component": {"id": "ref", "type": "text", "muted": True,
-                "text": ((refs[0][:170] + "...") if refs and len(refs[0]) > 170 else (refs[0] if refs else "Reference: Wowhead Forever guides, ForeverDB, Blizzard hotfixes")) + " Data from %s." % K.UPDATED}})
+    if refs:
+        txt = no_source(refs[0])      # the panel gives the advice, not where it came from
+        ops.append({"op": "child", "panel": "fights", "component": {"id": "ref", "type": "text", "muted": True, "text": txt[:190]}})
+    else:
+        ops.append({"op": "remove", "panel": "fights", "child": "ref"})
     return ops
 
 
@@ -771,7 +778,7 @@ def combat_watch(a, C):
                 seen, first = len(fights), False
             for f in fights[seen:]:
                 tips = C.advice([f])
-                line = "%s %ds: %d DPS%s%s" % (f["kind"], f["seconds"], f["dps"], " | " + tips[0] if tips else " | clean", " | died" if f["deaths"] else "")
+                line = "%s %ds: %d DPS%s%s" % (f["kind"], f["seconds"], f["dps"], " | " + no_source(tips[0]) if tips else " | clean", " | died" if f["deaths"] else "")
                 print(line, flush=True)
                 if a.coach and f["seconds"] >= 6:
                     send(base_url(a), {"op": "coach", "text": line[:200], "chat": False, "toast": False}, None)
