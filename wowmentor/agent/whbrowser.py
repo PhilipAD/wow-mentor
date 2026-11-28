@@ -367,7 +367,7 @@ def extract(html):
         tm = re.search(r"[\"']?template[\"']?\s*:\s*[\"']([\w-]+)[\"']", body)
         if isinstance(data, list):
             out["listviews"].append({"id": idm.group(1) if idm else None, "template": tm.group(1) if tm else None, "count": len(data), "rows": data})
-    for m in re.finditer(r"\bg_([a-z_]+)\[(\d+)\]\s*=\s*\{", html):
+    for m in re.finditer(r"\bg_([a-z_]+)\[(\d+)\]\s*[=,]\s*\{", html):       # `g_quests[1] = {...}` and `$.extend(g_quests[1], {...})`
         end = _balanced(html, m.end() - 1)
         obj = _loads(html[m.end() - 1:end]) if end else None
         if isinstance(obj, dict):

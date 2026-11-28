@@ -8,6 +8,8 @@ GOOD = """<html><head><title>Quests in Wetlands - Forever - Wowhead</title></hea
 <script>
 new Listview({template: 'quest', id: 'quests', name: 'Quests', data: [{id:101,name:"Young Crocolisk Skins",level:22},{id:102,name:'It\\'s "Fine"',level:23,},]});
 g_quests[101] = {name_enus: "Young Crocolisk Skins", reqlevel: 18};
+$.extend(g_quests[95646], {"category":16732,"id":95646,"level":31,"name":"Horrors in the Highland","reqlevel":24,"xp":3150});
+new Mapper({"parent":"x","objectives":{"11":{"zone":"Wetlands","levels":[[{"type":1,"point":"start","name":"Rethiel","coord":[56.2,40.4]}]]}}});
 WH.Gatherer.addData(3, 1795560267, {"5": {"name_enus": "Wrack"}});
 new ShowOnMap({zone: 33, alliancequests: [{name: "Pix", coords: [[28.4, 75.8]]}]});
 </script>""" + "x" * 31000 + "</body></html>"
@@ -130,9 +132,11 @@ class WhBrowserTests(unittest.TestCase):
         lv = x["listviews"][0]
         self.assertEqual((lv["id"], lv["template"], lv["count"]), ("quests", "quest", 2))
         self.assertEqual(lv["rows"][0]["name"], "Young Crocolisk Skins")
-        self.assertEqual(x["entities"], [{"type": "quests", "id": 101, "data": {"name_enus": "Young Crocolisk Skins", "reqlevel": 18}}])
+        self.assertEqual([(e["id"], e["data"].get("reqlevel")) for e in x["entities"]], [(101, 18), (95646, 24)], "both `= {` and `, {` forms")
+        self.assertEqual(x["entities"][1]["data"]["name"], "Horrors in the Highland")
+        self.assertEqual(x["maps"][0]["objectives"]["11"]["levels"][0][0]["coord"], [56.2, 40.4])
         self.assertEqual(x["gatherer"][0]["data"]["5"]["name_enus"], "Wrack")
-        self.assertEqual(x["maps"][0]["zone"], 33)
+        self.assertEqual(x["maps"][1]["zone"], 33, "maps come in page order")
         self.assertEqual(B.extract("<html>nothing</html>")["listviews"], [])
 
     def test_paths_are_restricted(self):
