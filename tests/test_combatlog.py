@@ -7,7 +7,7 @@ MF, HF = "0x511", "0x10a48"
 
 
 def adv(info, power=800, maxp=1000, cost=0, hp=500, maxhp=1000):
-    return "%s,0000,%d,%d,0,0,0,0,0,%d,%d,%d,0,0,0,0,40" % (info, hp, maxhp, power, maxp, cost)
+    return "%s,0000,%d,%d,0,0,0,0,0,0,0,%d,%d,%d,0,0,0,0,40" % (info, hp, maxhp, power, maxp, cost)
 
 
 def line(sec, ms, body):
@@ -31,7 +31,7 @@ def fight(guid, name, start, n=6):
 
 class CombatLogTests(unittest.TestCase):
     def test_fight_summary(self):
-        L = ["11/28 20:00:00.000-5  COMBAT_LOG_VERSION,20,ADVANCED_LOG_ENABLED,1,BUILD_VERSION,1.15.0"]
+        L = ["11/28 20:00:00.000-5  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.15.0"]
         L += fight("Creature-0-1-2-3-100-0001", "Murloc", 10) + fight("Player-9-ZZZ", "Rogue", 40)
         r = C.analyse(L, year=2026)
         self.assertEqual(r["me"], ME)
@@ -74,6 +74,19 @@ class CombatLogTests(unittest.TestCase):
         self.assertEqual({s["targets"] for s in rot["scenarios"]}, {1, 2, 3, 4})
         self.assertIsInstance(C.advice(res["fights"], rot), list)
         self.assertFalse(C.rotation([])["ok"])
+
+    def test_real_client_format(self):
+        """Forever 1.60.1: 4-digit fraction, 4-digit year, advanced block of 19 fields although ADVANCED_LOG_ENABLED is 0, DAMAGE_SHIELD has a spell."""
+        me = "Player-6946-0120B1B3"
+        a = ",".join([me, "0000000000000000", "498", "629", "71", "0", "861", "0", "0", "0", "1", "0", "0", "0", "-9161.16", "-2787.82", "1433", "0.17", "20"])
+        L = ['11/28/2026 22:01:42.3220  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1,PROJECT_ID,18',
+             '11/28/2026 22:08:21.7820  SPELL_CAST_SUCCESS,%s,"Doom",0x511,0x80000000,Creature-0-1-2-3-5-0001,"Tarantula",0x10a48,0x80000000,686,"Shadow Bolt",0x20,%s' % (me, a),
+             '11/28/2026 22:08:21.9820  SPELL_DAMAGE,%s,"Doom",0x511,0x80000000,Creature-0-1-2-3-5-0001,"Tarantula",0x10a48,0x80000000,686,"Shadow Bolt",0x20,%s,79,79,-1,32,0,0,0,nil,nil,nil' % (me, a),
+             '11/28/2026 22:08:21.9820  SPELL_DAMAGE_LANDED,%s,"Doom",0x511,0x80000000,Creature-0-1-2-3-5-0001,"Tarantula",0x10a48,0x80000000,686,"Shadow Bolt",0x20,%s,79,79,-1,32,0,0,0,nil,nil,nil' % (me, a),
+             '11/28/2026 22:08:23.7880  DAMAGE_SHIELD,%s,"Doom",0x511,0x80000000,Creature-0-1-2-3-5-0001,"Tarantula",0x10a48,0x80000000,8316,"Fire Shield",0x4,%s,7,7,-1,4,0,0,0,nil,nil,nil' % (me, a)]
+        f = C.analyse(L)["fights"][0]
+        self.assertEqual(f["damage"], 86, "the _LANDED twin is not counted twice")
+        self.assertEqual({s["spell"] for s in f["spells"]}, {"Shadow Bolt", "Fire Shield"})
 
     def test_bad_lines_are_ignored(self):
         r = C.analyse(["", "garbage", "11/28 99:99:99.000-5  X,1", "11/28 20:00:00.000-5  SPELL_DAMAGE,1"], year=2026)

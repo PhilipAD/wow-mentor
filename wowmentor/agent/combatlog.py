@@ -11,6 +11,7 @@ cannot be modelled; `rotation()` says which ones are missing. Wowhead tooltip nu
 import glob, json, os, re, statistics, time
 from datetime import datetime
 
+CHANNELS = ("Drain", "Wrack", "Hellfire", "Rain of Fire", "Health Funnel", "Shoot")
 GAP = 6.0            # seconds without combat activity that end a fight
 GCD = 1.5
 HOSTILE = 0x40
@@ -56,34 +57,35 @@ def parse_line(line, year=None):
     mo, d, y, h, mi, s, ms, rest = m.groups()
     yr = int(y) if y and int(y) > 99 else (2000 + int(y) if y else (year or datetime.now().year))
     try:
-        t = datetime(yr, int(mo), int(d), int(h), int(mi), int(s)).timestamp() + int(ms) / 1000.0
+        t = datetime(yr, int(mo), int(d), int(h), int(mi), int(s)).timestamp() + float("0." + ms)
     except ValueError:
         return None
     f = split_csv(rest)
     return {"t": t, "ev": f[0], "f": f[1:]}
 
 
-def decode(rec, adv=True):
+def decode(rec, adv=True, alen=19):
     """Name the fields of one event. Returns dict or None for events we ignore."""
     ev, f = rec["ev"], rec["f"]
     if ev.startswith(("COMBAT_LOG_VERSION", "ENCOUNTER_", "ZONE_CHANGE", "MAP_CHANGE")) or len(f) < 8:
         return {"t": rec["t"], "ev": ev, "raw": f} if ev.startswith("ENCOUNTER_") else None
     o = {"t": rec["t"], "ev": ev, "sg": f[0], "sn": f[1], "sf": flags(f[2]), "dg": f[4], "dn": f[5], "df": flags(f[6])}
     i = 8
-    if ev.startswith(("SPELL", "RANGE")):
+    if ev.startswith(("SPELL", "RANGE", "DAMAGE_SHIELD")):
         if len(f) < 11:
             return None
         o["sid"], o["spell"], o["school"] = f[8], f[9], f[10]
         i = 11
-    has_adv = adv and (ev in ("SPELL_CAST_SUCCESS", "SWING_DAMAGE") or ev.endswith(("_DAMAGE", "_HEAL", "_ENERGIZE")) and not ev.endswith("MISSED"))
+    has_adv = ev in ("SPELL_CAST_SUCCESS", "SWING_DAMAGE") or (ev.endswith(("_DAMAGE", "_HEAL", "_ENERGIZE")) and not ev.endswith(("MISSED", "_LANDED")))
     if ev.startswith("SPELL_AURA") or ev in ("SPELL_CAST_START", "SPELL_CAST_FAILED"):
         has_adv = False
-    if has_adv and len(f) >= i + 17:
-        a = f[i:i + 17]
+    # the block is recognised by its shape (two GUIDs), not by the ADVANCED_LOG_ENABLED flag, which the Forever client sets to 0 while still writing it
+    if has_adv and len(f) >= i + alen and "-" in f[i] and (f[i + 1].startswith("0000") or "-" in f[i + 1]):
+        a = f[i:i + alen]
         o["info"] = a[0]
         o["hp"], o["maxhp"] = fnum(a[2]), fnum(a[3])
-        o["ptype"], o["power"], o["maxpower"], o["cost"] = a[8], fnum(a[9]), fnum(a[10]), fnum(a[11])
-        i += 17
+        o["ptype"], o["power"], o["maxpower"], o["cost"] = a[alen - 9], fnum(a[alen - 8]), fnum(a[alen - 7]), fnum(a[alen - 6])
+        i += alen
     if ev in DAMAGE or ev.endswith("_DAMAGE"):
         if len(f) > i:
             o["amount"] = fnum(f[i])
@@ -110,16 +112,19 @@ def spell_row(fight, name, sid):
 
 def analyse(lines, me=None, year=None):
     """Parse an iterable of log lines -> {"me": guid, "name": str, "fights": [...]}"""
-    adv = True
+    adv, alen = True, 19
     recs = []
     for ln in lines:
-        if ln.startswith("COMBAT_LOG_VERSION") or " COMBAT_LOG_VERSION" in ln[:40]:
-            adv = "ADVANCED_LOG_ENABLED,0" not in ln
+        if "COMBAT_LOG_VERSION" in ln[:48]:
+            mv = re.search(r"COMBAT_LOG_VERSION,(\d+)", ln)
+            alen = 19 if mv and int(mv.group(1)) >= 22 else 17
             continue
         r = parse_line(ln, year)
         if not r:
             continue
-        d = decode(r, adv)
+        if r["ev"].endswith("_LANDED"):
+            continue
+        d = decode(r, adv, alen)
         if d:
             recs.append(d)
     myguid, myname = me, None
@@ -289,14 +294,17 @@ def summary(fg):
 
 
 # ---------------------------------------------------------------- the rotation model
-def spell_book(fights, extra=None):
+def spell_book(fights, extra=None, aoe_out=None):
     """Per-spell measured numbers across the given fights (sums over fights so one outlier does not rule)."""
     agg = {}
     for f in fights:
         for s in f["spells"]:
             if s["spell"].startswith("Pet: "):
                 continue
-            a = agg.setdefault(s["spell"], {"casts": 0, "direct": 0.0, "periodic": 0.0, "ticks": 0, "apps": 0, "cast_time": [], "cost": [], "dot_len": []})
+            a = agg.setdefault(s["spell"], {"hits": 0, "tpa": [], "casts": 0, "direct": 0.0, "periodic": 0.0, "ticks": 0, "apps": 0, "cast_time": [], "cost": [], "dot_len": []})
+            a["hits"] += s["hits"]
+            if s["apps"] and s["ticks"]:
+                a["tpa"].append(s["ticks"] / s["apps"])
             a["casts"] += s["casts"]; a["direct"] += s["direct"]; a["periodic"] += s["periodic"]; a["ticks"] += s["ticks"]; a["apps"] += s["apps"]
             if s["cast_time"]:
                 a["cast_time"].append(s["cast_time"])
@@ -304,11 +312,14 @@ def spell_book(fights, extra=None):
                 a["cost"].append(s["cost"])
             if s["dot_len"]:
                 a["dot_len"].append(s["dot_len"])
-    book = {}
+    book, aoe = {}, []
     for name, a in agg.items():
         n = max(a["casts"], a["apps"], 1)
         if a["ticks"] and (a["apps"] or a["casts"]):
             kind = "dot"
+        elif a["direct"] > 0 and a["casts"] and a["hits"] / a["casts"] >= 2.5 and not a["cast_time"]:
+            aoe.append(name)
+            continue
         elif a["direct"] > 0 and a["casts"]:
             kind = "direct"
         elif a["ticks"] and a["casts"]:
@@ -322,8 +333,8 @@ def spell_book(fights, extra=None):
             sp.update(cast=round(per * 1.0, 2), direct=a["periodic"] / a["casts"], channel=True)
             sp["kind"] = "direct"
         if kind == "dot":
-            sp["dur"] = statistics.median(a["dot_len"]) if a["dot_len"] else 0.0
-            sp["ticks"] = a["ticks"] / max(a["apps"], a["casts"], 1)
+            sp["dur"] = max(a["dot_len"]) if a["dot_len"] else 0.0       # the longest seen is the full length; shorter ones were cut off by a death
+            sp["ticks"] = max(a["tpa"]) if a["tpa"] else a["ticks"] / max(a["apps"], a["casts"], 1)
             sp["tick_dmg"] = a["periodic"] / max(a["ticks"], 1)
             sp["direct"] = a["direct"] / max(a["casts"], 1)
             if not sp["dur"]:
@@ -334,6 +345,8 @@ def spell_book(fights, extra=None):
             book[name] = sp
     for k, v in (extra or {}).items():
         book[k] = v
+    if aoe_out is not None:
+        aoe_out.extend(aoe)
     return book
 
 
@@ -403,7 +416,8 @@ def simulate(book, policy, seconds, targets, mana=None, refresh_at=0.0):
 
 def rotation(fights, extra=None, mana=None):
     """Compare policies for 1 to 4 targets over several fight lengths, using the numbers measured in `fights`."""
-    book = spell_book(fights, extra)
+    aoe = []
+    book = spell_book(fights, extra, aoe)
     if not book:
         return {"ok": False, "errors": ["no damaging casts found in these fights (log more fights, with /combatlog on)"], "book": {}}
     out = {"ok": True, "spells": {k: {kk: round(vv, 2) if isinstance(vv, float) else vv for kk, vv in v.items()} for k, v in book.items()}, "scenarios": []}
@@ -420,7 +434,8 @@ def rotation(fights, extra=None, mana=None):
                 best = max(rows, key=lambda r: r["dps"])
                 out["scenarios"].append({"targets": n, "seconds": secs, "best": best["policy"], "refresh_early": best["refresh_early"],
                                          "best_dps": best["dps"], "table": rows})
-    out["missing"] = sorted(set(s["spell"] for f in fights for s in f["spells"] if s["casts"] and s["spell"] not in book and not s["spell"].startswith("Pet: ")))
+    out["aoe"] = sorted(aoe)
+    out["missing"] = sorted(set(s["spell"] for f in fights for s in f["spells"] if s["casts"] and s["spell"] not in book and s["spell"] not in aoe and not s["spell"].startswith("Pet: ")))
     return out
 
 
@@ -434,7 +449,7 @@ def advice(fights, rot=None, mana=None):
         by.setdefault(f["kind"], []).append(f)
     for f in fights[-6:]:
         for sp, u in f["dot_uptime"].items():
-            if u < 0.85 and f["seconds"] >= 12:
+            if u < 0.85 and f["seconds"] >= 12 and not sp.startswith(CHANNELS):
                 tips.append("%s uptime was %d%% in a %ds %s fight: refresh it just before it ends." % (sp, round(u * 100), f["seconds"], f["kind"]))
         if f["active_pct"] < 85 and f["seconds"] >= 10:
             tips.append("Only %d%% of a %ds %s fight was spent casting (%.1fs idle): queue the next spell sooner." % (f["active_pct"], f["seconds"], f["kind"], f["idle_s"]))
