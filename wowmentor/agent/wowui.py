@@ -670,6 +670,8 @@ def cmd_feed(a):
 def cmd_combat(a):
     """Read WoWCombatLog*.txt: fights, rotation model, advice. --watch keeps reading and tells the coach after each fight."""
     from . import combatlog as C
+    if a.status:
+        return combat_status(a, C)
     if a.watch:
         return combat_watch(a, C)
     paths = [a.file] if a.file else C.newest_logs(a.files)
@@ -683,10 +685,53 @@ def cmd_combat(a):
     print(json.dumps(rep))
 
 
+def combat_home():
+    d = os.path.join(os.path.expanduser("~"), ".wowmentor", "coach")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def combat_write(C, fights, path_latest, path_hist, new):
+    """Readable copy of what the watcher knows: newest fights, advice, model summary; plus an append-only history."""
+    rot = C.rotation(fights[-30:])
+    tips = C.advice(fights[-10:], rot)
+    L = ["# Combat review (updated %s)" % time.strftime("%Y-%m-%d %H:%M:%S"), "", "## Advice"] + ["- " + t for t in tips] if tips else ["# Combat review", "", "No advice yet."]
+    L += ["", "## Last fights"]
+    for f in fights[-10:][::-1]:
+        top = ", ".join("%s %d%%" % (x["spell"], round(x["share"] * 100)) for x in f["spells"][:3])
+        L.append("- %s %ds %d DPS (active %d%%, mana used %d, taken %d%s) %s" % (f["kind"], f["seconds"], f["dps"], f["active_pct"], f["mana_spent"], f["taken"], ", DIED" if f["deaths"] else "", top))
+    if rot.get("ok"):
+        L += ["", "## Model (best policy by targets and fight length, DPS)"]
+        for sc in rot["scenarios"]:
+            L.append("- %d target(s), %ds: %s %.0f" % (sc["targets"], sc["seconds"], sc["best"], sc["best_dps"]))
+        if rot.get("missing"):
+            L.append("- not modelled yet (cast them once in a log): " + ", ".join(rot["missing"]))
+    with open(path_latest, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(L) + "\n")
+    with open(path_hist, "a", encoding="utf-8") as fh:
+        for f in new:
+            fh.write(json.dumps({k: f[k] for k in ("start", "seconds", "kind", "dps", "damage", "active_pct", "dot_uptime", "taken", "deaths", "kills")}) + "\n")
+
+
+def combat_status(a, C):
+    d = combat_home()
+    hb = os.path.join(d, "combat-heartbeat")
+    age = round(time.time() - os.path.getmtime(hb)) if os.path.exists(hb) else None
+    logs = C.newest_logs(1)
+    print(json.dumps({"ok": age is not None and age < 120, "watcher_heartbeat_age_s": age, "log": os.path.basename(logs[0]) if logs else None,
+                      "log_bytes": os.path.getsize(logs[0]) if logs else 0, "latest": os.path.join(d, "combat-latest.md"), "history": os.path.join(d, "combat-history.jsonl")}))
+
+
 def combat_watch(a, C):
     """Poll the newest log; after each finished fight say one line to the coach inbox (--coach) and print it."""
     seen, last_sig, last_file, again, first = 0, None, None, False, True
+    home = combat_home()
     while True:
+        try:
+            with open(os.path.join(home, "combat-heartbeat"), "w") as fh:
+                fh.write(str(int(time.time())))
+        except OSError:
+            pass
         cur = C.newest_logs(1)
         sig = (cur[0], os.path.getsize(cur[0])) if cur else None
         if cur and cur[0] != last_file:
@@ -704,6 +749,8 @@ def combat_watch(a, C):
                 print(line, flush=True)
                 if a.coach and f["seconds"] >= 6:
                     send(base_url(a), {"op": "coach", "text": line[:200], "chat": False, "toast": False}, None)
+            if len(fights) > seen:
+                combat_write(C, res["fights"], os.path.join(home, "combat-latest.md"), os.path.join(home, "combat-history.jsonl"), fights[seen:])
             seen = len(fights)
         time.sleep(a.every)
 
@@ -1780,7 +1827,7 @@ def main():
     p = add("combat", cmd_combat, "analyse WoWCombatLog: per-fight damage, DoT uptime, idle time, mana, and a rotation model for 1-4 targets (pack, boss, pvp); --watch tells the coach after each fight")
     p.add_argument("--file"); p.add_argument("--files", type=int, default=1, help="how many newest log files to read"); p.add_argument("--me", help="player GUID if it cannot be found")
     p.add_argument("--last", type=int); p.add_argument("--kind", help="pack1..pack4, boss, pvp"); p.add_argument("--brief", action="store_true"); p.add_argument("--model", action="store_true", help="include the rotation model tables")
-    p.add_argument("--watch", action="store_true"); p.add_argument("--coach", action="store_true", help="with --watch: also post each verdict to the coach inbox"); p.add_argument("--every", type=float, default=5.0); p.add_argument("--replay", action="store_true", help="with --watch: also report fights already in the log at start")
+    p.add_argument("--watch", action="store_true"); p.add_argument("--status", action="store_true", help="is the watcher alive, which log it reads, where the readable review is"); p.add_argument("--coach", action="store_true", help="with --watch: also post each verdict to the coach inbox"); p.add_argument("--every", type=float, default=5.0); p.add_argument("--replay", action="store_true", help="with --watch: also report fights already in the log at start")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")
