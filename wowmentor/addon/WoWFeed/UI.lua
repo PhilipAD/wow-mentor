@@ -673,9 +673,41 @@ function UI.mentorFrame()
 	end
 	return DEFAULT_CHAT_FRAME
 end
+-- The "Mentor" / "Coach" word in every Mentor chat line is a link. Click it (right-click or shift-click, like a player name) for a
+-- menu: open the Mentor tab, pop it out into its own window, or send Mentor lines to General or back to the tab.
+function UI.mentorTag(label)
+	return "|cff33ccff|Hwfui:mentor|h" .. tostring(label) .. "|h|r"
+end
+function UI.mentorMenuItems()
+	local function withFrame(fn) return function() local f = UI.mentorFrame(); if f and f ~= DEFAULT_CHAT_FRAME then pcall(fn, f) end end end
+	return {
+		{ text = "Open the Mentor tab", fn = withFrame(function(f) if FCF_SelectDockFrame then FCF_SelectDockFrame(f) end end) },
+		{ text = "Move Mentor to its own window", fn = withFrame(function(f) if FCF_PopOutChat then FCF_PopOutChat(f) end end) },
+		{ text = DB.mentorTab == false and "Send Mentor messages to the Mentor tab" or "Send Mentor messages to General",
+		  fn = function() DB.mentorTab = (DB.mentorTab == false) and nil or false; if DB.mentorTab ~= false then UI.mentorFrame() end
+			UI.mentorSay("Mentor messages now go to " .. (DB.mentorTab == false and "General" or "the Mentor tab")) end },
+	}
+end
+function UI.mentorLinkClicked(link)
+	if type(link) ~= "string" or not link:find("^wfui:mentor") then return false end
+	local items = UI.mentorMenuItems()
+	if MenuUtil and MenuUtil.CreateContextMenu then
+		pcall(MenuUtil.CreateContextMenu, UIParent, function(_, root)
+			root:CreateTitle("Mentor")
+			for _, it in ipairs(items) do root:CreateButton(it.text, it.fn) end
+		end)
+	elseif EasyMenu and CreateFrame then
+		local list = { { text = "Mentor", isTitle = true, notCheckable = true } }
+		for _, it in ipairs(items) do list[#list + 1] = { text = it.text, func = it.fn, notCheckable = true } end
+		UI.menuFrame = UI.menuFrame or CreateFrame("Frame", "WoWFeedMentorMenu", UIParent, "UIDropDownMenuTemplate")
+		pcall(EasyMenu, list, UI.menuFrame, "cursor", 0, 0, "MENU")
+	end
+	return true
+end
+if hooksecurefunc and SetItemRef then pcall(hooksecurefunc, "SetItemRef", function(link) UI.mentorLinkClicked(link) end) end
 function UI.mentorSay(text)
 	local f = UI.mentorFrame()
-	if f and f.AddMessage then f:AddMessage("|cff33ccffMentor|r: " .. tostring(text)) end
+	if f and f.AddMessage then f:AddMessage(UI.mentorTag("Mentor") .. ": " .. tostring(text)) end
 end
 -- Target any reads the enemy nameplates; with them off it can only fall back to the name macro (list order, not distance). Turn
 -- them on once, out of combat, and say so in chat (V hides them again; the fallback still works then).

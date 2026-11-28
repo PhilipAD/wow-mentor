@@ -37,5 +37,21 @@ check(main.n[#main.n]:find("Mentor chat tab", 1, true), "a one time note says wh
 UI.mentorSay("third")
 check(opened == 1 and #mentor.n == 2, "the window is reused, not made again")
 check(not main.n[#main.n]:find("third", 1, true), "nothing is duplicated into the main window")
+check(mentor.n[1]:find("|Hwfui:mentor|h", 1, true), "the Mentor word is a link")
+check(UI.mentorLinkClicked("player:Bob") == false, "other links are left alone")
+local shown
+UIParent = {}
+CreateFrame = function() return {} end
+EasyMenu = function(list) shown = list end
+check(UI.mentorLinkClicked("wfui:mentor") == true and shown, "clicking the link opens a menu")
+local texts = {}
+for _, it in ipairs(shown) do texts[#texts + 1] = it.text end
+check(table.concat(texts, "|"):find("Open the Mentor tab", 1, true) and table.concat(texts, "|"):find("own window", 1, true), "menu has open and own-window")
+local popped
+FCF_PopOutChat = function(f) popped = f end
+for _, it in ipairs(shown) do if it.text:find("own window", 1, true) then it.func() end end
+check(popped == mentor, "own window pops the Mentor frame out")
+for _, it in ipairs(shown) do if it.text:find("to General", 1, true) then it.func() end end
+check(UI.mentorFrame() == main, "send to General switches the tab off")
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("mentor tab ok\n")

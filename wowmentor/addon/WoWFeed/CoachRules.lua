@@ -501,7 +501,7 @@ function R.syncInbox(inbox, first, nowEpoch)
 						local ok = pcall(function()
 							local cf = (UI.mentorFrame and UI.mentorFrame()) or DEFAULT_CHAT_FRAME
 							if cf and cf.AddMessage then
-								cf:AddMessage("|cff33ccffCoach|r: " .. UI.expand(tostring(m.text)))
+								cf:AddMessage((UI.mentorTag and UI.mentorTag("Coach") or "Coach") .. ": " .. UI.expand(tostring(m.text)))
 								UI.playSound(m.sound)
 							else error("no chat frame") end
 						end)
