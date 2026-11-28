@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### The reload panel names new guides; armor buff wording
+
+- The "Guide changed: type /reload" panel now says when the mentor added a new guide: it is available after the reload, and the game loads it by itself from the next full start (a `/reload` does not re-read the guide pack's file list). `tug status` shows the names in `reload.created`.
+- The debrief hint says "Demon Armor from level 20, else Demon Skin" instead of only Demon Skin.
+
 ### Wowhead pages through a window you approve
 
 - `wowui whb start|status|get|stop` reads Wowhead Forever list, search and entity pages (for example `/forever/quests/zone:33`, `/forever/npc=227853`) through a dedicated, visible Chrome window on your own computer, using Chrome's local debugging port and a small standard-library WebSocket client (no Playwright, no downloads). It extracts what the page embeds: list-view rows, `g_<type>[id]` entity objects, Gatherer data and map pins.

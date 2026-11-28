@@ -937,7 +937,7 @@ def cmd_autopsy(a):
         if body:
             print("--- %s" % name)
             print("\n".join(body.rstrip().splitlines()[: (14 if name in ("DEATHS", "FIGHTS", "DAMAGE", "FAST", "PET", "AURAS") else 8)]))
-    print("# Write the lesson with `wowui memory add --tag lesson ...`; check pet out, Demon Skin, shards, Healthstone, potion; name where it happened and warn before going back.")
+    print("# Write the lesson with `wowui memory add --tag lesson ...`; check pet out, armor buff (Demon Armor from level 20, else Demon Skin), shards, Healthstone, potion; name where it happened and warn before going back.")
 
 
 def cmd_debrief(a):

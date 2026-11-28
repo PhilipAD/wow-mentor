@@ -287,6 +287,8 @@ class TugAPI:
             if not r["needed"]:
                 r.update(needed=True, edits=[], boot=body.get("boot"), since=time.time())
             r["edits"] = (r["edits"] + [line[:90]])[-6:]
+            if entry.get("create"):
+                r["created"] = (r.get("created", []) + [entry["guide"].split("/")[-1][:40]])[-5:]
             r["last_edit_id"] = max(r.get("last_edit_id", 0), eid)
             self._live(eid, entry["guide"], body.get("text"))
             # Wait until the agent has gone quiet (one prompt per batch of edits), but never longer than MAX_WAIT after the first edit:
@@ -331,7 +333,7 @@ class TugAPI:
         self.s["reload"]["live_acked"] = max(self.s["reload"].get("live_acked", 0), eid)
         self.overlay([{"op": "guide_live_clear", "upto": eid}])
         if r.get("needed") and eid >= r.get("last_edit_id", 0):
-            r.update(needed=False, edits=[], since=0, notify_due=None, notified=False)
+            r.update(needed=False, edits=[], created=[], since=0, notify_due=None, notified=False)
             self.overlay([{"op": "remove", "panel": "tug-reload"}], panel_exists="tug-reload")
         self.save()
         return 200, {"ok": True}
@@ -356,14 +358,15 @@ class TugAPI:
              "accent": "orange", "bgAlpha": 0.7, "collapsible": False, "draggable": True, "visibility": {"combat": "dim", "mouseover": True},
              "children": [
                  {"type": "callout", "level": "warn", "text": "Your mentor edited the leveling guide (%d change(s)). Type /reload when you are out of combat to load it." % len(r["edits"])},
-                 {"type": "text", "muted": True, "size": 11, "text": text[:600]}]},
+                 {"type": "text", "muted": True, "size": 11, "text": text[:600]}] +
+                ([{"type": "text", "size": 11, "text": "New guide: %s. It is in Guidelime's list after the reload; the game loads it by itself from the next full start (a /reload does not re-read the pack's file list)." % ", ".join(r["created"])[:200]}] if r.get("created") else [])},
         ] + ([{"op": "toast", "text": "Guide edited: type /reload to load the changes", "level": "warn", "sound": "ping", "ttl": 10}] if first else []))
 
     def r_reloaded(self, method, q, body):
         self.s["bridge_t"] = time.time()
         r = self.s["reload"]
         if r["needed"]:
-            r.update(needed=False, edits=[], since=0, notify_due=None, notified=False)
+            r.update(needed=False, edits=[], created=[], since=0, notify_due=None, notified=False)
             self.overlay([{"op": "remove", "panel": "tug-reload"}, {"op": "toast", "text": "Guide reloaded", "level": "good", "ttl": 4}], panel_exists="tug-reload")
             self.save()
         return 200, {"ok": True}

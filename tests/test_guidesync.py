@@ -96,6 +96,8 @@ class GuideSyncTests(unittest.TestCase):
         st = jhttp(ui + "/tug/status")[1]
         self.assertTrue(all(x["ok"] for x in st["recent"][-2:]), st)
         self.assertIn("Sample 2-3 Extra", gs.files)
+        reload = jhttp(ui + "/tug/status")[1]["reload"]
+        self.assertEqual(reload["created"], ["Sample 2-3 Extra"], "the reload prompt can name the new guide")
         # asking again, or for a bad name, is refused before anything is queued
         self.assertEqual(jhttp(ui + "/tug/create", {"name": "sample 2-3 extra", "like": "start zone", "text": "x"})[0], 400)
         for bad in ("../Evil", "a/../b", "", "bad.lua"):
