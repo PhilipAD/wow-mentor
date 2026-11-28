@@ -924,6 +924,9 @@ def context_refresh(a, why="manual", note_zone=None):
     ops = [{"op": "panel", "id": "here", "title": "Kill and collect here: %s" % zone}]
     ops += [{"op": "child", "panel": "here", "component": c} for c in X.here_components(zone, squares, rares, level, stops, mapid)]
     ops.append({"op": "child", "panel": "playbook", "component": {"id": "l3", "type": "text", "text": X.now_line(stops, mapid)}})
+    ops.append({"op": "child", "panel": "next", "component": {"id": "tasks", "type": "checklist", "items": X.next_tasks(stops, mapid)}})
+    for cid, txt in X.gear_lines(feed_section(feed, "EQUIPMENT")).items():
+        ops.append({"op": "child", "panel": "gear", "component": {"id": cid, "type": "text", "text": txt}})
     doc = js(["doc"])
     doc = doc.get("doc", doc)
     for p in doc.get("panels", []):

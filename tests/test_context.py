@@ -25,6 +25,16 @@ class ContextTests(unittest.TestCase):
         text = " ".join(comps.values()) + X.now_line(stops, 1440)
         self.assertNotRegex(text.lower(), r"\blevel\b|\bxp\b|—|–")
 
+    def test_next_and_gear(self):
+        stops = X.parse_route(ROUTE)
+        items = X.next_tasks(stops, 1440)
+        self.assertEqual(items[0]["text"], "Finish Researching the Corruption")
+        self.assertEqual(items[1]["text"], "Hand in Return to Jitters (Duskwood)")
+        self.assertEqual(items[-1]["id"], "ready")
+        g = X.gear_lines("[01] Head: (empty)\n[16] MainHand: Staff #1 | q\n[18] Ranged: Wand #2 | q\nEMPTY SLOTS: Head, Tabard")
+        self.assertEqual(g["wand"].split(".")[0], "Empty slots: Head")
+        self.assertIn("Staff is your weapon, Wand is your wand", g["weapon"])
+
     def test_skill_numbers_refresh_and_zone_parse(self):
         self.assertEqual(X.refresh_skills("Alchemy 53/150: buy herbs. Engineering 46/75.", {"Alchemy": (61, 150)}), "Alchemy 61/150: buy herbs. Engineering 46/75.")
         self.assertEqual(X.zone_of("Position: map=1440 (Ashenvale) x=1 y=2\nZone: Ashenvale | Subzone: Maestra's Post"), "Ashenvale")

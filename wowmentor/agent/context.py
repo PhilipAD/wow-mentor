@@ -104,3 +104,31 @@ def here_components(zone, squares, rares, level, stops, mapid):
         {"id": "fa", "type": "text", "text": rare_line(rares, level)},
         {"id": "eng", "type": "text", "text": "Loot cloth from humanoids for bandages. Buy Alchemy and Engineering mats on the AH, never gather."},
     ]
+
+
+def next_tasks(stops, mapid, limit=4):
+    items = []
+    for s in stops[:limit]:
+        here = s["map"] == mapid
+        verb = "Hand in" if s["kind"] == "turn-in" else "Finish"
+        items.append({"id": "q%d" % s["quest"], "text": "%s %s%s" % (verb, s["name"], "" if here else " (" + s["zone"] + ")"),
+                      "priority": "high" if here else "med"})
+    items.append({"id": "ready", "text": "Pet out, a soul shard and a Healthstone before you pull", "priority": "med"})
+    return items
+
+
+def gear_lines(equip):
+    slots = {}
+    for name, val in re.findall(r"^\[\d+\] (\w+): (.+)$", equip or "", re.M):
+        slots[name] = None if val.strip() == "(empty)" else val.split(" #")[0].strip()
+    m = re.search(r"EMPTY SLOTS: (.+)$", equip or "", re.M)
+    empty = [e.strip() for e in m.group(1).split(",")] if m else [k for k, v in slots.items() if v is None and k not in ("Shirt", "Tabard")]
+    empty = [e for e in empty if e not in ("Shirt", "Tabard")]
+    out = {}
+    if slots:
+        w = [x for x in (slots.get("MainHand"), slots.get("SecondaryHand")) if x]
+        out["weapon"] = "%s%s. Replace them when a staff or dagger with Intellect or spell damage drops." % (
+            " and ".join(w) + (" are" if len(w) > 1 else " is") + " your weapon" + ("s" if len(w) > 1 else "") if w else "No weapon equipped",
+            (", " + slots["Ranged"] + " is your wand") if slots.get("Ranged") else "")
+        out["wand"] = ("Empty slots: %s. Fill them from dungeon quest rewards and drops. Repair first." % ", ".join(empty)) if empty else "Every slot is filled. Upgrade the lowest item level first."
+    return out
