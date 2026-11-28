@@ -654,9 +654,12 @@ function UI.mentorFrame()
 		local cf = ({ ChatFrame1, ChatFrame2, ChatFrame3, ChatFrame4, ChatFrame5, ChatFrame6, ChatFrame7, ChatFrame8, ChatFrame9, ChatFrame10 })[i]
 		if ok and name == "Mentor" and cf then S.mentorFrame = cf; return cf end
 	end
-	if truthy(call(InCombatLockdown)) or (S.mentorTryAt and GetTime() - S.mentorTryAt < 30) or not FCF_OpenNewWindow then return DEFAULT_CHAT_FRAME end
+	if not FCF_OpenNewWindow then S.mentorWhy = "this client has no FCF_OpenNewWindow"; return DEFAULT_CHAT_FRAME end
+	if truthy(call(InCombatLockdown)) then S.mentorWhy = "in combat"; return DEFAULT_CHAT_FRAME end
+	if S.mentorTryAt and GetTime() - S.mentorTryAt < 30 then return DEFAULT_CHAT_FRAME end
 	S.mentorTryAt = GetTime()
 	local ok, nf = pcall(FCF_OpenNewWindow, "Mentor")
+	if not (ok and type(nf) == "table") then S.mentorWhy = "FCF_OpenNewWindow failed: " .. tostring(nf):sub(1, 80) end
 	if ok and type(nf) == "table" and nf.AddMessage then
 		pcall(ChatFrame_RemoveAllMessageGroups, nf)
 		pcall(ChatFrame_RemoveAllChannels, nf)
@@ -2136,7 +2139,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "unlock" then DB.locked = false; say("unlocked: drag a panel by its title, or hold Shift and drag anywhere on it")
 	elseif cmd == "me" then DB.hideMe = not DB.hideMe; pcall(refreshBuiltin); say(DB.hideMe and "character panel hidden" or "character panel shown")
 	elseif cmd == "inbox" then DB.hideInbox = not DB.hideInbox; pcall(refreshBuiltin); say(DB.hideInbox and "coach inbox hidden" or "coach inbox shown")
-	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or "on (messages go to the Mentor tab)"))
+	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
 	elseif cmd == "edit" then manualEdit = not manualEdit; say(manualEdit and "edit mode on: drag any panel, /wfui edit again to finish" or "edit mode off")
 	elseif cmd == "alpha" then DB.alpha = max(0.1, min(1, tonumber(arg) or 1)); say("alpha " .. DB.alpha)
