@@ -729,6 +729,10 @@ def combat_panel_ops(C, fights):
            {"op": "child", "panel": "fights", "component": {"id": "tip", "type": "text", "text": ("Fix: " + tips[0]) if tips else "Clean so far. Keep DoTs up and queue the next spell early."}}]
     from . import combatknow as K
     refs = [t for t in tips[1:] if t.endswith(")") and any(v in t for v in K.SOURCES.values())]
+    if not refs and fights:
+        mt = K.matchup_tip(K.class_from_spells(fights[-1].get("enemy_spells", []))) if fights[-1]["kind"] == "pvp" else None
+        kt = K.BY_KIND.get(fights[-1]["kind"])
+        refs = [mt] if mt else ["%s (%s)" % (kt[0][0], K.SOURCES[kt[0][1]])] if kt else []
     ops.append({"op": "child", "panel": "fights", "component": {"id": "ref", "type": "text", "muted": True,
                 "text": ((refs[0][:170] + "...") if refs and len(refs[0]) > 170 else (refs[0] if refs else "Reference: Wowhead Forever guides, ForeverDB, Blizzard hotfixes")) + " Data from %s." % K.UPDATED}})
     return ops
