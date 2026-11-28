@@ -1,0 +1,502 @@
+"""Combat log reader and rotation model for the mentor (stdlib only).
+
+Reads WoWCombatLog*.txt (the game writes it while /combatlog is on), splits it into fights, and measures what the player did:
+damage by spell, DoT uptime, idle time between casts, mana use, damage taken, deaths, kills, and who the fight was against
+(a single target, a pack of 2 to 4, a boss, another player). It then replays the player's own measured numbers (damage per cast
+and per tick, cast time, mana cost, DoT length) through a small simulator to compare rotations for 1, 2, 3 and 4 targets.
+
+Nothing here is a guess about game data: every number comes from the player's own log. A spell the player never cast in a log
+cannot be modelled; `rotation()` says which ones are missing. Wowhead tooltip numbers can be added later through `extra`.
+"""
+import glob, json, os, re, statistics, time
+from datetime import datetime
+
+GAP = 6.0            # seconds without combat activity that end a fight
+GCD = 1.5
+HOSTILE = 0x40
+MINE = 0x1
+PLAYER_T = 0x400
+PETISH = 0x3000      # pet (0x1000) or guardian (0x2000)
+DAMAGE = ("SPELL_DAMAGE", "SPELL_PERIODIC_DAMAGE", "RANGE_DAMAGE", "SWING_DAMAGE", "SPELL_BUILDING_DAMAGE", "DAMAGE_SHIELD")
+LINE = re.compile(r"^(\d+)/(\d+)(?:/(\d+))?\s+(\d+):(\d+):(\d+)\.(\d+)(?:[+-]\d+)?\s+(.*)$")
+
+
+def split_csv(s):
+    out, cur, q = [], [], False
+    for ch in s:
+        if ch == '"':
+            q = not q
+        elif ch == "," and not q:
+            out.append("".join(cur)); cur = []
+        else:
+            cur.append(ch)
+    out.append("".join(cur))
+    return out
+
+
+def fnum(v, d=0.0):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return d
+
+
+def flags(v):
+    try:
+        return int(v, 16)
+    except (TypeError, ValueError):
+        return 0
+
+
+def parse_line(line, year=None):
+    """-> dict(t, ev, f) or None. f is the list of csv fields after the event name."""
+    m = LINE.match(line.strip())
+    if not m:
+        return None
+    mo, d, y, h, mi, s, ms, rest = m.groups()
+    yr = int(y) if y and int(y) > 99 else (2000 + int(y) if y else (year or datetime.now().year))
+    try:
+        t = datetime(yr, int(mo), int(d), int(h), int(mi), int(s)).timestamp() + int(ms) / 1000.0
+    except ValueError:
+        return None
+    f = split_csv(rest)
+    return {"t": t, "ev": f[0], "f": f[1:]}
+
+
+def decode(rec, adv=True):
+    """Name the fields of one event. Returns dict or None for events we ignore."""
+    ev, f = rec["ev"], rec["f"]
+    if ev.startswith(("COMBAT_LOG_VERSION", "ENCOUNTER_", "ZONE_CHANGE", "MAP_CHANGE")) or len(f) < 8:
+        return {"t": rec["t"], "ev": ev, "raw": f} if ev.startswith("ENCOUNTER_") else None
+    o = {"t": rec["t"], "ev": ev, "sg": f[0], "sn": f[1], "sf": flags(f[2]), "dg": f[4], "dn": f[5], "df": flags(f[6])}
+    i = 8
+    if ev.startswith(("SPELL", "RANGE")):
+        if len(f) < 11:
+            return None
+        o["sid"], o["spell"], o["school"] = f[8], f[9], f[10]
+        i = 11
+    has_adv = adv and (ev in ("SPELL_CAST_SUCCESS", "SWING_DAMAGE") or ev.endswith(("_DAMAGE", "_HEAL", "_ENERGIZE")) and not ev.endswith("MISSED"))
+    if ev.startswith("SPELL_AURA") or ev in ("SPELL_CAST_START", "SPELL_CAST_FAILED"):
+        has_adv = False
+    if has_adv and len(f) >= i + 17:
+        a = f[i:i + 17]
+        o["info"] = a[0]
+        o["hp"], o["maxhp"] = fnum(a[2]), fnum(a[3])
+        o["ptype"], o["power"], o["maxpower"], o["cost"] = a[8], fnum(a[9]), fnum(a[10]), fnum(a[11])
+        i += 17
+    if ev in DAMAGE or ev.endswith("_DAMAGE"):
+        if len(f) > i:
+            o["amount"] = fnum(f[i])
+            o["overkill"] = max(0.0, fnum(f[i + 2], 0.0)) if len(f) > i + 2 else 0.0
+            o["crit"] = len(f) > i + 7 and f[i + 7] == "1"
+    elif ev.startswith("SPELL_AURA") and len(f) > i:
+        o["aura"] = f[i]
+    return o
+
+
+def hostile_npc(g):
+    return g.startswith(("Creature-", "Vehicle-"))
+
+
+def new_fight(t):
+    return {"start": t, "end": t, "targets": {}, "spells": {}, "pet": 0.0, "taken": 0.0, "taken_by": {}, "casts": [], "auras": {},
+            "open": {}, "deaths": 0, "kills": 0, "kill_names": [], "encounter": None, "mana0": None, "mana1": None, "maxmana": None, "heal": 0.0}
+
+
+def spell_row(fight, name, sid):
+    return fight["spells"].setdefault(name, {"id": sid, "casts": 0, "hits": 0, "ticks": 0, "direct": 0.0, "periodic": 0.0, "crits": 0,
+                                             "cast_times": [], "costs": [], "apps": 0, "durations": []})
+
+
+def analyse(lines, me=None, year=None):
+    """Parse an iterable of log lines -> {"me": guid, "name": str, "fights": [...]}"""
+    adv = True
+    recs = []
+    for ln in lines:
+        if ln.startswith("COMBAT_LOG_VERSION") or " COMBAT_LOG_VERSION" in ln[:40]:
+            adv = "ADVANCED_LOG_ENABLED,0" not in ln
+            continue
+        r = parse_line(ln, year)
+        if not r:
+            continue
+        d = decode(r, adv)
+        if d:
+            recs.append(d)
+    myguid, myname = me, None
+    if not myguid:
+        for d in recs:
+            if d["ev"] == "SPELL_CAST_SUCCESS" and d["sf"] & MINE and d["sf"] & PLAYER_T and d["sg"].startswith("Player-"):
+                myguid, myname = d["sg"], d["sn"]
+                break
+    fights, cur, starts = [], None, {}
+    pending = {}
+    for d in recs:
+        ev, t = d["ev"], d["t"]
+        if ev == "ENCOUNTER_START":
+            starts[t] = d["raw"]
+            if cur:
+                cur["encounter"] = d["raw"][1] if len(d["raw"]) > 1 else "encounter"
+            continue
+        if ev == "ENCOUNTER_END":
+            if cur and cur["encounter"] is None:
+                cur["encounter"] = d["raw"][1] if len(d["raw"]) > 1 else "encounter"
+            if cur:
+                cur["encounter_end"] = t
+            continue
+        mine_src = d["sg"] == myguid or (d["sf"] & MINE and d["sf"] & PETISH)
+        mine_dst = d["dg"] == myguid
+        if not (mine_src or mine_dst):
+            continue
+        if ev == "SPELL_CAST_START" and d["sg"] == myguid:
+            pending[d["spell"]] = t
+            if cur is None:
+                continue
+        hostile_other = (d["df"] & HOSTILE) if mine_src else (d["sf"] & HOSTILE)
+        active = ev in DAMAGE or ev.endswith("_DAMAGE") or ev in ("SPELL_CAST_SUCCESS", "SPELL_CAST_START", "PARTY_KILL")
+        if cur and t - cur["end"] > GAP:
+            fights.append(cur); cur = None
+        if cur is None:
+            if not (active and (hostile_other or ev.endswith("_DAMAGE")) and not (mine_dst and not mine_src and d["sg"] == myguid)):
+                continue
+            if ev in ("SPELL_CAST_SUCCESS", "SPELL_CAST_START") and not (d["df"] & HOSTILE):
+                continue                                              # buffing or drinking does not start a fight
+            cur = new_fight(t)
+        if not (hostile_other or mine_dst or ev in ("SPELL_CAST_START", "SPELL_CAST_SUCCESS")):
+            continue
+        cur["end"] = t
+        if ev == "UNIT_DIED":
+            continue
+        if ev == "SPELL_CAST_START" and mine_src and d["sg"] == myguid:
+            pending[d["spell"]] = t
+        elif ev == "SPELL_CAST_SUCCESS" and d["sg"] == myguid:
+            row = spell_row(cur, d["spell"], d["sid"])
+            row["casts"] += 1
+            if d["spell"] in pending:
+                row["cast_times"].append(t - pending.pop(d["spell"]))
+            if d.get("info") == myguid:
+                if d.get("ptype") == "0":
+                    row["costs"].append(d.get("cost", 0.0))
+                    if cur["mana0"] is None:
+                        cur["mana0"] = d.get("power")
+                    cur["mana1"], cur["maxmana"] = d.get("power"), d.get("maxpower")
+            cur["casts"].append((t, d["spell"], 0.0))
+        elif ev in DAMAGE or ev.endswith("_DAMAGE"):
+            amt = d.get("amount", 0.0) - d.get("overkill", 0.0) * 0       # overkill kept in the amount: it is damage dealt
+            if mine_src:
+                name = d.get("spell") or "Melee"
+                if d["sf"] & PETISH and d["sg"] != myguid:
+                    cur["pet"] += amt
+                    row = spell_row(cur, "Pet: " + name, d.get("sid", "0"))
+                else:
+                    row = spell_row(cur, name, d.get("sid", "0"))
+                row["hits"] += 1
+                if ev == "SPELL_PERIODIC_DAMAGE":
+                    row["ticks"] += 1; row["periodic"] += amt
+                else:
+                    row["direct"] += amt
+                row["crits"] += 1 if d.get("crit") else 0
+                tg = cur["targets"].setdefault(d["dg"], {"name": d["dn"], "dmg": 0.0, "first": t, "last": t, "player": d["dg"].startswith("Player-"),
+                                                          "npc": hostile_npc(d["dg"]), "maxhp": d.get("maxhp", 0.0)})
+                tg["dmg"] += amt; tg["last"] = t
+            elif mine_dst:
+                cur["taken"] += amt
+                src = d["sn"] or "?"
+                cur["taken_by"][src] = cur["taken_by"].get(src, 0.0) + amt
+        elif ev == "SPELL_HEAL" and mine_src:
+            cur["heal"] += d.get("amount", 0.0)
+        elif ev in ("SPELL_AURA_APPLIED", "SPELL_AURA_REFRESH") and d["sg"] == myguid and d["df"] & HOSTILE:
+            key = (d["dg"], d["spell"])
+            if ev == "SPELL_AURA_APPLIED" or key not in cur["open"]:
+                cur["open"][key] = t
+                spell_row(cur, d["spell"], d["sid"])["apps"] += 1
+            else:
+                spell_row(cur, d["spell"], d["sid"])["apps"] += 1
+        elif ev == "SPELL_AURA_REMOVED" and d["sg"] == myguid and (d["dg"], d["spell"]) in cur["open"]:
+            t0 = cur["open"].pop((d["dg"], d["spell"]))
+            cur["auras"].setdefault((d["dg"], d["spell"]), []).append((t0, t))
+            spell_row(cur, d["spell"], d["sid"])["durations"].append(t - t0)
+        elif ev == "PARTY_KILL" and d["sg"] == myguid:
+            cur["kills"] += 1; cur["kill_names"].append(d["dn"])
+    if cur:
+        fights.append(cur)
+    # deaths of the player
+    for d in recs:
+        if d["ev"] == "UNIT_DIED" and d["dg"] == myguid:
+            for fgt in fights:
+                if fgt["start"] - 1 <= d["t"] <= fgt["end"] + GAP:
+                    fgt["deaths"] += 1
+                    break
+    out = [summary(fg) for fg in fights]
+    return {"me": myguid, "name": myname, "fights": [f for f in out if f["damage"] > 0 or f["taken"] > 0]}
+
+
+def kind_of(fg):
+    tg = fg["targets"].values()
+    players = [t for t in tg if t["player"]]
+    if fg["encounter"]:
+        return "boss"
+    if players and sum(t["dmg"] for t in players) >= 0.5 * max(1.0, sum(t["dmg"] for t in tg)):
+        return "pvp"
+    n = len([t for t in tg if t["npc"] and t["dmg"] > 0])
+    if any(t.get("maxhp", 0) >= 60000 and fg["end"] - fg["start"] > 30 for t in tg):
+        return "boss"
+    return "pack%d" % min(max(n, 1), 4)
+
+
+def summary(fg):
+    dur = max(fg["end"] - fg["start"], 1.0)
+    mine = {k: v for k, v in fg["spells"].items() if not k.startswith("Pet: ")}
+    dmg = sum(v["direct"] + v["periodic"] for v in mine.values())
+    pet = fg["pet"]
+    spells = []
+    for name, v in sorted(fg["spells"].items(), key=lambda kv: -(kv[1]["direct"] + kv[1]["periodic"])):
+        tot = v["direct"] + v["periodic"]
+        if tot <= 0 and not v["casts"]:
+            continue
+        spells.append({"spell": name, "id": v["id"], "casts": v["casts"], "damage": round(tot), "share": round(tot / (dmg + pet), 3) if dmg + pet else 0,
+                       "direct": round(v["direct"]), "periodic": round(v["periodic"]), "ticks": v["ticks"], "hits": v["hits"],
+                       "crit_rate": round(v["crits"] / v["hits"], 3) if v["hits"] else 0, "apps": v["apps"],
+                       "cast_time": round(statistics.median(v["cast_times"]), 2) if v["cast_times"] else 0.0,
+                       "cost": round(statistics.median(v["costs"])) if v["costs"] else 0,
+                       "dot_len": round(statistics.median(v["durations"]), 1) if v["durations"] else 0.0})
+    # DoT uptime on each target I damaged
+    upt = {}
+    for (g, spell), ivs in fg["auras"].items():
+        tg = fg["targets"].get(g)
+        if not tg:
+            continue
+        alive = max(tg["last"] - tg["first"], 1.0)
+        cov = sum(max(0.0, min(b, tg["last"]) - max(a, tg["first"])) for a, b in ivs)
+        upt.setdefault(spell, []).append(min(1.0, cov / alive))
+    uptime = {k: round(sum(v) / len(v), 2) for k, v in upt.items()}
+    # idle time: gaps between consecutive casts longer than one global cooldown plus the cast time
+    casts = sorted(fg["casts"])
+    idle = 0.0
+    for (t0, s0, _), (t1, s1, _) in zip(casts, casts[1:]):
+        gap = t1 - t0
+        need = GCD + next((x["cast_time"] for x in spells if x["spell"] == s1), 0.0)
+        if gap > need + 0.8 and gap < GAP:
+            idle += gap - need
+    ncast = len(casts)
+    cost = sum(x["cost"] * x["casts"] for x in spells)
+    return {"start": fg["start"], "seconds": round(dur, 1), "kind": kind_of(fg), "damage": round(dmg), "pet_damage": round(pet),
+            "dps": round(dmg / dur, 1), "total_dps": round((dmg + pet) / dur, 1),
+            "targets": [{"name": t["name"], "damage": round(t["dmg"]), "player": t["player"]} for t in sorted(fg["targets"].values(), key=lambda x: -x["dmg"])][:6],
+            "spells": spells, "dot_uptime": uptime, "casts": ncast, "cpm": round(ncast / dur * 60, 1), "idle_s": round(idle, 1),
+            "active_pct": round(100 * max(0.0, 1 - idle / dur)), "mana_spent": round(cost), "mana_start": fg["mana0"], "mana_end": fg["mana1"],
+            "max_mana": fg["maxmana"], "taken": round(fg["taken"]), "taken_by": {k: round(v) for k, v in sorted(fg["taken_by"].items(), key=lambda kv: -kv[1])[:4]},
+            "deaths": fg["deaths"], "kills": fg["kills"], "kill_names": fg["kill_names"][:6], "encounter": fg["encounter"]}
+
+
+# ---------------------------------------------------------------- the rotation model
+def spell_book(fights, extra=None):
+    """Per-spell measured numbers across the given fights (sums over fights so one outlier does not rule)."""
+    agg = {}
+    for f in fights:
+        for s in f["spells"]:
+            if s["spell"].startswith("Pet: "):
+                continue
+            a = agg.setdefault(s["spell"], {"casts": 0, "direct": 0.0, "periodic": 0.0, "ticks": 0, "apps": 0, "cast_time": [], "cost": [], "dot_len": []})
+            a["casts"] += s["casts"]; a["direct"] += s["direct"]; a["periodic"] += s["periodic"]; a["ticks"] += s["ticks"]; a["apps"] += s["apps"]
+            if s["cast_time"]:
+                a["cast_time"].append(s["cast_time"])
+            if s["cost"]:
+                a["cost"].append(s["cost"])
+            if s["dot_len"]:
+                a["dot_len"].append(s["dot_len"])
+    book = {}
+    for name, a in agg.items():
+        n = max(a["casts"], a["apps"], 1)
+        if a["ticks"] and (a["apps"] or a["casts"]):
+            kind = "dot"
+        elif a["direct"] > 0 and a["casts"]:
+            kind = "direct"
+        elif a["ticks"] and a["casts"]:
+            kind = "channel"
+        else:
+            continue
+        sp = {"kind": kind, "cast": statistics.median(a["cast_time"]) if a["cast_time"] else 0.0,
+              "cost": statistics.median(a["cost"]) if a["cost"] else 0.0, "n": n}
+        if kind == "channel":
+            per = a["ticks"] / a["casts"]
+            sp.update(cast=round(per * 1.0, 2), direct=a["periodic"] / a["casts"], channel=True)
+            sp["kind"] = "direct"
+        if kind == "dot":
+            sp["dur"] = statistics.median(a["dot_len"]) if a["dot_len"] else 0.0
+            sp["ticks"] = a["ticks"] / max(a["apps"], a["casts"], 1)
+            sp["tick_dmg"] = a["periodic"] / max(a["ticks"], 1)
+            sp["direct"] = a["direct"] / max(a["casts"], 1)
+            if not sp["dur"]:
+                kind = None
+        else:
+            sp["direct"] = a["direct"] / max(a["casts"], 1)
+        if kind:
+            book[name] = sp
+    for k, v in (extra or {}).items():
+        book[k] = v
+    return book
+
+
+def simulate(book, policy, seconds, targets, mana=None, refresh_at=0.0):
+    """Greedy replay. policy: "filler" (best direct spell only), "dots1" (DoTs on one target, then filler), "dotsall" (DoTs on every
+    target, then filler). Returns dict(damage, dps, mana_used, oom_at). Damage counts only ticks that land inside `seconds`."""
+    fillers = [(n, s) for n, s in book.items() if s["kind"] == "direct"]
+    dots = [(n, s) for n, s in book.items() if s["kind"] == "dot"]
+    if not fillers and not dots:
+        return None
+    def dmg_rate(s):
+        return s["direct"] / max(s["cast"], GCD)
+    filler = max(fillers, key=lambda x: dmg_rate(x[1])) if fillers else None
+    t, total, spent = 0.0, 0.0, 0.0
+    ends, lost, acc = {}, {}, {}
+    oom = None
+    order = sorted(dots, key=lambda x: -(x[1]["ticks"] * x[1]["tick_dmg"] + x[1]["direct"]) / max(x[1]["cast"], GCD))
+    ntargets = {"filler": 0, "dots1": 1, "dotsall": targets}[policy] if policy != "filler" else 0
+    tcycle = 0
+    while t < seconds - 0.05:
+        choice, tgt = None, None
+        for n, s in order:
+            for i in range(min(ntargets, targets)):
+                if ends.get((i, n), -1) - refresh_at <= t:
+                    choice, tgt = (n, s), i
+                    break
+            if choice:
+                break
+        if not choice:
+            choice = filler
+            tgt = tcycle % targets
+            tcycle += 1
+        if not choice:
+            break
+        n, s = choice
+        dt = max(s["cast"], GCD)
+        if mana is not None and spent + s["cost"] > mana:
+            oom = t
+            break
+        spent += s["cost"]
+        if t + s["cast"] > seconds:
+            break
+        total += s.get("direct", 0.0)
+        if s["kind"] == "dot":
+            land = t + s["cast"]
+            step = s["dur"] / max(s["ticks"], 1)
+            k = 1
+            while k <= s["ticks"] and land + k * step <= seconds + 1e-9:
+                total += s["tick_dmg"]; k += 1
+            lost[(tgt, n)] = s["ticks"] - (k - 1)
+            acc[(tgt, n)] = 0.0
+            ends[(tgt, n)] = land + s["dur"]
+        if s.get("channel") and n == "Wrack":
+            # Wrack: DoTs on the channelled target tick twice as often while it runs, so ticks that would have landed after the
+            # fight ends are pulled inside it (the damage of the whole DoT is unchanged, only its timing)
+            for key in list(lost):
+                if key[0] == tgt and ends.get(key, 0) > t:
+                    acc[key] += min(dt, ends[key] - t)
+        t += dt
+    for key, extra in acc.items():
+        sp = book[key[1]]
+        step = sp["dur"] / max(sp["ticks"], 1)
+        total += min(lost.get(key, 0), extra / step) * sp["tick_dmg"]
+    return {"damage": round(total), "dps": round(total / seconds, 1), "mana": round(spent), "oom_at": round(oom, 1) if oom is not None else None,
+            "dpm": round(total / spent, 2) if spent else None}
+
+
+def rotation(fights, extra=None, mana=None):
+    """Compare policies for 1 to 4 targets over several fight lengths, using the numbers measured in `fights`."""
+    book = spell_book(fights, extra)
+    if not book:
+        return {"ok": False, "errors": ["no damaging casts found in these fights (log more fights, with /combatlog on)"], "book": {}}
+    out = {"ok": True, "spells": {k: {kk: round(vv, 2) if isinstance(vv, float) else vv for kk, vv in v.items()} for k, v in book.items()}, "scenarios": []}
+    lens = sorted({10, 20, 40, 90})
+    for n in (1, 2, 3, 4):
+        for secs in lens:
+            rows = []
+            for pol in ("filler", "dots1", "dotsall"):
+                for ra in ((0.0,) if pol == "filler" else (0.0, 2.0)):
+                    r = simulate(book, pol, secs, n, mana, ra)
+                    if r:
+                        rows.append(dict(r, policy=pol, refresh_early=ra))
+            if rows:
+                best = max(rows, key=lambda r: r["dps"])
+                out["scenarios"].append({"targets": n, "seconds": secs, "best": best["policy"], "refresh_early": best["refresh_early"],
+                                         "best_dps": best["dps"], "table": rows})
+    out["missing"] = sorted(set(s["spell"] for f in fights for s in f["spells"] if s["casts"] and s["spell"] not in book and not s["spell"].startswith("Pet: ")))
+    return out
+
+
+def advice(fights, rot=None, mana=None):
+    """Plain sentences the coach can say, each backed by a number from the logs."""
+    tips = []
+    if not fights:
+        return ["No fights found. Keep /combatlog on and fight something."]
+    by = {}
+    for f in fights:
+        by.setdefault(f["kind"], []).append(f)
+    for f in fights[-6:]:
+        for sp, u in f["dot_uptime"].items():
+            if u < 0.85 and f["seconds"] >= 12:
+                tips.append("%s uptime was %d%% in a %ds %s fight: refresh it just before it ends." % (sp, round(u * 100), f["seconds"], f["kind"]))
+        if f["active_pct"] < 85 and f["seconds"] >= 10:
+            tips.append("Only %d%% of a %ds %s fight was spent casting (%.1fs idle): queue the next spell sooner." % (f["active_pct"], f["seconds"], f["kind"], f["idle_s"]))
+        if f["mana_start"] is not None and f["max_mana"] and f["mana_end"] is not None and f["mana_end"] < 0.1 * f["max_mana"] and f["seconds"] > 20:
+            tips.append("You ended a %ds fight with under 10%% mana: use the cheaper spell per damage there." % f["seconds"])
+        if f["deaths"]:
+            tips.append("You died in a %s fight against %s; most damage came from %s." % (f["kind"], ", ".join(t["name"] for t in f["targets"][:2]) or "?", next(iter(f["taken_by"]), "?")))
+    if rot and rot.get("ok"):
+        for f in fights[-6:]:
+            n = {"pack1": 1, "pack2": 2, "pack3": 3, "pack4": 4}.get(f["kind"])
+            if not n or f["seconds"] < 8:
+                continue
+            near = min((sc for sc in rot["scenarios"] if sc["targets"] == n), key=lambda sc: abs(sc["seconds"] - f["seconds"]), default=None)
+            if near and 0.6 <= near["seconds"] / f["seconds"] <= 1.6 and near["best_dps"] > f["dps"] * 1.12:
+                tips.append("%d-target %ds fight: you did %.0f DPS, the model says %s reaches %.0f (+%d%%)." % (n, f["seconds"], f["dps"], near["best"], near["best_dps"], round(100 * (near["best_dps"] / max(f["dps"], 1) - 1))))
+    seen, out = set(), []
+    for t in tips:
+        if t not in seen:
+            seen.add(t); out.append(t)
+    return out[:8]
+
+
+# ---------------------------------------------------------------- files
+def log_dirs():
+    cands = []
+    env = os.environ.get("WOWMENTOR_WOW_DIR")
+    if env:
+        cands.append(env)
+    try:
+        from .. import config
+        cfg = config.load() if hasattr(config, "load") else {}
+        if cfg.get("wow_dir"):
+            cands.append(cfg["wow_dir"])
+    except Exception:
+        pass
+    cands += ["/Applications/World of Warcraft/_forever_", os.path.expanduser("~/Applications/World of Warcraft/_forever_"),
+              "C:/Program Files (x86)/World of Warcraft/_forever_", "C:/Program Files/World of Warcraft/_forever_"]
+    return [os.path.join(c, "Logs") for c in cands if os.path.isdir(os.path.join(c, "Logs"))]
+
+
+def newest_logs(n=1, directory=None):
+    dirs = [directory] if directory else log_dirs()
+    files = []
+    for d in dirs:
+        files += glob.glob(os.path.join(d, "WoWCombatLog*.txt"))
+    files = [f for f in files if os.path.getsize(f) > 0]
+    return sorted(files, key=os.path.getmtime)[-n:]
+
+
+def read_lines(paths):
+    for p in paths:
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                yield ln
+
+
+def report(paths, me=None, last=None, kind=None):
+    res = analyse(read_lines(paths), me=me)
+    fights = res["fights"]
+    if kind:
+        fights = [f for f in fights if f["kind"] == kind]
+    if last:
+        fights = fights[-last:]
+    rot = rotation(fights)
+    return {"ok": True, "player": res["name"], "files": [os.path.basename(p) for p in paths], "fights": fights, "rotation": rot, "advice": advice(fights, rot)}

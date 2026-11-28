@@ -1401,6 +1401,8 @@ boot:SetScript("OnEvent", function()
 			local gf = CreateFrame("Frame")
 			for _, e in ipairs({ "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED" }) do pcall(gf.RegisterEvent, gf, e) end
 			gf:SetScript("OnEvent", function() pcall(refreshGeometry) end)
+		-- the mentor reads WoWCombatLog.txt to review fights, so logging is switched on at login (once per session, only if it is off)
+		pcall(function() if LoggingCombat and not LoggingCombat() then LoggingCombat(true); print("|cff00ff00WoWFeed|r combat log on (the mentor reviews your fights)") end end)
 		tick()
 	end)
 end)

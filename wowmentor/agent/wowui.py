@@ -667,6 +667,47 @@ def cmd_feed(a):
     sys.stdout.write(body.decode("utf-8", "replace"))
 
 
+def cmd_combat(a):
+    """Read WoWCombatLog*.txt: fights, rotation model, advice. --watch keeps reading and tells the coach after each fight."""
+    from . import combatlog as C
+    if a.watch:
+        return combat_watch(a, C)
+    paths = [a.file] if a.file else C.newest_logs(a.files)
+    if not paths:
+        fail(["no combat log found. Turn on /combatlog in game (the addon does it at login), fight something, and retry; or pass --file"])
+    rep = C.report(paths, me=a.me, last=a.last, kind=a.kind)
+    if a.brief:
+        rep = {"ok": True, "advice": rep["advice"], "fights": [{k: f[k] for k in ("kind", "seconds", "dps", "damage", "active_pct", "dot_uptime", "kills", "deaths", "taken")} for f in rep["fights"]]}
+    elif not a.model:
+        rep.pop("rotation", None)
+    print(json.dumps(rep))
+
+
+def combat_watch(a, C):
+    """Poll the newest log; after each finished fight say one line to the coach inbox (--coach) and print it."""
+    seen, last_sig, last_file, again, first = 0, None, None, False, True
+    while True:
+        cur = C.newest_logs(1)
+        sig = (cur[0], os.path.getsize(cur[0])) if cur else None
+        if cur and cur[0] != last_file:
+            seen, last_file = 0, cur[0]
+        if cur and (sig != last_sig or again):
+            last_sig = sig
+            res = C.analyse(C.read_lines(cur), me=a.me)
+            fights = [f for f in res["fights"] if time.time() - (f["start"] + f["seconds"]) > C.GAP + 2]
+            again = len(res["fights"]) > len(fights)
+            if first and not a.replay:
+                seen, first = len(fights), False
+            for f in fights[seen:]:
+                tips = C.advice([f])
+                line = "%s %ds: %d DPS%s%s" % (f["kind"], f["seconds"], f["dps"], " | " + tips[0] if tips else " | clean", " | died" if f["deaths"] else "")
+                print(line, flush=True)
+                if a.coach and f["seconds"] >= 6:
+                    send(base_url(a), {"op": "coach", "text": line[:200], "chat": False, "toast": False}, None)
+            seen = len(fights)
+        time.sleep(a.every)
+
+
 def cmd_verdict(a):
     if a.clear:
         run(a, {"op": "verdict", "clear": True})
@@ -1736,6 +1777,10 @@ def main():
     p = tadd("restore", cmd_tug_restore, "restore a guide: orig (as first found) or a version id from `tug history`"); p.add_argument("guide"); p.add_argument("version"); p.add_argument("--note")
     p = add("watch", cmd_watch, "ask the game to report details, stats, vendor and AH prices and owned count for items (feed section ITEM_WATCH, up to 30)"); p.add_argument("ids", nargs="*")
     p.add_argument("--add", nargs="+"); p.add_argument("--remove", nargs="+"); p.add_argument("--clear", action="store_true"); p.add_argument("--spells", nargs="+", help="spell ids to report in SPELL_WATCH: known, cooldown, usable, in range of the target")
+    p = add("combat", cmd_combat, "analyse WoWCombatLog: per-fight damage, DoT uptime, idle time, mana, and a rotation model for 1-4 targets (pack, boss, pvp); --watch tells the coach after each fight")
+    p.add_argument("--file"); p.add_argument("--files", type=int, default=1, help="how many newest log files to read"); p.add_argument("--me", help="player GUID if it cannot be found")
+    p.add_argument("--last", type=int); p.add_argument("--kind", help="pack1..pack4, boss, pvp"); p.add_argument("--brief", action="store_true"); p.add_argument("--model", action="store_true", help="include the rotation model tables")
+    p.add_argument("--watch", action="store_true"); p.add_argument("--coach", action="store_true", help="with --watch: also post each verdict to the coach inbox"); p.add_argument("--every", type=float, default=5.0); p.add_argument("--replay", action="store_true", help="with --watch: also report fights already in the log at start")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")

@@ -1,0 +1,84 @@
+import os, sys, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from wowmentor.agent import combatlog as C
+
+ME, MN = "Player-1-AAA", '"Me-Realm"'
+MF, HF = "0x511", "0x10a48"
+
+
+def adv(info, power=800, maxp=1000, cost=0, hp=500, maxhp=1000):
+    return "%s,0000,%d,%d,0,0,0,0,0,%d,%d,%d,0,0,0,0,40" % (info, hp, maxhp, power, maxp, cost)
+
+
+def line(sec, ms, body):
+    return "11/28 20:15:%02d.%03d-5  %s" % (sec, ms, body)
+
+
+def fight(guid, name, start, n=6):
+    L = []
+    t = start
+    L.append(line(t, 0, 'SPELL_CAST_START,%s,%s,%s,0x0,0000,nil,0x80000000,0x80000000,686,"Shadow Bolt",0x20' % (ME, MN, MF)))
+    L.append(line(t, 500, 'SPELL_CAST_SUCCESS,%s,%s,%s,0x0,%s,"%s",%s,0x0,686,"Shadow Bolt",0x20,%s' % (ME, MN, MF, guid, name, HF, adv(ME, 800, 1000, 25))))
+    L.append(line(t, 600, 'SPELL_DAMAGE,%s,%s,%s,0x0,%s,"%s",%s,0x0,686,"Shadow Bolt",0x20,%s,100,100,0,32,0,0,0,nil,nil,nil' % (ME, MN, MF, guid, name, HF, adv(guid))))
+    L.append(line(t + 1, 0, 'SPELL_CAST_SUCCESS,%s,%s,%s,0x0,%s,"%s",%s,0x0,172,"Corruption",0x20,%s' % (ME, MN, MF, guid, name, HF, adv(ME, 775, 1000, 30))))
+    L.append(line(t + 1, 100, 'SPELL_AURA_APPLIED,%s,%s,%s,0x0,%s,"%s",%s,0x0,172,"Corruption",0x20,DEBUFF' % (ME, MN, MF, guid, name, HF)))
+    for k in range(4):
+        L.append(line(t + 3 + 3 * k, 0, 'SPELL_PERIODIC_DAMAGE,%s,%s,%s,0x0,%s,"%s",%s,0x0,172,"Corruption",0x20,%s,40,40,0,32,0,0,0,nil,nil,nil' % (ME, MN, MF, guid, name, HF, adv(guid))))
+    L.append(line(t + 14, 0, 'SPELL_AURA_REMOVED,%s,%s,%s,0x0,%s,"%s",%s,0x0,172,"Corruption",0x20,DEBUFF' % (ME, MN, MF, guid, name, HF)))
+    L.append(line(t + 14, 200, 'PARTY_KILL,%s,%s,%s,0x0,%s,"%s",%s,0x0' % (ME, MN, MF, guid, name, HF)))
+    return L
+
+
+class CombatLogTests(unittest.TestCase):
+    def test_fight_summary(self):
+        L = ["11/28 20:00:00.000-5  COMBAT_LOG_VERSION,20,ADVANCED_LOG_ENABLED,1,BUILD_VERSION,1.15.0"]
+        L += fight("Creature-0-1-2-3-100-0001", "Murloc", 10) + fight("Player-9-ZZZ", "Rogue", 40)
+        r = C.analyse(L, year=2026)
+        self.assertEqual(r["me"], ME)
+        self.assertEqual(len(r["fights"]), 2)
+        f = r["fights"][0]
+        self.assertEqual((f["kind"], f["damage"], f["kills"]), ("pack1", 260, 1))
+        self.assertEqual(r["fights"][1]["kind"], "pvp")
+        sp = {s["spell"]: s for s in f["spells"]}
+        self.assertEqual(sp["Shadow Bolt"]["cast_time"], 0.5)
+        self.assertEqual(sp["Shadow Bolt"]["cost"], 25)
+        self.assertEqual(sp["Corruption"]["ticks"], 4)
+        self.assertEqual(sp["Corruption"]["dot_len"], 12.9)
+        self.assertGreater(f["dot_uptime"]["Corruption"], 0.9)
+        self.assertEqual((f["mana_start"], f["max_mana"]), (800.0, 1000.0))
+
+    def test_model_prefers_dots_on_more_targets(self):
+        book = {"Shadow Bolt": {"kind": "direct", "cast": 2.5, "cost": 25.0, "direct": 100.0, "n": 9},
+                "Corruption": {"kind": "dot", "cast": 0.0, "cost": 30.0, "direct": 0.0, "dur": 12.0, "ticks": 4, "tick_dmg": 40.0, "n": 9}}
+        one = C.simulate(book, "dotsall", 40, 1)
+        flat = C.simulate(book, "filler", 40, 1)
+        self.assertGreater(one["damage"], flat["damage"])
+        four = C.simulate(book, "dotsall", 40, 4)
+        self.assertGreater(four["damage"], C.simulate(book, "dots1", 40, 4)["damage"])
+        self.assertLessEqual(C.simulate(book, "dotsall", 40, 1, mana=100)["mana"], 100)
+        self.assertIsNotNone(C.simulate(book, "dotsall", 40, 1, mana=100)["oom_at"])
+
+    def test_wrack_pulls_dot_ticks_into_a_short_fight(self):
+        base = {"Corruption": {"kind": "dot", "cast": 0.0, "cost": 30.0, "direct": 0.0, "dur": 18.0, "ticks": 6, "tick_dmg": 60.0, "n": 9},
+                "Shadow Bolt": {"kind": "direct", "cast": 2.5, "cost": 40.0, "direct": 100.0, "n": 9}}
+        wr = dict(base, Wrack={"kind": "direct", "cast": 6.0, "cost": 50.0, "direct": 516.0, "channel": True, "n": 5})
+        a = C.simulate(wr, "dots1", 12, 1)
+        b = C.simulate(dict(wr, Wrack=dict(wr["Wrack"], channel=False)), "dots1", 12, 1)
+        self.assertGreater(a["damage"], b["damage"])
+
+    def test_rotation_and_advice(self):
+        L = fight("Creature-0-1-2-3-100-0001", "Murloc", 10)
+        res = C.analyse(L, year=2026)
+        rot = C.rotation(res["fights"])
+        self.assertTrue(rot["ok"])
+        self.assertEqual({s["targets"] for s in rot["scenarios"]}, {1, 2, 3, 4})
+        self.assertIsInstance(C.advice(res["fights"], rot), list)
+        self.assertFalse(C.rotation([])["ok"])
+
+    def test_bad_lines_are_ignored(self):
+        r = C.analyse(["", "garbage", "11/28 99:99:99.000-5  X,1", "11/28 20:00:00.000-5  SPELL_DAMAGE,1"], year=2026)
+        self.assertEqual(r["fights"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
