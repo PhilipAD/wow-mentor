@@ -739,7 +739,7 @@ def combat_panel_ops(C, fights):
         refs = [mt] if mt else ["%s (%s)" % (kt[0][0], K.SOURCES[kt[0][1]])] if kt else []
     if refs:
         txt = no_source(refs[0])      # the panel gives the advice, not where it came from
-        ops.append({"op": "child", "panel": "fights", "component": {"id": "ref", "type": "text", "muted": True, "text": txt[:190]}})
+        ops.append({"op": "child", "panel": "fights", "component": {"id": "ref", "type": "text", "muted": True, "text": txt}})
     else:
         ops.append({"op": "remove", "panel": "fights", "child": "ref"})
     return ops
