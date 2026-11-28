@@ -1658,6 +1658,10 @@ def cmd_rule_list(a):
 
 
 def cmd_coach(a):
+    if a.clear:
+        return run(a, {"op": "inbox_clear", "keep": a.keep})
+    if not a.text:
+        fail(["coach: give the message text, or --clear to empty the inbox"])
     op = {"op": "coach_answer" if a.answer else "coach", "text": a.text, "chat": not a.no_chat, "toast": a.toast}
     if a.answer:
         op["id"] = a.answer
@@ -1823,7 +1827,7 @@ def main():
             q.add_argument("text")
         elif nm == "remove":
             q.add_argument("id", type=int)
-    p = add("coach", cmd_coach, "send the player a message: shown in the coach inbox and chat (and a banner with --toast)"); p.add_argument("text")
+    p = add("coach", cmd_coach, "send the player a message: shown in the coach inbox and chat (and a banner with --toast)"); p.add_argument("text", nargs="?", default=""); p.add_argument("--clear", action="store_true", help="empty the coach inbox (keeps the newest --keep messages)"); p.add_argument("--keep", type=int, default=0)
     p.add_argument("--toast", action="store_true", help="also show a banner"); p.add_argument("--no-chat", action="store_true", help="do not print a chat line")
     p.add_argument("--level", choices=["info", "tip", "good", "warn", "bad"]); p.add_argument("--sound", choices=["none", "ping", "warning", "quest", "levelup", "ready"])
     p.add_argument("--answer", metavar="QUESTION_ID", help="answer an open question the player asked with /coach (see `wowui questions`); closes it")

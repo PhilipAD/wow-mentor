@@ -9,6 +9,19 @@ class UiDocTests(unittest.TestCase):
         uidoc.apply_ops(d, uidoc.catalog()["example"])
         return d
 
+    def test_inbox_clear(self):
+        d = uidoc.Doc() if hasattr(uidoc, "Doc") else None
+        if d is None:
+            self.skipTest("no Doc class")
+        for n in range(4):
+            uidoc.apply_ops(d, {"op": "coach", "text": "m%d" % n})
+        uidoc.apply_ops(d, {"op": "inbox_clear", "keep": 1})
+        self.assertEqual([m["text"] for m in d.inbox], ["m3"])
+        uidoc.apply_ops(d, {"op": "inbox_clear"})
+        self.assertEqual(d.inbox, [])
+        with self.assertRaises(Exception):
+            uidoc.apply_ops(d, {"op": "inbox_clear", "keep": -1})
+
     def test_example_applies_and_wire_is_small_ascii_json(self):
         d = self.doc()
         wire = d.wire()

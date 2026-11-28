@@ -842,6 +842,13 @@ class Doc:
             c.setdefault("toast", False)
             self.inbox = (self.inbox + [c])[-MAX_HISTORY:]
 
+    def _op_inbox_clear(self, b, errs, warns):
+        keep = b.get("keep", 0)
+        if not isinstance(keep, int) or isinstance(keep, bool) or keep < 0:
+            errs.append("inbox_clear.keep: a whole number from 0 up (how many of the newest messages to keep)")
+            return
+        self.inbox = self.inbox[-keep:] if keep else []
+
     def _op_waypoint_clear(self, b, errs, warns):
         self.waypoints = []
 
@@ -925,6 +932,7 @@ def catalog():
             "rule": "upsert an addon-side rule: {id, when:{type,...}, then:[{do,...}], cooldown_s, once, enabled}. Evaluated instantly in the game, no polling",
             "rule_remove": {"id": "rule id"}, "rules_clear": "remove every rule",
             "coach": {"text": "message", "chat": "print a chat line (default true)", "toast": "also a banner (default false)", "level": list(LEVELS), "sound": list(SOUNDS)},
+            "inbox_clear": {"keep": "how many of the newest coach inbox messages to keep (default 0 = clear them all)"},
             "watch": {"items": "[item ids] replace the list", "add": "[item ids]", "remove": "[item ids]", "note": "up to %d; the ITEM_WATCH feed section reports name, quality, level, slot, stats, vendor and AH price, and how many the player owns" % MAX_WATCH},
             "builtin": {"me": "true|false: show or hide the built-in character panel (professions, skills, gear, talents), on by default"},
             "action": {"name": list(ACTIONS), "text": "for chat", "sound": "for sound", "quest": "questID for track_quest and abandon_quest (abandon_quest drops that quest from his log, out of combat only: only for quests he asked to drop)"},
@@ -1083,7 +1091,7 @@ With partial the valid ops are applied and the bad ones come back as `rejected:[
 
 ### Model: one document, changed by ops
 Ops: panel (upsert), child (upsert a component by id), check (tick an item), remove, theme, toast, waypoint, waypoint_clear,
-action (flash | sound | chat | track_quest | unfocus_quest | abandon_quest (quest; only when he asked) | guidelime with cmd = skip, complete, toggle_window, arrow_tomtom, arrow_builtin, arrow_show, arrow_hide, open_guide or skip_to{{step}}; tomtom_poi{{on}}), mark (an icon over a unit), builtin (me on/off), watch (item ids to report in ITEM_WATCH), rule, rule_remove, rules_clear, coach, coach_answer, set (replace all), clear, reset.
+action (flash | sound | chat | track_quest | unfocus_quest | abandon_quest (quest; only when he asked) | guidelime with cmd = skip, complete, toggle_window, arrow_tomtom, arrow_builtin, arrow_show, arrow_hide, open_guide or skip_to{{step}}; tomtom_poi{{on}}), mark (an icon over a unit), builtin (me on/off), watch (item ids to report in ITEM_WATCH), rule, rule_remove, rules_clear, coach, coach_answer, inbox_clear, set (replace all), clear, reset.
 Panel: id, title, subtitle, anchor (TOPLEFT..CENTER), x, y, w, maxH, scale, alpha, bg, bgAlpha, border, accent, fontSize, font,
 padding, gap, collapsed, collapsible, draggable, interactive, header, ttl, pin, visibility {{combat: show|dim|hide, dim, mouseover,
 idleFade, idleAlpha, hideWhenMounted, hideInInstance, minLevel, maxLevel}}, children[].
