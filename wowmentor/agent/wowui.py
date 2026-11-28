@@ -713,6 +713,23 @@ def combat_write(C, fights, path_latest, path_hist, new):
             fh.write(json.dumps({k: f[k] for k in ("start", "seconds", "kind", "dps", "damage", "active_pct", "dot_uptime", "taken", "deaths", "kills")}) + "\n")
 
 
+def combat_panel_ops(C, fights):
+    """Text-only updates for the `fights` panel (created once, then only its text changes, so wherever the player puts it stays)."""
+    def line(f):
+        return "%s, %ds, %d DPS%s" % (f["kind"].replace("pack", "pack of ").replace("pvp", "PvP"), f["seconds"], f["dps"], ", you died" if f["deaths"] else "")
+    rot = C.rotation(fights[-30:]) if fights else {"ok": False}
+    tips = C.advice(fights[-6:], rot) if fights else []
+    last = fights[-3:][::-1]
+    by = {}
+    for f in fights[-30:]:
+        by.setdefault(f["kind"], []).append(f["dps"])
+    avg = ", ".join("%s %d" % (k.replace("pack", "pack "), round(sum(v) / len(v))) for k, v in sorted(by.items())) or "none yet"
+    ops = [{"op": "child", "panel": "fights", "component": {"id": "last", "type": "text", "text": ("Last: " + " | ".join(line(f) for f in last[:2])) if last else "No fights logged yet. Fight something with /combatlog on."}},
+           {"op": "child", "panel": "fights", "component": {"id": "avg", "type": "text", "muted": True, "text": "Average DPS: " + avg}},
+           {"op": "child", "panel": "fights", "component": {"id": "tip", "type": "text", "text": ("Fix: " + tips[0]) if tips else "Clean so far. Keep DoTs up and queue the next spell early."}}]
+    return ops
+
+
 def combat_status(a, C):
     d = combat_home()
     hb = os.path.join(d, "combat-heartbeat")
@@ -724,7 +741,7 @@ def combat_status(a, C):
 
 def combat_watch(a, C):
     """Poll the newest log; after each finished fight say one line to the coach inbox (--coach) and print it."""
-    seen, last_sig, last_file, again, first = 0, None, None, False, True
+    seen, last_sig, last_file, again, first, first_panel = 0, None, None, False, True, True
     home = combat_home()
     while True:
         try:
@@ -749,6 +766,12 @@ def combat_watch(a, C):
                 print(line, flush=True)
                 if a.coach and f["seconds"] >= 6:
                     send(base_url(a), {"op": "coach", "text": line[:200], "chat": False, "toast": False}, None)
+            if a.panel and (len(fights) > seen or first_panel):
+                try:
+                    send(base_url(a), combat_panel_ops(C, res["fights"]), None, True)
+                except SystemExit:
+                    pass
+                first_panel = False
             if len(fights) > seen:
                 combat_write(C, res["fights"], os.path.join(home, "combat-latest.md"), os.path.join(home, "combat-history.jsonl"), fights[seen:])
             seen = len(fights)
@@ -1827,7 +1850,7 @@ def main():
     p = add("combat", cmd_combat, "analyse WoWCombatLog: per-fight damage, DoT uptime, idle time, mana, and a rotation model for 1-4 targets (pack, boss, pvp); --watch tells the coach after each fight")
     p.add_argument("--file"); p.add_argument("--files", type=int, default=1, help="how many newest log files to read"); p.add_argument("--me", help="player GUID if it cannot be found")
     p.add_argument("--last", type=int); p.add_argument("--kind", help="pack1..pack4, boss, pvp"); p.add_argument("--brief", action="store_true"); p.add_argument("--model", action="store_true", help="include the rotation model tables")
-    p.add_argument("--watch", action="store_true"); p.add_argument("--status", action="store_true", help="is the watcher alive, which log it reads, where the readable review is"); p.add_argument("--coach", action="store_true", help="with --watch: also post each verdict to the coach inbox"); p.add_argument("--every", type=float, default=5.0); p.add_argument("--replay", action="store_true", help="with --watch: also report fights already in the log at start")
+    p.add_argument("--watch", action="store_true"); p.add_argument("--status", action="store_true", help="is the watcher alive, which log it reads, where the readable review is"); p.add_argument("--coach", action="store_true", help="with --watch: also post each verdict to the coach inbox"); p.add_argument("--every", type=float, default=5.0); p.add_argument("--panel", action="store_true", help="with --watch: keep the overlay panel `fights` up to date (text only)"); p.add_argument("--replay", action="store_true", help="with --watch: also report fights already in the log at start")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")
