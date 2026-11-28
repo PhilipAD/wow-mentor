@@ -123,6 +123,45 @@ class GuideSyncTests(unittest.TestCase):
         gs.apply_pending()
         self.assertTrue(os.path.exists(os.path.join(zones, "Fresh.lua")))
 
+    def test_failed_create_cancels_the_relink_and_leaves_no_phantom(self):
+        gs, ui = self.gs, self.s.ui
+        gs.scan()                                           # no .toc in this pack: the create must fail
+        start = G.read(gs.path("Sample 1-3 Start Zone"))
+        code, r = jhttp(ui + "/tug/create", {"name": "Sample 2-3 Extra", "like": "start zone", "after": "Sample 1-3 Start Zone", "text": "Accept: [QA7]"})
+        self.assertEqual(code, 200, r)
+        names = lambda: [g["name"] for g in jhttp(ui + "/tug/list")[1]["guides"]]
+        self.assertIn("Sample 2-3 Extra", names(), "planned optimistically until the bridge answers")
+        gs.apply_pending()
+        recent = jhttp(ui + "/tug/status")[1]["recent"][-2:]
+        self.assertEqual([x["ok"] for x in recent], [False, False], recent)
+        self.assertIn("not created", recent[-1]["errors"][0])
+        self.assertEqual(G.read(gs.path("Sample 1-3 Start Zone")), start, "the real guide file was never touched")
+        self.assertNotIn("Sample 2-3 Extra", names(), "no phantom guide is kept in the server cache")
+        route = [g["name"] for g in jhttp(ui + "/tug/route?start=Sample%201-3%20Start%20Zone")[1]["route"]]
+        self.assertEqual(route, ["Sample 1-3 Start Zone", "Sample 3-5 Next Zone"], "the chain is back as it was")
+        # with a .toc the same request now works (a failed name can be reused)
+        self._make_toc()
+        self.assertEqual(jhttp(ui + "/tug/create", {"name": "Sample 2-3 Extra", "like": "start zone", "after": "Sample 1-3 Start Zone", "text": "Accept: [QA7]"})[0], 200)
+        gs.apply_pending()
+        self.assertTrue(all(x["ok"] for x in jhttp(ui + "/tug/status")[1]["recent"][-2:]))
+        self.assertIn("[NXSample 2-3 Extra]", G.read(gs.path("Sample 1-3 Start Zone")))
+
+    def test_explicit_next_and_no_self_link(self):
+        gs, ui = self.gs, self.s.ui
+        self._make_toc()
+        gs.scan()
+        code, r = jhttp(ui + "/tug/create", {"name": "Sample 2-3 Extra", "like": "start zone", "next": "Sample 3-5 Next Zone", "text": "Accept: [QA7]"})
+        self.assertEqual(code, 200, r)
+        self.assertEqual(len(r["queued"]), 1, "no --after: no other guide is touched")
+        gs.apply_pending()
+        self.assertIn("[NXSample 3-5 Next Zone]", G.read(gs.path("Sample 2-3 Extra")))
+        self.assertIn("[NXSample 3-5 Next Zone]", G.read(gs.path("Sample 1-3 Start Zone")), "the other guide still points where it did")
+        code, r = jhttp(ui + "/tug/create", {"name": "Sample Loop", "like": "start zone", "next": "Sample Loop", "text": "Accept: [QA7]"})
+        self.assertEqual(code, 400)
+        self.assertIn("itself", str(r))
+        for bad in ("a]b", "x" * 90):
+            self.assertEqual(jhttp(ui + "/tug/create", {"name": "Sample N", "like": "start zone", "next": bad, "text": "Accept: [QA7]"})[0], 400, bad)
+
 
 if __name__ == "__main__":
     unittest.main()

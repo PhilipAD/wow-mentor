@@ -197,18 +197,31 @@ class TugAPI:
         if not isinstance(body, dict):
             raise tugdoc.TugError(['body must be {"name": ..., "like": ..., "text": ...}'])
         name = tugdoc.check_new_name(body.get("name"))
-        if any(k.lower() == name.lower() or k.lower() == name.lower() + ".lua" for k in self.s["guides"]):
+        failed = {e["guide"] for e in self.s["queue"] if e.get("create") and e["status"] == "failed"}
+        if any((k.lower() == name.lower() or k.lower() == name.lower() + ".lua") and k not in failed for k in self.s["guides"]):
             raise tugdoc.TugError(["a guide named %r already exists (edit it with `wowui tug replace` or pick another name)" % name])
         like = self.resolve(body.get("like", ""))
         after = self.resolve(body["after"]) if body.get("after") else None
         next_title = None
         relink = None
+        if body.get("next"):
+            nt = body["next"]
+            if not isinstance(nt, str) or len(nt) > 80 or "[" in nt or "]" in nt or "\n" in nt:
+                raise tugdoc.TugError(["next: the title of the guide that follows, e.g. \"32-33 Stranglethorn Vale\""])
+            next_title = nt.strip() or None
         if after:
             after_lines = self.lines_of(after)
-            next_title = next((re.match(r"^\[NX\s*(.*?)\]", l).group(1) for l in after_lines if re.match(r"^\[NX", l)), None) or None
-            relink = [{"op": "replace", "match": "[NX", "expect": "[NX", "text": "[NX%s]" % name.split("/")[-1]}]
+            if next_title is None:
+                next_title = next((re.match(r"^\[NX\s*(.*?)\]", l).group(1) for l in after_lines if re.match(r"^\[NX", l)), None) or None
+            if any(re.match(r"^\[NX", l) for l in after_lines):
+                relink = [{"op": "replace", "match": "[NX", "expect": "[NX", "text": "[NX%s]" % name.split("/")[-1]}]
+            else:                                   # the guide had no next guide yet: add the [NX] line right after its [N] header
+                relink = [{"op": "insert", "after_match": "[N%s]" % self.guide_title(after_lines), "text": "[NX%s]" % name.split("/")[-1]}]
+        if next_title and next_title == name.split("/")[-1]:
+            raise tugdoc.TugError(["the new guide would point at itself: %r is also the guide that already follows --after; give the guide that should follow it with --next" % next_title])
+        if after:
             try:
-                relinked, _, _, _ = tugdoc.apply_to_text(self.s["guides"][after]["text"], relink) if next_title else (None, None, None, None)
+                relinked, _, _, _ = tugdoc.apply_to_text(self.s["guides"][after]["text"], relink)
             except tugdoc.TugError as err:
                 raise tugdoc.TugError(["after %s: %s" % (after, m) for m in err.errors])
         text, lines = tugdoc.build_new_file(self.s["guides"][like]["text"], name, body.get("text"), next_title)
@@ -219,10 +232,11 @@ class TugAPI:
         self.s["queue"].append(entry)
         self.s["guides"][name] = {"text": text, "hash": tugdoc.sha(text), "t": time.time()}
         replies = [{"id": entry["id"], "guide": name, "summary": entry["summary"], "warnings": [], "lines": len(lines)}]
-        if after and next_title:
+        if after:
             self.s["seq"] += 1
             e2 = {"id": self.s["seq"], "guide": after, "ops": relink, "restore": None, "note": ("link to new guide: " + note)[:200], "t": time.time(),
-                  "status": "queued", "summary": ["[NX] of %s now points at %s" % (after, name.split("/")[-1])]}
+                  "status": "queued", "summary": ["[NX] of %s now points at %s" % (after, name.split("/")[-1])],
+                  "needs": entry["id"], "undo": self.s["guides"][after]["text"]}
             self.s["queue"].append(e2)
             self.s["guides"][after] = {"text": relinked, "hash": tugdoc.sha(relinked), "t": time.time()}
             replies.append({"id": e2["id"], "guide": after, "summary": e2["summary"], "warnings": []})
@@ -247,7 +261,7 @@ class TugAPI:
     def r_pending(self, method, q, body):
         self.s["bridge_t"] = time.time()
         self._maybe_notice()
-        return 200, {"ok": True, "queue": [e for e in self.s["queue"] if e["status"] == "queued"][:20]}
+        return 200, {"ok": True, "queue": [{k: v for k, v in e.items() if k != "undo"} for e in self.s["queue"] if e["status"] == "queued"][:20]}
 
     def r_applied(self, method, q, body):
         self.s["bridge_t"] = time.time()
@@ -257,6 +271,8 @@ class TugAPI:
             raise tugdoc.TugError(["unknown edit id"])
         ok = bool(body.get("ok"))
         entry["status"] = "applied" if ok else "failed"
+        if ok:
+            entry.pop("undo", None)
         entry["errors"] = body.get("errors", [])
         entry["done"] = time.time()
         self.s["results"].append({"id": eid, "guide": entry["guide"], "ok": ok, "note": entry["note"], "summary": entry["summary"][:4], "errors": entry["errors"][:3], "t": time.time()})
@@ -282,6 +298,11 @@ class TugAPI:
             r["notify_due"] = min(now + quiet, (r.get("since") or now) + float(os.environ.get("WOWMENTOR_RELOAD_MAX_WAIT_S", "300")))
             self._maybe_notice()
         else:
+            if entry.get("create") and entry["guide"] in self.s["guides"] and self.s["guides"][entry["guide"]].get("hash") == tugdoc.sha(entry["create"]["text"]):
+                del self.s["guides"][entry["guide"]]            # the file was never written: do not keep a phantom guide in the cache
+            if isinstance(entry.get("undo"), str) and entry["guide"] in self.s["guides"]:
+                self.s["guides"][entry["guide"]] = {"text": entry["undo"], "hash": tugdoc.sha(entry["undo"]), "t": time.time()}   # a skipped re-link: back to the real text
+            entry.pop("undo", None)
             self.overlay([{"op": "toast", "title": "Guide edit failed", "text": ("; ".join(entry["errors"])[:160] or "unknown error"), "level": "bad"}])
         self.save()
         return 200, {"ok": True}

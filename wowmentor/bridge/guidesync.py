@@ -238,15 +238,22 @@ class GuideSync(object):
         r = self._call("pending")
         if not r or not r.get("ok"):
             return
+        failed_creates = set()
         for e in r["queue"]:
             name = e["guide"]
+            if e.get("needs") in failed_creates:                         # the re-link of a guide whose new neighbour was not created
+                self._call("applied", {"id": e["id"], "ok": False, "errors": ["skipped: the new guide was not created, so the chain was left as it was"]})
+                self.log("guide edit %d skipped: the new guide it links to was not created" % e["id"])
+                continue
             if e.get("create"):
                 try:
                     self._apply_create(e)
                 except tugdoc.TugError as err:
+                    failed_creates.add(e["id"])
                     self._call("applied", {"id": e["id"], "ok": False, "errors": err.errors[:4]})
                     self.log("guide create %d failed: %s" % (e["id"], err))
                 except Exception as err:
+                    failed_creates.add(e["id"])
                     self._call("applied", {"id": e["id"], "ok": False, "errors": ["bridge error: %r" % (err,)]})
                 continue
             try:

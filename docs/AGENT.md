@@ -98,7 +98,7 @@ The skill page contains a one-line Python example of the base64 step. Whether a 
 | `wowui ops -f file.json` | Send raw operations (including rules) from a file or from standard input |
 | `wowui schema` / `wowui guide` / `wowui example` | The full schema, a short briefing and an example |
 | `wowui tug ...` | Read and edit Guidelime guides (`wowui tug --help`) |
-| `wowui tug new "<name>" --like <guide> [--after <guide>]` | Create a new guide in the same pack as an existing one and link it into the `[NX]` chain; the steps come from `--text`, `-f file` or standard input. The new file is listed in the pack's `.toc` and registered in the running game; the game loads it itself from the next full start |
+| `wowui tug new "<name>" --like <guide> [--after <guide>] [--next <title>]` | Create a new guide in the same pack as an existing one and link it into the `[NX]` chain; the steps come from `--text`, `-f file` or standard input. The new file is listed in the pack's `.toc` and registered in the running game; the game loads it itself from the next full start |
 
 The task text format is `'Text'`, `'id::Text'` or `'id::Text::note'`. With one `::` the first part is the item id, not a note.
 
