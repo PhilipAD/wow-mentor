@@ -76,7 +76,7 @@ def decode(rec, adv=True, alen=19):
             return None
         o["sid"], o["spell"], o["school"] = f[8], f[9], f[10]
         i = 11
-    has_adv = ev in ("SPELL_CAST_SUCCESS", "SWING_DAMAGE") or (ev.endswith(("_DAMAGE", "_HEAL", "_ENERGIZE")) and not ev.endswith(("MISSED", "_LANDED")))
+    has_adv = ev in ("SPELL_CAST_SUCCESS", "SWING_DAMAGE", "DAMAGE_SHIELD") or (ev.endswith(("_DAMAGE", "_HEAL", "_ENERGIZE")) and not ev.endswith(("MISSED", "_LANDED")))
     if ev.startswith("SPELL_AURA") or ev in ("SPELL_CAST_START", "SPELL_CAST_FAILED"):
         has_adv = False
     # the block is recognised by its shape (two GUIDs), not by the ADVANCED_LOG_ENABLED flag, which the Forever client sets to 0 while still writing it
