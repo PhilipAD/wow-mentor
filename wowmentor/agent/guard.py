@@ -9,7 +9,7 @@
 import json, os, re, time
 
 HOME = os.path.join(os.path.expanduser("~"), ".wowmentor", "coach")
-SERVICES = ("com.wowmentor.bridge", "dev.wowfeed.tunnel", "dev.wowmentor.combatwatch", "dev.wowmentor.points")
+SERVICES = ("com.wowmentor.bridge", "dev.wowfeed.tunnel", "dev.wowmentor.combatwatch", "dev.wowmentor.points", "dev.wowmentor.context")
 REVERT_WINDOW = 3            # only an edit among the newest few can be the cause
 MAX_REVERTS_PER_HOUR = 3
 

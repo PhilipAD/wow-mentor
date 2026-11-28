@@ -27,7 +27,7 @@ class GuardTests(unittest.TestCase):
         r = G.read_incidents()
         self.assertEqual((len(r), r[0]["eid"], len(r[0]["text"])), (1, 7, 300))
         up = "123\t0\tcom.wowmentor.bridge\n-\t0\tdev.wowfeed.tunnel\n456\t0\tdev.wowmentor.points\n"
-        self.assertEqual(G.dead_services(up), ["dev.wowfeed.tunnel", "dev.wowmentor.combatwatch"])
+        self.assertEqual(G.dead_services(up), ["dev.wowfeed.tunnel", "dev.wowmentor.combatwatch", "dev.wowmentor.context"])
 
 
 if __name__ == "__main__":

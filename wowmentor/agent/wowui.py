@@ -903,6 +903,80 @@ def cmd_guard(a):
         time.sleep(a.every)
 
 
+def context_refresh(a, why="manual", note_zone=None):
+    """Rebuild the zone-dependent overlay text from the live feed and the Forever database (text only, positions untouched)."""
+    from . import context as X, points as PT
+    feed = read_feed(a)
+    fast = feed_section(feed, "FAST")
+    zone, mapid = X.zone_of(fast), X.map_of(fast)
+    if not zone:
+        return {"ok": False, "why": why, "errors": ["no zone in the feed yet"]}
+    m = re.search(r"\blevel=(\d+)", feed_section(feed, "SUMMARY") or "")
+    level = int(m.group(1)) if m else None
+    def js(args):
+        try:
+            return json.loads(_self(args))
+        except ValueError:
+            return {}
+    squares, rares = js(["db", "squares"]), js(["db", "rares"])
+    stops = X.parse_route(_self(["route"]))
+    skills = PT.parse_skills(feed_section(feed, "PROFESSIONS"))
+    ops = [{"op": "panel", "id": "here", "title": "Kill and collect here: %s" % zone}]
+    ops += [{"op": "child", "panel": "here", "component": c} for c in X.here_components(zone, squares, rares, level, stops, mapid)]
+    ops.append({"op": "child", "panel": "playbook", "component": {"id": "l3", "type": "text", "text": X.now_line(stops, mapid)}})
+    doc = js(["doc"])
+    doc = doc.get("doc", doc)
+    for p in doc.get("panels", []):
+        if p.get("id") == "crafts":
+            for c in p.get("children", []):
+                if c.get("text"):
+                    new = X.refresh_skills(c["text"], skills)
+                    if new != c["text"]:
+                        ops.append({"op": "child", "panel": "crafts", "component": dict(c, text=new)})
+    try:
+        send(base_url(a), ops, None, True)
+    except SystemExit:
+        return {"ok": False, "why": why, "errors": ["could not send the overlay update"]}
+    _self(["marks-auto"])
+    if note_zone:
+        from . import guard as G
+        G.incident("zone_entered", zone, "overlay refreshed; mentor: re-research this zone (Wowhead, hotfixes) next session", {"map": mapid})
+    return {"ok": True, "why": why, "zone": zone, "ops": len(ops)}
+
+
+def cmd_context(a):
+    """Refresh the zone-dependent panels now, or with --watch whenever the zone, the quest log or the level changes (and every 10 min)."""
+    if not a.watch:
+        print(json.dumps(context_refresh(a)))
+        return
+    since = get_ok(a, "events?limit=1")["last_eid"]
+    last_zone, due, last_full = None, 0.0, 0.0
+    trig = "zone_changed,quest_accepted,quest_turned_in,quest_complete,quest_removed,level_up,login"
+    print(json.dumps(context_refresh(a, "start")), flush=True)
+    last_full = time.time()
+    while True:
+        try:
+            res = get_ok(a, events_route(argparse.Namespace(types=trig, limit=100, wait=None), since))
+            since = res.get("next", since)
+            zone_new = None
+            for e in res.get("events", []):
+                if e["type"] == "zone_changed":
+                    z = (e.get("data") or {}).get("zone")
+                    if z and z != last_zone:
+                        zone_new, last_zone = z, z
+                        due = time.time() + 5
+                else:
+                    due = due or time.time() + 15
+            if (due and time.time() >= due) or time.time() - last_full > 600:
+                print(json.dumps(context_refresh(a, "zone" if zone_new else "events", note_zone=zone_new)), flush=True)
+                due, last_full = 0.0, time.time()
+        except SystemExit:
+            pass
+        except Exception as e:
+            print(json.dumps({"context_error": type(e).__name__}), flush=True)
+        time.sleep(a.every)
+
+
 def cmd_verdict(a):
     if a.clear:
         run(a, {"op": "verdict", "clear": True})
@@ -1985,6 +2059,7 @@ def main():
     p.add_argument("--legacy-free", type=int, help="Legacy points you have free (the game does not report them to addons)"); p.add_argument("--legacy-spent", action="append", help="'Perk=rank', repeatable")
     p = add("guard", cmd_guard, "watch for game errors (Lua, Guidelime parse) and dead services: undo a broken guide edit, restart services, write incidents"); p.add_argument("--watch", action="store_true"); p.add_argument("--every", type=float, default=20.0)
     p = add("incidents", cmd_incidents, "what the guard caught and did (read this at the start of a session)"); p.add_argument("--hours", type=float, default=0); p.add_argument("--limit", type=int, default=50)
+    p = add("context", cmd_context, "refresh the zone-dependent overlay text (here panel, Now line, skill numbers); --watch reacts to zone, quest and level changes"); p.add_argument("--watch", action="store_true"); p.add_argument("--every", type=float, default=5.0)
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")
