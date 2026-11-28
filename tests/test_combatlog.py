@@ -88,6 +88,19 @@ class CombatLogTests(unittest.TestCase):
         self.assertEqual(f["damage"], 86, "the _LANDED twin is not counted twice")
         self.assertEqual({s["spell"] for s in f["spells"]}, {"Shadow Bolt", "Fire Shield"})
 
+    def test_reference_knowledge(self):
+        from wowmentor.agent import combatknow as K
+        self.assertEqual(K.class_from_spells(["Frostbolt", "Counterspell", "Fireball"]), "Mage")
+        self.assertIsNone(K.class_from_spells(["Nothing"]))
+        self.assertIn("unfavored", K.matchup_tip("Priest"))
+        L = ["11/28 20:00:00.000-5  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1"] + fight("Player-9-ZZZ", "Mage", 10)
+        r = C.analyse(L, year=2026)
+        f = r["fights"][0]
+        f["enemy_spells"] = ["Frostbolt", "Polymorph"]
+        tips = C.advice([f])
+        self.assertTrue(any(t.startswith("Mage: rated even") for t in tips), tips)
+        self.assertTrue(any("Wowhead" in t or "wowfdb" in t for t in tips))
+
     def test_bad_lines_are_ignored(self):
         r = C.analyse(["", "garbage", "11/28 99:99:99.000-5  X,1", "11/28 20:00:00.000-5  SPELL_DAMAGE,1"], year=2026)
         self.assertEqual(r["fights"], [])

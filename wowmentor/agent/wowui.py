@@ -727,6 +727,10 @@ def combat_panel_ops(C, fights):
     ops = [{"op": "child", "panel": "fights", "component": {"id": "last", "type": "text", "text": ("Last: " + " | ".join(line(f) for f in last[:2])) if last else "No fights logged yet. Fight something with /combatlog on."}},
            {"op": "child", "panel": "fights", "component": {"id": "avg", "type": "text", "muted": True, "text": "Average DPS: " + avg}},
            {"op": "child", "panel": "fights", "component": {"id": "tip", "type": "text", "text": ("Fix: " + tips[0]) if tips else "Clean so far. Keep DoTs up and queue the next spell early."}}]
+    from . import combatknow as K
+    refs = [t for t in tips[1:] if t.endswith(")") and any(v in t for v in K.SOURCES.values())]
+    ops.append({"op": "child", "panel": "fights", "component": {"id": "ref", "type": "text", "muted": True,
+                "text": ((refs[0][:170] + "...") if refs and len(refs[0]) > 170 else (refs[0] if refs else "Reference: Wowhead Forever guides, ForeverDB, Blizzard hotfixes")) + " Data from %s." % K.UPDATED}})
     return ops
 
 
@@ -736,7 +740,8 @@ def combat_status(a, C):
     age = round(time.time() - os.path.getmtime(hb)) if os.path.exists(hb) else None
     logs = C.newest_logs(1)
     print(json.dumps({"ok": age is not None and age < 120, "watcher_heartbeat_age_s": age, "log": os.path.basename(logs[0]) if logs else None,
-                      "log_bytes": os.path.getsize(logs[0]) if logs else 0, "latest": os.path.join(d, "combat-latest.md"), "history": os.path.join(d, "combat-history.jsonl")}))
+                      "log_bytes": os.path.getsize(logs[0]) if logs else 0, "reference_updated": __import__("wowmentor.agent.combatknow", fromlist=["x"]).UPDATED, "reference_age_days": __import__("wowmentor.agent.combatknow", fromlist=["x"]).days_old(),
+                      "latest": os.path.join(d, "combat-latest.md"), "history": os.path.join(d, "combat-history.jsonl")}))
 
 
 def combat_watch(a, C):

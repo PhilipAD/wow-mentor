@@ -102,7 +102,7 @@ def hostile_npc(g):
 
 def new_fight(t):
     return {"start": t, "end": t, "targets": {}, "spells": {}, "pet": 0.0, "taken": 0.0, "taken_by": {}, "casts": [], "auras": {},
-            "open": {}, "deaths": 0, "kills": 0, "kill_names": [], "encounter": None, "mana0": None, "mana1": None, "maxmana": None, "heal": 0.0}
+            "open": {}, "enemy_spells": set(), "deaths": 0, "kills": 0, "kill_names": [], "encounter": None, "mana0": None, "mana1": None, "maxmana": None, "heal": 0.0}
 
 
 def spell_row(fight, name, sid):
@@ -171,6 +171,8 @@ def analyse(lines, me=None, year=None):
         cur["end"] = t
         if ev == "UNIT_DIED":
             continue
+        if mine_dst and d["sg"].startswith("Player-") and d["sg"] != myguid and d.get("spell"):
+            cur["enemy_spells"].add(d["spell"])
         if ev == "SPELL_CAST_START" and mine_src and d["sg"] == myguid:
             pending[d["spell"]] = t
         elif ev == "SPELL_CAST_SUCCESS" and d["sg"] == myguid:
@@ -204,6 +206,8 @@ def analyse(lines, me=None, year=None):
                                                           "npc": hostile_npc(d["dg"]), "maxhp": d.get("maxhp", 0.0)})
                 tg["dmg"] += amt; tg["last"] = t
             elif mine_dst:
+                if d["sg"].startswith("Player-") and d.get("spell"):
+                    cur["enemy_spells"].add(d["spell"])
                 cur["taken"] += amt
                 src = d["sn"] or "?"
                 cur["taken_by"][src] = cur["taken_by"].get(src, 0.0) + amt
@@ -290,7 +294,7 @@ def summary(fg):
             "spells": spells, "dot_uptime": uptime, "casts": ncast, "cpm": round(ncast / dur * 60, 1), "idle_s": round(idle, 1),
             "active_pct": round(100 * max(0.0, 1 - idle / dur)), "mana_spent": round(cost), "mana_start": fg["mana0"], "mana_end": fg["mana1"],
             "max_mana": fg["maxmana"], "taken": round(fg["taken"]), "taken_by": {k: round(v) for k, v in sorted(fg["taken_by"].items(), key=lambda kv: -kv[1])[:4]},
-            "deaths": fg["deaths"], "kills": fg["kills"], "kill_names": fg["kill_names"][:6], "encounter": fg["encounter"]}
+            "enemy_spells": sorted(fg["enemy_spells"])[:30], "deaths": fg["deaths"], "kills": fg["kills"], "kill_names": fg["kill_names"][:6], "encounter": fg["encounter"]}
 
 
 # ---------------------------------------------------------------- the rotation model
@@ -465,11 +469,31 @@ def advice(fights, rot=None, mana=None):
             near = min((sc for sc in rot["scenarios"] if sc["targets"] == n), key=lambda sc: abs(sc["seconds"] - f["seconds"]), default=None)
             if near and 0.6 <= near["seconds"] / f["seconds"] <= 1.6 and near["best_dps"] > f["dps"] * 1.12:
                 tips.append("%d-target %ds fight: you did %.0f DPS, the model says %s reaches %.0f (+%d%%)." % (n, f["seconds"], f["dps"], near["best"], near["best_dps"], round(100 * (near["best_dps"] / max(f["dps"], 1) - 1))))
+    try:
+        from . import combatknow as K
+        for f in fights[-3:]:
+            if f["kind"] == "pvp":
+                cls = K.class_from_spells(f.get("enemy_spells", []) + [x["name"] for x in []])
+                tip = K.matchup_tip(cls) if cls else None
+                if tip:
+                    tips.insert(0, tip)
+            for text, src in K.BY_KIND.get(f["kind"], [])[:1]:
+                if f["seconds"] >= 8:
+                    tips.append("%s (%s)" % (text, K.SOURCES[src]))
+            if f["kind"] == "boss":
+                for sp, u in f["dot_uptime"].items():
+                    if u < K.BENCH["dot_uptime_boss"] and not sp.startswith(CHANNELS):
+                        tips.append("%s uptime %d%% on a boss; the reference is %d%% or more." % (sp, round(u * 100), round(K.BENCH["dot_uptime_boss"] * 100)))
+        age = K.days_old()
+        if age > 14:
+            tips.append("Reference data is %d days old: ask the mentor to re-check Wowhead and the hotfix list." % age)
+    except Exception:
+        pass
     seen, out = set(), []
     for t in tips:
         if t not in seen:
             seen.add(t); out.append(t)
-    return out[:8]
+    return out[:12]
 
 
 # ---------------------------------------------------------------- files
