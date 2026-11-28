@@ -743,6 +743,26 @@ def cmd_db(a):
     print(json.dumps(res, indent=2, ensure_ascii=False))
 
 
+# ---------------------------------------------------------------- Wowhead Forever tooltips (open JSON endpoint, cached by the server)
+def cmd_wh(a):
+    if a.whcmd == "status":
+        route = "wh/status"
+    else:
+        params = {"type": a.whcmd, "id": a.id}
+        if a.raw:
+            params["raw"] = "1"
+        if a.fresh:
+            params["fresh"] = "1"
+        route = "wh/tooltip?" + urllib.parse.urlencode(params)
+    code, res = get_json(base_url(a), route)
+    if code != 200 or not res.get("ok", True):
+        fail(res.get("errors") or [json.dumps(res)[:300]])
+    if getattr(a, "text_only", False):
+        print(res.get("text", ""))
+        return
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+
+
 # ---------------------------------------------------------------- awareness helpers: sections, contradiction guard, route, autopsy, debrief
 FRESH_LIMITS = {"GUIDES": 120, "QUESTS": 300, "GUIDES_DONE": 400}
 
@@ -1634,6 +1654,13 @@ def main():
     p = add("session", cmd_session, "is the player in the game? state, foreground, last login/logout, bridge heartbeat"); p.add_argument("--compact", action="store_true")
     p = add("questions", cmd_questions, "open questions the player asked with /coach <text>"); p.add_argument("--all", action="store_true", help="include answered ones"); p.add_argument("--compact", action="store_true")
     p = add("builtin", cmd_builtin, "show or hide the built-in Character panel (me), or turn spoken advice on or off (voice: the game's text to speech, off by default, the player can override with /wfui voice)"); p.add_argument("which", choices=["me", "voice"]); p.add_argument("state", choices=["on", "off"])
+    wp = sub.add_parser("wh", help="Wowhead Forever tooltip lookup for a quest, npc, item, spell, zone or item-set id the offline database lacks (cached, rate limited; see `wowui wh --help`)",
+                        description="Looks an id up on Wowhead's open Forever tooltip endpoint through the server: name, level, plain tooltip text and, for npcs and objects, map coordinates (relative 0-100, the numbers /way takes). Answers are cached for a week. Use `wowui db` first: it is offline and instant.")
+    wsub = wp.add_subparsers(dest="whcmd", required=True, metavar="wh-command")
+    for nm in ("quest", "npc", "item", "spell", "zone", "item-set"):
+        q = wsub.add_parser(nm, help="tooltip for a %s id" % nm); q.set_defaults(fn=cmd_wh); q.add_argument("id", type=int)
+        q.add_argument("--raw", action="store_true", help="include Wowhead's raw JSON"); q.add_argument("--fresh", action="store_true", help="skip the cache"); q.add_argument("--text-only", action="store_true", dest="text_only", help="print only the tooltip text")
+    wsub.add_parser("status", help="requests made this hour, cache size, last error").set_defaults(fn=cmd_wh)
     tp = sub.add_parser("tug", help="live-edit the Guidelime TUGs leveling guide on the player's Mac (see `wowui tug --help`)",
                         description="Read, search and edit the guide files. Edits are validated here, written to the player's files by the bridge with a backup, and the player is asked to /reload.")
     tsub = tp.add_subparsers(dest="tugcmd", required=True, metavar="tug-command")

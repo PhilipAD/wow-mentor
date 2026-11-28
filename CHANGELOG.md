@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Wowhead Forever tooltip lookups
+
+- `wowui wh quest|npc|item|spell|zone|item-set <id>` asks the server to fetch Wowhead's open Forever tooltip (`nether.wowhead.com/forever/tooltip/<type>/<id>`) and returns the name, level, plain tooltip text and, for NPCs and objects, map coordinates. For ids the offline database lacks, such as quests added in a hotfix. Answers are cached for a week (a missing id for a day), requests are limited to one every 0.6 s and 120 an hour, redirects are never followed, and a cached copy is served when Wowhead is unreachable. `wowui wh status` shows the usage. Only that one open endpoint is used; nothing behind Wowhead's bot protection is touched. `WOWMENTOR_WH_OFF=1` switches it off and `WOWMENTOR_WH_KEY` sends an API key if Wowhead ever issues one. See PRIVACY.md.
+
 ### The mentor can create new guides
 
 - `wowui tug new "Alliance/36-37 City of Dalaran" --like "Alliance/32-33 Excavation Site" --after "Alliance/32-33 Stranglethorn Vale"` creates a brand-new Guidelime guide, not just edits to existing ones. It is modelled on an existing guide (same pack, same file wrapper, same line endings), gets its `[GA]`, `[N]`, `[NX]` and `[D]` headers built for it, and the guide named in `--after` is re-linked so the leveling chain runs through the new guide.
