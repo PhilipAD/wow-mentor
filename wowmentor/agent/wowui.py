@@ -1049,6 +1049,28 @@ def cmd_tug_set(a):
     tug_send(a, [{"guide": a.guide, "ops": [{"op": "set", "text": text.rstrip("\n")}], "note": a.note or ""}])
 
 
+def cmd_tug_new(a):
+    """Create a brand-new guide modelled on an existing one; optionally chain it after another guide. Steps come from --text, --file or stdin."""
+    if a.text is not None:
+        text = unescape(a.text)
+    else:
+        text = sys.stdin.read() if a.file in (None, "-") else open(a.file, encoding="utf-8").read()
+    body = {"name": a.guide, "like": a.like, "text": text.rstrip("\n"), "note": a.note or ""}
+    if a.after:
+        body["after"] = a.after
+    base = base_url(a)
+    if is_local(base):
+        code, raw = http(base + "/tug/create", json.dumps(body).encode())
+    else:
+        if size(body) > BUDGET:
+            fail(["the guide is %d bytes; the public endpoint takes about %d per request. Create it with a few steps, then add the rest with `wowui tug insert --at end`." % (size(body), BUDGET)])
+        code, raw = http("%s/tug/create?b=%s" % (base, enc(body)))
+    res = json.loads(raw)
+    if not res.get("ok"):
+        fail(res.get("errors") or [json.dumps(res)])
+    print(json.dumps(res, indent=2))
+
+
 def cmd_tug_ops(a):
     raw = sys.stdin.read() if a.file in (None, "-") else open(a.file, encoding="utf-8").read()
     try:
@@ -1638,6 +1660,7 @@ def main():
     p = tadd("sub", cmd_tug_sub, "replace text inside a step (or everywhere with --all)"); p.add_argument("guide"); p.add_argument("find"); p.add_argument("replace")
     addr_flags(p); p.add_argument("--all", action="store_true"); p.add_argument("--note")
     p = tadd("set", cmd_tug_set, "replace the whole guide body from a file or stdin"); p.add_argument("guide"); p.add_argument("-f", "--file"); p.add_argument("--note")
+    p = tadd("new", cmd_tug_new, "create a NEW guide file modelled on an existing one (same pack), optionally chained after a guide: --like GUIDE [--after GUIDE] [--text T | -f FILE | stdin]"); p.add_argument("guide", help='new name, e.g. "Alliance/36-37 City of Dalaran"'); p.add_argument("--like", required=True, help="an existing guide in the same pack"); p.add_argument("--after", help="a guide whose [NX] should point at the new one (the new one then points at its old next guide)"); p.add_argument("--text"); p.add_argument("-f", "--file"); p.add_argument("--note")
     p = tadd("ops", cmd_tug_ops, "send raw edit JSON ({guide, ops:[...]} or {edits:[...]}) from a file or stdin"); p.add_argument("-f", "--file")
     p = tadd("history", cmd_tug_history, "list restore points for a guide"); p.add_argument("guide")
     p = tadd("restore", cmd_tug_restore, "restore a guide: orig (as first found) or a version id from `tug history`"); p.add_argument("guide"); p.add_argument("version"); p.add_argument("--note")

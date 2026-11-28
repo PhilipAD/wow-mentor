@@ -8,7 +8,7 @@
 - **A way to draw on your screen**: panels with checklists, progress bars, notes, waypoints (map pins), toasts, chat lines and sounds. The commands are in a small program called `wowui`.
 - **Instant rules** that run inside the game (for example "warn me when my bags are almost full") and **events** that tell the AI what happened between its checks. See [RULES.md](RULES.md).
 - **A persistent memory** on your computer (`wowui memory`), so the AI can pick up where it left off after its own context resets, and `wowui brief` to read it all back in one go.
-- **Optional guide editing** for Guidelime guides (`wowui tug ...`), always with a backup.
+- **Optional guide editing** for Guidelime guides (`wowui tug ...`), always with a backup. It can also create a new guide (`wowui tug new`) and chain it into your leveling route.
 
 What it cannot do: press keys, click, move, target, cast, loot or accept quests. The game does not allow addons to do those things, and WoW Mentor does not try.
 
@@ -98,6 +98,7 @@ The skill page contains a one-line Python example of the base64 step. Whether a 
 | `wowui ops -f file.json` | Send raw operations (including rules) from a file or from standard input |
 | `wowui schema` / `wowui guide` / `wowui example` | The full schema, a short briefing and an example |
 | `wowui tug ...` | Read and edit Guidelime guides (`wowui tug --help`) |
+| `wowui tug new "<name>" --like <guide> [--after <guide>]` | Create a new guide in the same pack as an existing one and link it into the `[NX]` chain; the steps come from `--text`, `-f file` or standard input. The new file is listed in the pack's `.toc` and registered in the running game; the game loads it itself from the next full start |
 
 The task text format is `'Text'`, `'id::Text'` or `'id::Text::note'`. With one `::` the first part is the item id, not a note.
 

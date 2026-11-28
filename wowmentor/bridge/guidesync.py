@@ -110,6 +110,8 @@ class GuideSync(object):
     # ---------------------------------------------------------------- files
     def _rescan(self):
         self.files = discover(ADDONS)
+        dirs = [os.path.dirname(p) for p in self.files.values()]
+        self.common = (os.path.commonpath(dirs) if len(dirs) > 1 else dirs[0]) if dirs else ""
         try:
             for name, path in self.files.items():
                 dst = os.path.join(BACKUPS, "orig", name + ".lua")
@@ -154,12 +156,99 @@ class GuideSync(object):
                 if r and r.get("ok"):
                     self.sent[name] = h
 
+    # ---------------------------------------------------------------- new guides
+    def _pack_of(self, path):
+        """(pack folder, its .toc path) for a guide file: the nearest parent folder named Guidelime_* (never Guidelime itself)."""
+        d = os.path.dirname(path)
+        while True:
+            if os.path.basename(d).lower().startswith("guidelime_") and os.path.dirname(d) and os.path.realpath(os.path.dirname(d)) == os.path.realpath(ADDONS):
+                tocs = sorted(f for f in os.listdir(d) if f.lower().endswith(".toc"))
+                own = [f for f in tocs if f.lower()[:-4] == os.path.basename(d).lower()]
+                pick = own[0] if own else (tocs[0] if tocs else None)
+                return d, (os.path.join(d, pick) if pick else None)
+            parent = os.path.dirname(d)
+            if parent == d:
+                return None, None
+            d = parent
+
+    def _toc_add(self, toc, rel, after_rel):
+        """Add `rel` (backslash path under the pack folder) to the .toc, after the line of `after_rel` if present, else at the end.
+        Keeps the file's line endings and never removes a line. Returns the new text, or None when the entry is already listed."""
+        raw = read(toc)
+        eol = "\r\n" if "\r\n" in raw else "\n"
+        lines = raw.split(eol)
+        norm = lambda s: s.strip().replace("/", "\\").lower()
+        if any(norm(l) == norm(rel) for l in lines):
+            return None
+        at = next((i + 1 for i, l in enumerate(lines) if norm(l) == norm(after_rel)), None)
+        if at is None:
+            at = len(lines)
+            while at > 0 and not lines[at - 1].strip():
+                at -= 1
+        lines[at:at] = [rel]
+        out = eol.join(lines)
+        return out if out.endswith(eol) else out + eol
+
+    def _apply_create(self, e):
+        name, spec = e["guide"], e["create"]
+        tugdoc.check_new_name(name)
+        like = spec.get("like")
+        if like not in self.files:
+            raise tugdoc.TugError(["the model guide %r is not on disk any more" % like])
+        text = spec.get("text")
+        if not isinstance(text, str) or len(text) > tugdoc.MAX_FILE:
+            raise tugdoc.TugError(["no guide text to write"])
+        tugdoc.split_file(text)                                    # the Guidelime.registerGuide wrapper must be intact
+        pack, toc = self._pack_of(self.files[like])
+        if not pack or not toc:
+            raise tugdoc.TugError(["the model guide is not in a Guidelime_* pack with a .toc file: cannot list a new guide"])
+        path = os.path.normpath(os.path.join(self.common, *name.split("/"))) + ".lua"
+        if os.path.commonpath([os.path.realpath(pack), os.path.realpath(os.path.dirname(path))]) != os.path.realpath(pack):
+            raise tugdoc.TugError(["refusing to write outside the guide pack folder"])
+        if not os.path.isdir(os.path.dirname(path)):
+            raise tugdoc.TugError(["the folder %s does not exist: put the guide in an existing folder, such as the one of %s" % (os.path.dirname(name) or "(top)", like)])
+        if os.path.lexists(path):
+            raise tugdoc.TugError(["a file for %r already exists on disk" % name])
+        rel = os.path.relpath(path, pack).replace(os.sep, "\\")
+        new_toc = self._toc_add(toc, rel, os.path.relpath(self.files[like], pack).replace(os.sep, "\\"))
+        if new_toc is not None:
+            d = os.path.join(BACKUPS, "versions", "_toc")
+            os.makedirs(d, exist_ok=True)
+            shutil.copyfile(toc, os.path.join(d, "%d-%s" % (e["id"], os.path.basename(toc))))
+        write_atomic(path, text)
+        try:
+            if new_toc is not None:
+                write_atomic(toc, new_toc)
+        except BaseException:
+            try:
+                os.remove(path)                                    # the only file ever removed: the one just written, so the pack stays consistent
+            except OSError:
+                pass
+            raise
+        self._rescan()
+        self.sent[name] = tugdoc.sha(read(path))
+        kv = self.get_kv()
+        live = self.game_age() is not None and self.game_age() < 15 and kv is not None
+        boot = kv.get("uiboot") if live else None
+        self._call("applied", {"id": e["id"], "ok": True, "text": text, "versions": self.versions(name), "game_live": live, "boot": boot})
+        self.pending_reload, self.boot_at_edit = True, boot
+        self.log("guide %s created (%s) and listed in %s" % (name, os.path.basename(path), os.path.basename(toc)))
+
     def apply_pending(self):
         r = self._call("pending")
         if not r or not r.get("ok"):
             return
         for e in r["queue"]:
             name = e["guide"]
+            if e.get("create"):
+                try:
+                    self._apply_create(e)
+                except tugdoc.TugError as err:
+                    self._call("applied", {"id": e["id"], "ok": False, "errors": err.errors[:4]})
+                    self.log("guide create %d failed: %s" % (e["id"], err))
+                except Exception as err:
+                    self._call("applied", {"id": e["id"], "ok": False, "errors": ["bridge error: %r" % (err,)]})
+                continue
             try:
                 if name not in self.files:
                     raise tugdoc.TugError(["guide %r is not on disk any more" % name])

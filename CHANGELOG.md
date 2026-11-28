@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+### The mentor can create new guides
+
+- `wowui tug new "Alliance/36-37 City of Dalaran" --like "Alliance/32-33 Excavation Site" --after "Alliance/32-33 Stranglethorn Vale"` creates a brand-new Guidelime guide, not just edits to existing ones. It is modelled on an existing guide (same pack, same file wrapper, same line endings), gets its `[GA]`, `[N]`, `[NX]` and `[D]` headers built for it, and the guide named in `--after` is re-linked so the leveling chain runs through the new guide.
+- The bridge writes the new file next to the model guide, adds one line to the pack's `.toc` (after the model guide's line, with a backup in `guide-backups/versions/_toc`), and the running game registers the guide live, like an edit. The `.toc` line is what makes the game load it at the next full game start (a `/reload` does not re-read the `.toc`).
+- Safety: the name is checked (letters, digits, spaces and `& , ' _ -`, at most four folders, no `.` or `..`), the file must land inside the guide pack folder, no folder is ever created, an existing file is never overwritten, and if the `.toc` cannot be written the new file is removed again. Nothing else in the `.toc` changes.
+
 ### Bigger agent memory
 
 - The mentor's memory holds 2000 notes (was 200) of up to 1200 characters (was 1000) and a running summary of up to 12000 characters (was 6000). When the note list is full the oldest note moves to an archive (up to 20000 kept, read with `GET memory?archive=1`) instead of being deleted, and `memory show` reports how many are archived.

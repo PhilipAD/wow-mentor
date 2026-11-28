@@ -203,6 +203,47 @@ def apply_to_text(text, ops):
     return out, summary, warns, new
 
 
+# ---------------------------------------------------------------- new guides
+# A new guide's name is its path under the pack's guide folder, like "Alliance/36-37 City of Dalaran": letters, digits and a few
+# punctuation marks, at most four levels, no "." or ".." parts, no leading dot, never a way out of the pack folder.
+NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 &,'_-]{0,78}(?:/[A-Za-z0-9][A-Za-z0-9 &,'_-]{0,78})*\Z")
+_HEADER_LINE = re.compile(r"^\[(?:GA|NX|N|D)(?=[ A-Za-z0-9#])")
+
+
+def check_new_name(name):
+    if not isinstance(name, str) or not name.strip() or name != name.strip():
+        raise TugError(["name: required, e.g. \"Alliance/36-37 City of Dalaran\" (no leading or trailing space)"])
+    if not NAME_OK.match(name) or name.count("/") > 3:
+        raise TugError(["name %r is not allowed: letters, digits, spaces and & , ' _ - only, folders separated by /" % name[:80]])
+    return name
+
+
+def build_new_file(like_text, name, body_text, next_title=None):
+    """The full file text of a brand-new guide: the wrapper and pack name of the guide it is modelled on, then [GA], [N], optional
+    [NX] and [D] headers, then the steps. Header lines inside body_text are dropped (the headers are built here so they are always
+    right). Returns (file_text, lines)."""
+    check_new_name(name)
+    pre, like_lines, suf, eol = split_file(like_text)
+    title = name.split("/")[-1]
+    if not isinstance(body_text, str):
+        raise TugError(["text: the guide steps, one per line"])
+    body = [l.rstrip("\r") for l in body_text.replace("\r\n", "\n").split("\n")]
+    body = [l for l in body if l.strip() and not _HEADER_LINE.match(l)]
+    if not body:
+        raise TugError(["text: at least one step line is needed"])
+    ga = next((l for l in like_lines if re.match(r"^\[GA[ ]", l)), None)
+    heads = ([ga] if ga else []) + ["[N%s]" % title] + (["[NX%s]" % next_title] if next_title else []) + \
+            ["[D This guide was added by your mentor.]"]
+    lines = heads + body
+    errs, _ = lint(lines, {"N": 1, "NX": 1 if next_title else 0, "GA": 1 if ga else 0})
+    if errs:
+        raise TugError(errs[:8])
+    out = join_file(pre, lines, suf, eol)
+    if len(out) > MAX_FILE:
+        raise TugError(["guide would be %d bytes; limit %d" % (len(out), MAX_FILE)])
+    return out, lines
+
+
 def numbered(lines, first=1, last=None, width=0):
     last = last or len(lines)
     return "\n".join("%4d  %s" % (i, lines[i - 1]) for i in range(max(1, first), min(len(lines), last) + 1))

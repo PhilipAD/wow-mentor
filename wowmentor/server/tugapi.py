@@ -182,6 +182,55 @@ class TugAPI:
         self.save()
         return 200, {"ok": True, "queued": replies, "note": "applied to the guide file within a few seconds; the player then gets a /reload prompt"}
 
+    # ---------------------------------------------------------------- new guides
+    def r_create(self, method, q, body):
+        """Create a brand-new guide modelled on an existing one (same pack, same wrapper). Body: {"name": "Alliance/36-37 X",
+        "like": <an existing guide>, "text": <steps, one per line>, "after": <optional guide whose [NX] should point at the new
+        one; the new guide then points at that guide's old next guide>, "note": ...}. The bridge writes the file, lists it in the
+        pack's .toc, and the running game registers it live; the .toc line is what loads it at the next full game start."""
+        if method == "GET":
+            try:
+                raw = q["b"][0]
+                body = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+            except Exception as e:
+                raise tugdoc.TugError(["GET /tug/create needs ?b=<base64url JSON>: %s" % e])
+        if not isinstance(body, dict):
+            raise tugdoc.TugError(['body must be {"name": ..., "like": ..., "text": ...}'])
+        name = tugdoc.check_new_name(body.get("name"))
+        if any(k.lower() == name.lower() or k.lower() == name.lower() + ".lua" for k in self.s["guides"]):
+            raise tugdoc.TugError(["a guide named %r already exists (edit it with `wowui tug replace` or pick another name)" % name])
+        like = self.resolve(body.get("like", ""))
+        after = self.resolve(body["after"]) if body.get("after") else None
+        next_title = None
+        relink = None
+        if after:
+            after_lines = self.lines_of(after)
+            next_title = next((re.match(r"^\[NX\s*(.*?)\]", l).group(1) for l in after_lines if re.match(r"^\[NX", l)), None) or None
+            relink = [{"op": "replace", "match": "[NX", "expect": "[NX", "text": "[NX%s]" % name.split("/")[-1]}]
+            try:
+                relinked, _, _, _ = tugdoc.apply_to_text(self.s["guides"][after]["text"], relink) if next_title else (None, None, None, None)
+            except tugdoc.TugError as err:
+                raise tugdoc.TugError(["after %s: %s" % (after, m) for m in err.errors])
+        text, lines = tugdoc.build_new_file(self.s["guides"][like]["text"], name, body.get("text"), next_title)
+        note = str(body.get("note", ""))[:200]
+        self.s["seq"] += 1
+        entry = {"id": self.s["seq"], "guide": name, "ops": None, "restore": None, "create": {"like": like, "text": text},
+                 "note": note, "t": time.time(), "status": "queued", "summary": ["created guide %s (%d lines) modelled on %s" % (name, len(lines), like)]}
+        self.s["queue"].append(entry)
+        self.s["guides"][name] = {"text": text, "hash": tugdoc.sha(text), "t": time.time()}
+        replies = [{"id": entry["id"], "guide": name, "summary": entry["summary"], "warnings": [], "lines": len(lines)}]
+        if after and next_title:
+            self.s["seq"] += 1
+            e2 = {"id": self.s["seq"], "guide": after, "ops": relink, "restore": None, "note": ("link to new guide: " + note)[:200], "t": time.time(),
+                  "status": "queued", "summary": ["[NX] of %s now points at %s" % (after, name.split("/")[-1])]}
+            self.s["queue"].append(e2)
+            self.s["guides"][after] = {"text": relinked, "hash": tugdoc.sha(relinked), "t": time.time()}
+            replies.append({"id": e2["id"], "guide": after, "summary": e2["summary"], "warnings": []})
+        self.s["queue"] = self.s["queue"][-200:]
+        self.save()
+        return 200, {"ok": True, "queued": replies, "note": "the new guide file is written and listed in the pack's .toc within a few seconds and registered in the running game; "
+                     "it is loaded by the game itself at the next full game start (not /reload)"}
+
     # ---------------------------------------------------------------- bridge
     def r_file(self, method, q, body):
         self.s["bridge_t"] = time.time()

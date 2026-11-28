@@ -65,6 +65,64 @@ class GuideSyncTests(unittest.TestCase):
         panels = [p["id"] for p in jhttp(ui + "/state?t=1")[1]["doc"]["panels"]]
         self.assertNotIn("tug-reload", panels)
 
+    def _make_toc(self):
+        pack = os.path.join(self.addons, "Guidelime_SamplePack")
+        toc = os.path.join(pack, "Guidelime_SamplePack.toc")
+        with open(toc, "w", newline="") as f:
+            f.write("## Title: Sample\r\n## Dependencies: Guidelime\r\n\r\nGuides\\Zones\\Sample 1-3 Start Zone.lua\r\nGuides\\Zones\\Sample 3-5 Next Zone.lua\r\n")
+        return toc
+
+    def test_create_guide_cycle(self):
+        gs, ui = self.gs, self.s.ui
+        toc = self._make_toc()
+        gs.scan()
+        code, r = jhttp(ui + "/tug/create", {"name": "Sample 2-3 Extra", "like": "start zone", "after": "Sample 1-3 Start Zone", "note": "new", "text": "Accept: [QA7]\nTurnIn: [QT7]"})
+        self.assertEqual(code, 200, r)
+        self.assertEqual([q["guide"] for q in r["queued"]], ["Sample 2-3 Extra", "Sample 1-3 Start Zone"])
+        # the server cache already knows the new guide and the new chain, so the next edits can be planned at once
+        self.assertEqual([g["name"] for g in jhttp(ui + "/tug/route?start=Sample%201-3%20Start%20Zone")[1]["route"]], ["Sample 1-3 Start Zone", "Sample 2-3 Extra", "Sample 3-5 Next Zone"])
+        gs.apply_pending()
+        newp = os.path.join(self.addons, "Guidelime_SamplePack", "Guides", "Zones", "Sample 2-3 Extra.lua")
+        text = G.read(newp)
+        self.assertIn("[NSample 2-3 Extra]", text)
+        self.assertIn("[NXSample 3-5 Next Zone]", text)
+        self.assertIn("Accept: [QA7]", text)
+        self.assertEqual(text.count("\r\n"), text.count("\n"), "line endings follow the model guide")
+        self.assertIn("[NXSample 2-3 Extra]", G.read(gs.path("Sample 1-3 Start Zone")))
+        tocs = G.read(toc).split("\r\n")
+        self.assertEqual(tocs[tocs.index("Guides\\Zones\\Sample 1-3 Start Zone.lua") + 1], "Guides\\Zones\\Sample 2-3 Extra.lua", "listed right after the model guide")
+        self.assertEqual(len([l for l in tocs if l]), 5, "nothing else in the .toc changed")
+        self.assertTrue(os.listdir(os.path.join(self.tmp, "backups", "versions", "_toc")), "the .toc is backed up before it changes")
+        st = jhttp(ui + "/tug/status")[1]
+        self.assertTrue(all(x["ok"] for x in st["recent"][-2:]), st)
+        self.assertIn("Sample 2-3 Extra", gs.files)
+        # asking again, or for a bad name, is refused before anything is queued
+        self.assertEqual(jhttp(ui + "/tug/create", {"name": "sample 2-3 extra", "like": "start zone", "text": "x"})[0], 400)
+        for bad in ("../Evil", "a/../b", "", "bad.lua"):
+            self.assertEqual(jhttp(ui + "/tug/create", {"name": bad, "like": "start zone", "text": "Accept: [QA1]"})[0], 400, bad)
+        self.assertEqual(jhttp(ui + "/tug/create", {"name": "Other", "like": "no such guide", "text": "Accept: [QA1]"})[0], 400)
+
+    def test_create_guide_failures_leave_the_pack_alone(self):
+        gs, ui = self.gs, self.s.ui
+        gs.scan()
+        # no .toc in the pack: refused, nothing written
+        code, r = jhttp(ui + "/tug/create", {"name": "No Toc", "like": "start zone", "text": "Accept: [QA1]"})
+        self.assertEqual(code, 200, r)
+        gs.apply_pending()
+        self.assertFalse(jhttp(ui + "/tug/status")[1]["recent"][-1]["ok"])
+        zones = os.path.join(self.addons, "Guidelime_SamplePack", "Guides", "Zones")
+        self.assertEqual(sorted(os.listdir(zones)), ["Sample 1-3 Start Zone.lua", "Sample 3-5 Next Zone.lua"])
+        # a folder that does not exist is refused (no folders are created), and so is an existing file
+        self._make_toc()
+        jhttp(ui + "/tug/create", {"name": "Nowhere/Deep", "like": "start zone", "text": "Accept: [QA1]"})
+        gs.apply_pending()
+        self.assertFalse(jhttp(ui + "/tug/status")[1]["recent"][-1]["ok"])
+        self.assertFalse(os.path.exists(os.path.join(zones, "Nowhere")))
+        G.write_atomic(os.path.join(zones, "Taken.lua"), "Guidelime.registerGuide(\n[[\n[NTaken]\n]], \"Sample Pack\")")
+        self.assertEqual(jhttp(ui + "/tug/create", {"name": "Fresh", "like": "start zone", "text": "Accept: [QA1]"})[0], 200)
+        gs.apply_pending()
+        self.assertTrue(os.path.exists(os.path.join(zones, "Fresh.lua")))
+
 
 if __name__ == "__main__":
     unittest.main()
