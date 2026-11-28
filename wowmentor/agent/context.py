@@ -132,3 +132,31 @@ def gear_lines(equip):
             (", " + slots["Ranged"] + " is your wand") if slots.get("Ranged") else "")
         out["wand"] = ("Empty slots: %s. Fill them from dungeon quest rewards and drops. Repair first." % ", ".join(empty)) if empty else "Every slot is filled. Upgrade the lowest item level first."
     return out
+
+
+def log_quests(quests_text):
+    """QUESTS feed section -> [(id, name, complete)]."""
+    return [(int(i), n.strip(), st == "COMPLETE") for st, n, i in re.findall(r"\[(COMPLETE|in progress|failed)\] (.+?) \(L\d+\) #(\d+)", quests_text or "")]
+
+
+def turnin_ids(search_text):
+    """`wowui tug search QT` output -> every quest id some guide hands in."""
+    return set(int(x) for x in re.findall(r"\[QT(\d+)", search_text or ""))
+
+
+def guide_gaps(log, covered):
+    return [(qid, name, done) for qid, name, done in log if qid not in covered]
+
+
+def turnin_ids_from_files(addons_dirs):
+    """Every [QT<id>] in the guide packs on disk (complete, unlike a capped search)."""
+    import glob, os
+    ids = set()
+    for d in addons_dirs:
+        for f in glob.glob(os.path.join(d, "GuideLime*", "**", "*.lua"), recursive=True):
+            try:
+                with open(f, encoding="utf-8", errors="replace") as fh:
+                    ids.update(int(x) for x in re.findall(r"\[QT(\d+)", fh.read()))
+            except OSError:
+                pass
+    return ids

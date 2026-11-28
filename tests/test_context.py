@@ -35,6 +35,11 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(g["wand"].split(".")[0], "Empty slots: Head")
         self.assertIn("Staff is your weapon, Wand is your wand", g["weapon"])
 
+    def test_guide_gaps(self):
+        log = X.log_quests("[COMPLETE] Messenger to Darkshire (L18) #146\n[in progress] Morganth (L27) #249")
+        self.assertEqual(log, [(146, "Messenger to Darkshire", True), (249, "Morganth", False)])
+        self.assertEqual(X.guide_gaps(log, {249}), [(146, "Messenger to Darkshire", True)])
+
     def test_skill_numbers_refresh_and_zone_parse(self):
         self.assertEqual(X.refresh_skills("Alchemy 53/150: buy herbs. Engineering 46/75.", {"Alchemy": (61, 150)}), "Alchemy 61/150: buy herbs. Engineering 46/75.")
         self.assertEqual(X.zone_of("Position: map=1440 (Ashenvale) x=1 y=2\nZone: Ashenvale | Subzone: Maestra's Post"), "Ashenvale")

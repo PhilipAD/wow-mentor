@@ -941,6 +941,27 @@ def context_refresh(a, why="manual", note_zone=None):
     except SystemExit:
         return {"ok": False, "why": why, "errors": ["could not send the overlay update"]}
     _self(["marks-auto"])
+    # quests in the log that no guide hands in: tell the mentor (once each) so the step gets added in the right place
+    try:
+        from . import guard as G
+        seenp = os.path.join(G.HOME, "guide-gaps.json")
+        try:
+            with open(seenp, encoding="utf-8") as fh:
+                seen = set(json.load(fh))
+        except (OSError, ValueError):
+            seen = set()
+        from . import combatlog as CL
+        covered = X.turnin_ids_from_files([os.path.join(os.path.dirname(d), "Interface", "AddOns") for d in CL.log_dirs()])
+        if covered:
+            for qid, name, done in X.guide_gaps(X.log_quests(feed_section(feed, "QUESTS")), covered):
+                if qid not in seen:
+                    seen.add(qid)
+                    G.incident("guide_gap", "%s (#%d%s) is in the quest log but no guide hands it in" % (name, qid, ", complete" if done else ""),
+                               "mentor: add the turn-in step to the right guide next session", {"quest": qid})
+            with open(seenp, "w", encoding="utf-8") as fh:
+                json.dump(sorted(seen), fh)
+    except Exception:
+        pass
     if note_zone:
         from . import guard as G
         G.incident("zone_entered", zone, "overlay refreshed; mentor: re-research this zone (Wowhead, hotfixes) next session", {"map": mapid})
