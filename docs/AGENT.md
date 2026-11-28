@@ -99,6 +99,7 @@ The skill page contains a one-line Python example of the base64 step. Whether a 
 | `wowui schema` / `wowui guide` / `wowui example` | The full schema, a short briefing and an example |
 | `wowui tug ...` | Read and edit Guidelime guides (`wowui tug --help`) |
 | `wowui wh quest <id>` (also `npc`, `item`, `spell`, `zone`, `item-set`, `status`) | Look an id up on Wowhead's open Forever tooltip endpoint through the server: name, level, tooltip text and map coordinates. Cached for a week and rate limited. Use `wowui db` first, it is offline |
+| `wowui whb start` / `status` / `get <path>` / `stop` | Read Wowhead Forever list, search and entity pages (for example `/forever/quests/zone:33`) through a visible Chrome window you open and approve on this computer. If Wowhead shows a human check the tool stops with `needs_human`: you complete it in the window, it never solves it. Slow (2 s gap, 200 pages an hour), cached for a week. Only with Wowhead's permission |
 | `wowui tug new "<name>" --like <guide> [--after <guide>] [--next <title>]` | Create a new guide in the same pack as an existing one and link it into the `[NX]` chain; the steps come from `--text`, `-f file` or standard input. The new file is listed in the pack's `.toc` and registered in the running game; the game loads it itself from the next full start |
 
 The task text format is `'Text'`, `'id::Text'` or `'id::Text::note'`. With one `::` the first part is the item id, not a note.

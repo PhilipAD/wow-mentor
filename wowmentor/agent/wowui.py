@@ -763,6 +763,38 @@ def cmd_wh(a):
     print(json.dumps(res, indent=2, ensure_ascii=False))
 
 
+def cmd_whb(a):
+    """Read Wowhead pages through a visible Chrome window the player opens and approves (see wowmentor/agent/whbrowser.py)."""
+    try:
+        from . import whbrowser as B
+    except ImportError:
+        fail(["`wowui whb` runs on the computer that has WoW Mentor installed, because it opens a browser window there; this copy of wowui is the single downloaded file"])
+    try:
+        if a.whbcmd == "start":
+            res = B.start()
+        elif a.whbcmd == "stop":
+            res = B.stop()
+        elif a.whbcmd == "status":
+            res = B.status()
+        else:
+            res = B.get(a.path, fresh=a.fresh, retry_now=a.retry_now, save_html=a.html)
+            if a.out:
+                with open(a.out, "w", encoding="utf-8") as f:
+                    json.dump(res, f, ensure_ascii=False)
+                res = dict(res, saved_to=a.out)
+            n = max(0, a.max_rows)
+            for lv in res.get("listviews", []):
+                if len(lv["rows"]) > n:
+                    lv["rows_not_shown"] = len(lv["rows"]) - n
+                    lv["rows"] = lv["rows"][:n]
+            res["entities"] = [dict(e, data=({k: v for k, v in list(e["data"].items())[:24]})) for e in res.get("entities", [])[:20]]
+            res["gatherer"] = [{"type": g["type"], "build": g["build"], "entries": len(g["data"])} for g in res.get("gatherer", [])]
+    except B.WhError as e:
+        print(json.dumps(dict({"ok": False, "errors": [e.msg]}, **e.extra), ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+
+
 # ---------------------------------------------------------------- awareness helpers: sections, contradiction guard, route, autopsy, debrief
 FRESH_LIMITS = {"GUIDES": 120, "QUESTS": 300, "GUIDES_DONE": 400}
 
@@ -1661,6 +1693,15 @@ def main():
         q = wsub.add_parser(nm, help="tooltip for a %s id" % nm); q.set_defaults(fn=cmd_wh); q.add_argument("id", type=int)
         q.add_argument("--raw", action="store_true", help="include Wowhead's raw JSON"); q.add_argument("--fresh", action="store_true", help="skip the cache"); q.add_argument("--text-only", action="store_true", dest="text_only", help="print only the tooltip text")
     wsub.add_parser("status", help="requests made this hour, cache size, last error").set_defaults(fn=cmd_wh)
+    bp = sub.add_parser("whb", help="read Wowhead Forever list, search and entity pages through a visible Chrome window you open and approve (see `wowui whb --help`)",
+                        description="Opens a dedicated Chrome window on THIS computer. If Wowhead shows a human check, complete it in that window yourself: the tool never solves it and stops with needs_human. Then `get` reads pages through the same window, slowly (2 s gap, 200 an hour), and caches the data they carry. Only with Wowhead's permission. For one id use `wowui wh` instead.")
+    bsub = bp.add_subparsers(dest="whbcmd", required=True, metavar="whb-command")
+    bsub.add_parser("start", help="open the Chrome window (its own profile)").set_defaults(fn=cmd_whb)
+    bsub.add_parser("status", help="is it running, did Wowhead ask for a human check, pages read this hour").set_defaults(fn=cmd_whb)
+    bsub.add_parser("stop", help="close the Chrome window").set_defaults(fn=cmd_whb)
+    q = bsub.add_parser("get", help="read one page, e.g. /forever/quests/zone:33 or /forever/npc=227853"); q.set_defaults(fn=cmd_whb)
+    q.add_argument("path"); q.add_argument("--fresh", action="store_true", help="skip the one week cache"); q.add_argument("--retry-now", action="store_true", dest="retry_now", help="try again after you completed a human check")
+    q.add_argument("--html", help="also save the page's HTML to this file"); q.add_argument("--out", help="write the full extraction (all rows) to this JSON file"); q.add_argument("--max-rows", type=int, default=25, dest="max_rows", help="rows of each list shown here (default 25)")
     tp = sub.add_parser("tug", help="live-edit the Guidelime TUGs leveling guide on the player's Mac (see `wowui tug --help`)",
                         description="Read, search and edit the guide files. Edits are validated here, written to the player's files by the bridge with a backup, and the player is asked to /reload.")
     tsub = tp.add_subparsers(dest="tugcmd", required=True, metavar="tug-command")

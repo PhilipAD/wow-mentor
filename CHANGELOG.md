@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+### Wowhead pages through a window you approve
+
+- `wowui whb start|status|get|stop` reads Wowhead Forever list, search and entity pages (for example `/forever/quests/zone:33`, `/forever/npc=227853`) through a dedicated, visible Chrome window on your own computer, using Chrome's local debugging port and a small standard-library WebSocket client (no Playwright, no downloads). It extracts what the page embeds: list-view rows, `g_<type>[id]` entity objects, Gatherer data and map pins.
+- It never solves Wowhead's human check: when one appears it stops with `needs_human` and pauses for ten minutes, you complete the check in the window yourself, then `get ... --retry-now`. Pages are read at least 2 s apart, at most 200 an hour, only on `/forever/...` and `/search`, and cached for a week. It is meant to be used with Wowhead's permission.
+
 ### Wowhead Forever tooltip lookups
 
 - `wowui wh quest|npc|item|spell|zone|item-set <id>` asks the server to fetch Wowhead's open Forever tooltip (`nether.wowhead.com/forever/tooltip/<type>/<id>`) and returns the name, level, plain tooltip text and, for NPCs and objects, map coordinates. For ids the offline database lacks, such as quests added in a hotfix. Answers are cached for a week (a missing id for a day), requests are limited to one every 0.6 s and 120 an hour, redirects are never followed, and a cached copy is served when Wowhead is unreachable. `wowui wh status` shows the usage. Only that one open endpoint is used; nothing behind Wowhead's bot protection is touched. `WOWMENTOR_WH_OFF=1` switches it off and `WOWMENTOR_WH_KEY` sends an API key if Wowhead ever issues one. See PRIVACY.md.
