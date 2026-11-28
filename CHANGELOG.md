@@ -1,5 +1,7 @@
 # Changelog
 
+- Mentor chat tab: Mentor chat lines now go to their own chat tab named "Mentor" (made once, out of combat; right-click the tab to move it to its own window). `/wfui mentortab off` returns them to the main window.
+
 - `wowui points`: reads your talent ranks from the feed and shows the next talent points (Wrack path, with the 20 and 30 point gates) and the next Legacy point on the `points` overlay panel; `--watch` keeps it current. Legacy points are not visible to addons, so their state is a small file set with `--legacy-free` and `--legacy-spent`.
 
 - Combat log review: `wowui combat` reads WoWCombatLog*.txt, splits fights (pack 1-4, boss, pvp), reports damage by spell, DoT uptime, idle time, mana, deaths, and a rotation model for 1-4 targets built from the player's own numbers (including Wrack speeding up DoTs). `--watch --coach` tells the coach after each fight. The addon switches /combatlog on at login.

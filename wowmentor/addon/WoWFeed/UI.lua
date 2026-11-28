@@ -640,6 +640,40 @@ local function cycleCandidates(names, order)
 	end)
 	return out
 end
+-- Mentor tab: every Mentor chat line goes to a chat tab named "Mentor" (made once, out of combat). Right-click the tab for
+-- Settings or drag it out into its own window. `/wfui mentortab off` sends them to the main chat window again.
+function UI.mentorFrame()
+	if DB.mentorTab == false or not DEFAULT_CHAT_FRAME then return DEFAULT_CHAT_FRAME end
+	local f = S.mentorFrame
+	if f and f.GetName and f:GetName() then
+		local ok, name = pcall(GetChatWindowInfo, tonumber((f:GetName():match("(%d+)$"))) or 0)
+		if ok and name == "Mentor" then return f end
+	end
+	for i = 1, (NUM_CHAT_WINDOWS or 10) do
+		local ok, name = pcall(GetChatWindowInfo, i)
+		local cf = ({ ChatFrame1, ChatFrame2, ChatFrame3, ChatFrame4, ChatFrame5, ChatFrame6, ChatFrame7, ChatFrame8, ChatFrame9, ChatFrame10 })[i]
+		if ok and name == "Mentor" and cf then S.mentorFrame = cf; return cf end
+	end
+	if truthy(call(InCombatLockdown)) or (S.mentorTryAt and GetTime() - S.mentorTryAt < 30) or not FCF_OpenNewWindow then return DEFAULT_CHAT_FRAME end
+	S.mentorTryAt = GetTime()
+	local ok, nf = pcall(FCF_OpenNewWindow, "Mentor")
+	if ok and type(nf) == "table" and nf.AddMessage then
+		pcall(ChatFrame_RemoveAllMessageGroups, nf)
+		pcall(ChatFrame_RemoveAllChannels, nf)
+		if FCF_SelectDockFrame then pcall(FCF_SelectDockFrame, DEFAULT_CHAT_FRAME) end
+		S.mentorFrame = nf
+		if not DB.mentorTabNoted then
+			DB.mentorTabNoted = true
+			DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffMentor|r: Mentor messages now appear in the Mentor chat tab. Right-click the tab to move it to its own window.")
+		end
+		return nf
+	end
+	return DEFAULT_CHAT_FRAME
+end
+function UI.mentorSay(text)
+	local f = UI.mentorFrame()
+	if f and f.AddMessage then f:AddMessage("|cff33ccffMentor|r: " .. tostring(text)) end
+end
 -- Target any reads the enemy nameplates; with them off it can only fall back to the name macro (list order, not distance). Turn
 -- them on once, out of combat, and say so in chat (V hides them again; the fallback still works then).
 function UI.ensureEnemyPlates()
@@ -653,8 +687,8 @@ function UI.ensureEnemyPlates()
 		local ok, v = pcall(GetCVar, cv)
 		if not (ok and tostring(v) == "1") and pcall(SetCVar, cv, "1") then changed = true end
 	end
-	if changed and DEFAULT_CHAT_FRAME then
-		DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffMentor|r: enemy nameplates now always show, so Target any can cycle through every listed creature around you (V hides them again)")
+	if changed then
+		UI.mentorSay("enemy nameplates now always show, so Target any can cycle through every listed creature around you (V hides them again)")
 	end
 	return changed
 end
@@ -1427,7 +1461,7 @@ function UI.abandonQuest(qid)
 			end
 		end
 	end)
-	if ok and title and DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffMentor|r: abandoned " .. title .. " (you asked to clear old quests)") end
+	if ok and title then UI.mentorSay("abandoned " .. title .. " (you asked to clear old quests)") end
 	return ok and title or nil
 end
 
@@ -1435,7 +1469,7 @@ local function runAction(a)
 	if a.name == "flash" then if FlashClientIcon then pcall(FlashClientIcon) end
 	elseif a.name == "sound" then playSound(a.sound or "ping")
 	elseif a.name == "chat" then
-		if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffMentor|r: " .. expand(a.text or "")) end
+		UI.mentorSay(expand(a.text or ""))
 		playSound(a.sound)
 	elseif a.name == "track_quest" and a.quest then
 		focusQuest(a.quest)
@@ -2102,6 +2136,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "unlock" then DB.locked = false; say("unlocked: drag a panel by its title, or hold Shift and drag anywhere on it")
 	elseif cmd == "me" then DB.hideMe = not DB.hideMe; pcall(refreshBuiltin); say(DB.hideMe and "character panel hidden" or "character panel shown")
 	elseif cmd == "inbox" then DB.hideInbox = not DB.hideInbox; pcall(refreshBuiltin); say(DB.hideInbox and "coach inbox hidden" or "coach inbox shown")
+	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or "on (messages go to the Mentor tab)"))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
 	elseif cmd == "edit" then manualEdit = not manualEdit; say(manualEdit and "edit mode on: drag any panel, /wfui edit again to finish" or "edit mode off")
 	elseif cmd == "alpha" then DB.alpha = max(0.1, min(1, tonumber(arg) or 1)); say("alpha " .. DB.alpha)
@@ -2109,7 +2144,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "reset" then DB.user = {}; for _, P in pairs(S.panels) do if P.data then P.dirty = true; placePanel(P) end end; say("positions, collapsed panels and ticks reset")
 	elseif cmd == "demo" then S.boot = true; pcall(applyDoc, DEMO); say("demo shown; the mentor replaces it on the next update")
 	elseif cmd == "dump" then for _, l in ipairs(stateLines()) do print(l) end
-	else say("/wfui show|hide|toggle|lock|unlock|edit|me|inbox|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
+	else say("/wfui show|hide|toggle|lock|unlock|edit|me|inbox|mentortab on|off|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
 	S.dirtyState = true
 end
 
