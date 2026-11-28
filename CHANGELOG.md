@@ -1,5 +1,7 @@
 # Changelog
 
+- `wowui points`: reads your talent ranks from the feed and shows the next talent points (Wrack path, with the 20 and 30 point gates) and the next Legacy point on the `points` overlay panel; `--watch` keeps it current. Legacy points are not visible to addons, so their state is a small file set with `--legacy-free` and `--legacy-spent`.
+
 - Combat log review: `wowui combat` reads WoWCombatLog*.txt, splits fights (pack 1-4, boss, pvp), reports damage by spell, DoT uptime, idle time, mana, deaths, and a rotation model for 1-4 targets built from the player's own numbers (including Wrack speeding up DoTs). `--watch --coach` tells the coach after each fight. The addon switches /combatlog on at login.
 
 **What this is for:** what changed in each release. **Who it is for:** players deciding whether to update, and contributors. The format is based on Keep a Changelog; version numbers follow Semantic Versioning.

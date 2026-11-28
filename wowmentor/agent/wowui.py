@@ -794,6 +794,40 @@ def combat_watch(a, C):
         time.sleep(a.every)
 
 
+def cmd_points(a):
+    """Next talent point and next Legacy point, from the live feed. --panel keeps the overlay panel `points` (text only) current; --watch repeats."""
+    from . import points as PT
+    home = os.path.join(os.path.expanduser("~"), ".wowmentor", "coach")
+    lpath = os.path.join(home, "legacy-state.json")
+    st = PT.load_legacy(lpath)
+    changed = False
+    if a.legacy_free is not None:
+        st["free"], changed = a.legacy_free, True
+    for item in a.legacy_spent or []:
+        k, _, v = item.partition("=")
+        st["spent"][k.strip()], changed = int(v or 0), True
+    if changed:
+        PT.save_legacy(lpath, st)
+    last = None
+    while True:
+        feed = read_feed(a)
+        lines = PT.compose(feed_section(feed, "TALENTS_TRAITS"), feed_section(feed, "PROFESSIONS"), PT.load_legacy(lpath))
+        if lines != last:
+            if a.panel:
+                ops = [{"op": "child", "panel": "points", "component": {"id": k, "type": "text", "muted": k == "then", "text": v}} for k, v in lines.items() if v]
+                if not lines.get("then"):
+                    ops.append({"op": "remove", "panel": "points", "child": "then"})
+                try:
+                    send(base_url(a), ops, None, True)
+                except SystemExit:
+                    pass
+            last = lines
+        if not a.watch:
+            print(json.dumps({"ok": True, "lines": lines, "legacy": PT.load_legacy(lpath)}))
+            return
+        time.sleep(a.every)
+
+
 def cmd_verdict(a):
     if a.clear:
         run(a, {"op": "verdict", "clear": True})
@@ -1867,6 +1901,9 @@ def main():
     p.add_argument("--file"); p.add_argument("--files", type=int, default=1, help="how many newest log files to read"); p.add_argument("--me", help="player GUID if it cannot be found")
     p.add_argument("--last", type=int); p.add_argument("--kind", help="pack1..pack4, boss, pvp"); p.add_argument("--brief", action="store_true"); p.add_argument("--model", action="store_true", help="include the rotation model tables")
     p.add_argument("--watch", action="store_true"); p.add_argument("--status", action="store_true", help="is the watcher alive, which log it reads, where the readable review is"); p.add_argument("--coach", action="store_true", help="with --watch: also post each verdict to the coach inbox"); p.add_argument("--every", type=float, default=5.0); p.add_argument("--panel", action="store_true", help="with --watch: keep the overlay panel `fights` up to date (text only)"); p.add_argument("--replay", action="store_true", help="with --watch: also report fights already in the log at start")
+    p = add("points", cmd_points, "what to spend the next talent point and Legacy point on (--panel updates the `points` overlay panel, --watch repeats)")
+    p.add_argument("--panel", action="store_true"); p.add_argument("--watch", action="store_true"); p.add_argument("--every", type=float, default=45.0)
+    p.add_argument("--legacy-free", type=int, help="Legacy points you have free (the game does not report them to addons)"); p.add_argument("--legacy-spent", action="append", help="'Perk=rank', repeatable")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")
