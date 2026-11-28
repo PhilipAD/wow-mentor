@@ -106,6 +106,14 @@ The task text format is `'Text'`, `'id::Text'` or `'id::Text::note'`. With one `
 
 Every `wowui` command prints one JSON object and exits 0 on success. On failure it prints `{"ok": false, "errors": [...]}` and exits 1, so an agent can fix the input and retry.
 
+## Combat review (`wowui combat`)
+
+Reads `Logs/WoWCombatLog*.txt` (the addon turns `/combatlog` on at login). Splits it into fights (pack of 1 to 4, boss, PvP) and reports damage by spell, DoT uptime, idle time, mana used, damage taken, deaths and kills, then replays your own measured spell numbers to compare rotations for 1 to 4 targets. Spells you never cast in a log cannot be modelled; the report lists them under `missing`.
+
+- `wowui combat [--brief] [--model] [--last N] [--kind pack2|boss|pvp] [--file F]`: one-shot report.
+- `wowui combat --watch --coach`: keeps reading, writes `~/.wowmentor/coach/combat-latest.md` and `combat-history.jsonl`, and posts one line per finished fight to the coach inbox. `--status` shows whether the watcher is alive.
+- The log lists everyone nearby; the parser finds your character from the casts flagged as yours. Pass `--me <player GUID>` if it cannot.
+
 ## Instant reactions and events (new in 1.0.0)
 
 Checking the feed every few seconds costs tokens and reacts late. Better:
