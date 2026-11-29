@@ -2590,6 +2590,17 @@ function UI.unitKey(u)
 	local plate
 	pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(u) end)
 	if plate ~= nil and not (issecretvalue and issecretvalue(plate)) then return plate, false end
+	if u:sub(1, 9) ~= "nameplate" then                          -- no frame through this name: look for the nameplate that is this same unit
+		for i = 1, 40 do
+			local np = "nameplate" .. i
+			if truthy(call(UnitExists, np)) and truthy(call(UnitIsUnit, np, u)) then
+				local p2
+				pcall(function() p2 = C_NamePlate.GetNamePlateForUnit(np) end)
+				if p2 ~= nil and not (issecretvalue and issecretvalue(p2)) then return p2, false end
+				return np, false
+			end
+		end
+	end
 	local okN, nm = pcall(UnitName, u)
 	return "n:" .. ((okN and plainStr(nm)) or u), false
 end
@@ -3293,7 +3304,10 @@ function UI.comboTick()
 	if truthy(call(UnitAffectingCombat, "player")) and truthy(call(UnitExists, "party1")) and t - (S.comboDiagAt or 0) > 4 then
 		S.comboDiagAt = t
 		local okd, line = pcall(UI.comboDiag)
-		if okd and line and (not S.comboDiagLine or line:match("plates=(%d+)") ~= "0") then S.comboDiagLine = line end
+		if okd and line and (not S.comboDiagLine or line:match("plates=(%d+)") ~= "0") then
+			S.comboDiagLine = line
+			pcall(function() WoWFeed_API.push("combo_diag", { line, ("health reactions: curves %d, applied %d, failed %d%s"):format(S.hpDiag.made, S.hpDiag.applied, S.hpDiag.failed, S.hpDiag.err and (" (" .. S.hpDiag.err .. ")") or "") }, 30) end)
+		end
 	end
 end
 
