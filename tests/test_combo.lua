@@ -99,6 +99,10 @@ check(r.states[1].state == "cd" and r.states[2].state == "next", "Amplify Curse 
 S.myCasting = "Immolate"
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
 check(r.states[3].state == "casting" and r.states[1].state == "ready", "while casting, that icon is lit and nothing else says press")
+-- a spell already on him is ticked and shows its seconds; the state reaches the drawn cell
+UI.comboCast("Corruption", "n:target")
+r = UI.comboFor({ { name = "Enemy", guid = "n:target", isTarget = true, unit = "target" } }, "Imp", { level = 28, shards = 3 })
+check(r.states[2].state == "up", "id and name hidden (dungeon): the cast is still remembered for the target")
 S.myCasting = nil; S.myDots, S.myCds = {}, {}
 AuraUtil = nil
 -- reacting to the enemy: casting -> Fear now; an immunity -> the warning, and Fear leaves the row

@@ -3157,6 +3157,55 @@ local function buildCombo()
 		visibility = { combat = "show", mouseover = false }, children = kids }
 end
 UI.registerBuiltin({ id = "sys-combo", key = "combo", hide = "hideCombo", build = buildCombo })
+-- Click-to-target that works in combat. The game forbids an addon to create, move or re-aim a click-to-target button during a
+-- fight, so the faces inside the combo window can only be aimed between fights. This strip is different: its buttons are made
+-- once and each is aimed for good at a unit that changes by itself ("whatever party member 2 is attacking", "what my demon is
+-- attacking", "who my target is attacking"). The game shows and hides each button itself. His click does the targeting.
+local ASSIST = { { "party1target", "party1" }, { "party2target", "party2" }, { "party3target", "party3" }, { "party4target", "party4" }, { "pettarget", "pet" }, { "targettarget", "target" } }
+function UI.assistBuild()
+	if S.assist or DB.hideCombo or truthy(call(InCombatLockdown)) then return S.assist end
+	if not truthy(call(UnitExists, "party1")) or not RegisterStateDriver then return nil end     -- made the first time he is in a party
+	local ok, err = pcall(function()
+		local f = CreateFrame("Frame", "WoWFeedAssist", UIParent)
+		f:SetSize(30, #ASSIST * 40); f:SetFrameStrata("MEDIUM"); f:SetPoint("CENTER", UIParent, "CENTER", -170, -200)
+		f.btn = {}
+		for i, tk in ipairs(ASSIST) do
+			local b = CreateFrame("Button", nil, f, "SecureActionButtonTemplate")
+			b:SetSize(28, 28); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(i - 1) * 40)
+			b:RegisterForClicks("AnyUp", "AnyDown"); b:SetAttribute("type", "target"); b:SetAttribute("unit", tk[1])
+			RegisterStateDriver(b, "visibility", "[@" .. tk[1] .. ",harm,nodead] show; hide")
+			b.edge = b:CreateTexture(nil, "BACKGROUND"); b.edge:SetColorTexture(hex("#f5c518")); b.edge:SetPoint("TOPLEFT", -1, 1); b.edge:SetPoint("BOTTOMRIGHT", 1, -1)
+			b.tex = b:CreateTexture(nil, "ARTWORK"); b.tex:SetAllPoints()
+			b.lab = b:CreateFontString(nil, "OVERLAY"); pcall(b.lab.SetFont, b.lab, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 8, "OUTLINE")
+			b.lab:SetPoint("TOP", b, "BOTTOM", 0, -1); b.lab:SetWidth(44); b.lab:SetWordWrap(false)
+			b.unit, b.owner = tk[1], tk[2]
+			f.btn[i] = b
+		end
+		S.assist = f
+	end)
+	if not ok then S.assistErr = tostring(err):sub(1, 120) end
+	return S.assist
+end
+-- pictures and names on the strip (allowed any time); its place beside the combo window only between fights
+function UI.assistTick()
+	local f = S.assist or UI.assistBuild()
+	if not f then return end
+	for _, b in ipairs(f.btn) do
+		if b:IsShown() then
+			pcall(SetPortraitTexture, b.tex, b.unit)
+			local who = (b.owner == "pet") and "demon" or ((b.owner == "target") and "its target" or nil)
+			if not who then local okn, nm = pcall(UnitName, b.owner); who = (okn and plainStr(nm)) or b.owner end
+			b.lab:SetText(tostring(who):sub(1, 8))
+		end
+	end
+	if truthy(call(InCombatLockdown)) then return end
+	local P = S.panels["sys-combo"]
+	local pf = P and P.frame
+	if pf and pf:IsShown() and pf:GetLeft() and pf:GetTop() then
+		local sc = (pf:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+		f:ClearAllPoints(); f:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", pf:GetLeft() * sc - 8, pf:GetTop() * sc)
+	end
+end
 -- redraw when the target changes at once, and a few times a second while anything is engaged (the driver calls comboTick)
 local comboEv = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
@@ -3175,8 +3224,8 @@ comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 			elseif e == "UNIT_SPELLCAST_STOP" then S.myCasting = nil
 			elseif nm then
 				S.myCasting = nil
-				local okn, tn = pcall(UnitName, "target")
-				UI.comboCast(nm, plainStr((call(UnitGUID, "target"))) or ((okn and plainStr(tn)) and ("n:" .. plainStr(tn)) or nil))
+				local okn, tn = pcall(UnitName, "target")           -- the same key unitInfo("target") gives: id, else name, else "target"
+				if truthy(call(UnitExists, "target")) then UI.comboCast(nm, plainStr((call(UnitGUID, "target"))) or ("n:" .. ((okn and plainStr(tn)) or "target"))) end
 			end
 		end)
 	end
@@ -3187,6 +3236,7 @@ function UI.comboTick()
 	if S.comboDue and t < S.comboDue then return end
 	S.comboDue = t + ((truthy(call(UnitAffectingCombat, "player")) or truthy(call(UnitExists, "target"))) and 0.25 or 2.0)
 	pcall(UI.refreshBuiltin)
+	pcall(UI.assistTick)
 end
 
 ---------------------------------------------------------------- applying a document
