@@ -38,6 +38,18 @@ class InsightsTests(unittest.TestCase):
         self.assertIn("early signal", I.render(fights))
         self.assertEqual(I.pet_of(fight(pet="Pet: Torment")), "Voidwalker")
 
+    def test_usage_audit_is_silent_when_use_is_fine(self):
+        good = [fight(curse=True) for _ in range(10)] + [fight("pack2", fear=True, curse=True, kills=2) for _ in range(10)]
+        self.assertEqual(I.usage_audit(good, {"Curse of Weakness", "Fear", "Corruption"}), [], "nothing to say when spells are used when they fit")
+        bad = [fight() for _ in range(10)] + [fight("pack2", kills=2) for _ in range(10)]
+        u = {x["spell"]: x for x in I.usage_audit(bad, {"Curse of Weakness", "Fear", "Amplify Curse"})}
+        self.assertEqual((u["Curse"]["used"], u["Curse"]["of"]), (0, 20))
+        self.assertIn("Fear in 0 of 10 pulls of 2 or more", u["Fear"]["text"])
+        self.assertIn("Amplify Curse", u)
+        self.assertNotIn("Drain Life", u, "a spell he does not know is never suggested")
+        self.assertEqual(I.usage_audit([fight() for _ in range(3)], {"Fear", "Curse of Weakness"}), [], "too few fights: no opinion")
+        self.assertTrue(any(f["key"] == "usage:Curse" for f in I.findings(bad, {"Curse of Weakness"})))
+
     def test_kit(self):
         sk = "Spellbook tab: General\n  Attack #6603\nSpellbook tab: Affliction\n  Corruption #172 (Rank 1)\n  Curse of Tongues #1714 (Rank 1)\nSpellbook tab: Demonology\n  Summon Imp #688 (Summon)\n"
         known, ids = K.spellbook(sk)

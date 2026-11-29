@@ -48,7 +48,49 @@ def spell_efficiency(fights):
     return rows
 
 
-def findings(fights):
+def usage_audit(fights, known=None):
+    """Is each spell used when its situation comes up? Returns only the ones that are clearly under-used, each with its counts.
+    A spell that is used about as often as its situation arises is not mentioned at all. `known` = spell names in his spellbook
+    (None = judge only spells he has cast at least once)."""
+    cast_ever = {s["spell"] for f in fights for s in f.get("spells", []) if s.get("casts") or s.get("apps")}
+    has = (lambda n: n in known) if known is not None else (lambda n: n in cast_ever)
+    real = [f for f in fights if f.get("damage", 0) > 0 and f.get("casts", 2) >= 2 and f.get("seconds", 0) >= 6]
+    out = []
+    def rate(situation, used, name, need, expect, say):
+        """situation: fights where the spell fits; flag when it was used in under `expect` of at least `need` such fights."""
+        if len(situation) < need:
+            return
+        n = len([f for f in situation if used(f)])
+        if n / len(situation) < expect:
+            out.append({"key": "usage:" + name, "spell": name, "used": n, "of": len(situation), "text": say % (n, len(situation))})
+    mobs = [f for f in real if f["kind"].startswith("pack")]
+    longer = [f for f in mobs if f["seconds"] >= 20]
+    if any(has(c) for c in ("Curse of Weakness", "Curse of Recklessness", "Curse of Tongues", "Curse of the Elements")):
+        rate(longer, lambda f: cast_any(f, ("Curse of",)), "Curse", 8, 0.5, "A curse in %d of %d fights of 20 seconds or more. It is one instant cast: Weakness on hard hitters, Tongues on casters.")
+    if has("Amplify Curse"):
+        rate(longer, lambda f: cast_any(f, ("Amplify Curse",)), "Amplify Curse", 10, 0.15, "Amplify Curse in %d of %d longer fights. It is free and off the global cooldown: press it before Bane of Agony whenever it is ready.")
+    packs = [f for f in mobs if f["kind"] in ("pack2", "pack3", "pack4")]
+    if has("Fear"):
+        rate(packs, lambda f: cast_any(f, ("Fear", "Howl of Terror")), "Fear", 8, 0.4, "Fear in %d of %d pulls of 2 or more. Fear the second mob at the start, not when it is going wrong.")
+    hurt = [f for f in mobs if f.get("taken", 0) >= 300 and f["seconds"] >= 15]
+    if has("Drain Life"):
+        rate(hurt, lambda f: cast_any(f, ("Drain Life",)), "Drain Life", 6, 0.35, "Drain Life in %d of %d fights where you took 300 damage or more. It heals you while it damages.")
+    died = [f for f in real if f.get("deaths")]
+    rate(died, lambda f: cast_any(f, ("Minor Healthstone", "Lesser Healthstone", "Healthstone", "Greater Healthstone", "Major Healthstone")), "Healthstone", 3, 0.5,
+         "A Healthstone in %d of the %d fights you died in. Keep one made and use it before half health.")
+    big = [f for f in mobs if f["kind"] in ("pack3", "pack4")]
+    if has("Rain of Fire") or has("Hellfire"):
+        rate(big, lambda f: cast_any(f, ("Rain of Fire", "Hellfire")), "Rain of Fire", 6, 0.4, "Rain of Fire or Hellfire in %d of %d pulls of 3 or more. Use it when they stand together.")
+    oom = [f for f in mobs if f.get("max_mana") and f.get("mana_end") is not None and f["mana_end"] < 0.2 * f["max_mana"] and f["seconds"] >= 15]
+    if has("Life Tap"):
+        rate(oom, lambda f: cast_any(f, ("Life Tap",)), "Life Tap", 5, 0.5, "Life Tap in %d of %d fights that ended under 20%% mana. Tap while your demon holds the mob.")
+    pvp = [f for f in real if f["kind"] == "pvp"]
+    if has("Fear"):
+        rate(pvp, lambda f: cast_any(f, ("Fear", "Howl of Terror", "Death Coil")), "Fear in PvP", 4, 0.6, "Fear in %d of %d fights against players. Fear is how a Warlock wins time against a player.")
+    return out
+
+
+def findings(fights, known=None):
     """-> list of {"key", "text", "n", "strength"} ordered by usefulness."""
     out = []
     def add(key, text, n, strength=None, weight=50):
@@ -117,12 +159,14 @@ def findings(fights):
         low = [f for f in withmana if f["mana_end"] < 0.2 * f["max_mana"]]
         add("oom", "You ended %d of %d longer fights under 20%% mana.%s" % (len(low), len(withmana), " Mana is not what limits you: you can afford the curse and every DoT." if len(low) * 5 < len(withmana) else " Mana is limiting you: lean on the best damage per mana above."),
             len(withmana), None, 55)
+    for u in usage_audit(fights, known):
+        add(u["key"], "Under-used: " + u["text"], u["of"], _tag(u["of"]), 78)
     out.sort(key=lambda x: -x["weight"])
     return out
 
 
-def render(fights, limit=None):
-    fs = findings(fights)
+def render(fights, limit=None, known=None):
+    fs = findings(fights, known)
     L = ["# What your own fights show (%d fights)" % len(fights), "", "Measured from your combat logs. 'early signal' means few fights so far: treat it as a hint.", ""]
     for i, f in enumerate(fs[:limit] if limit else fs, 1):
         L.append("%d. %s [%s, n=%d]" % (i, f["text"], f["strength"], f["n"]))

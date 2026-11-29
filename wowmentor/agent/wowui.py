@@ -1543,15 +1543,19 @@ def fight_store(C, fights=None, path=None):
 
 def insights_refresh(a, C, fights, panel=True):
     """Store the fights, recompute the findings, write insights.md and put the top ones on the Fights panel."""
-    from . import insights as INS
+    from . import insights as INS, kit as KT
     allf = fight_store(C, fights)
-    txt = INS.render(allf)
+    try:
+        known = set(KT.spellbook(feed_section(read_feed(a), "SKILLS"))[0]) or None
+    except (SystemExit, Exception):
+        known = None
+    txt = INS.render(allf, known=known)
     try:
         with open(os.path.join(combat_home(), "insights.md"), "w", encoding="utf-8") as fh:
             fh.write(txt)
     except OSError:
         pass
-    top = [f for f in INS.findings(allf) if f["strength"] != "none"][:3]
+    top = [f for f in INS.findings(allf, known) if f["strength"] != "none"][:3]
     if panel and top:
         body = "\n".join("%d. %s%s" % (i, f["text"], " (early: %d fights)" % f["n"] if f["strength"] == "early signal" else "") for i, f in enumerate(top, 1))
         try:
