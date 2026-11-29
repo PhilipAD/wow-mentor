@@ -57,6 +57,21 @@ AuraUtil = { FindAuraByName = function(name) return name end }
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
 check(r.seq[1] == "Shadow Bolt" or r.seq[1] == "Drain Life", "everything up: fillers: " .. seq(r))
 AuraUtil = nil
+-- reacting to the enemy: casting -> Fear now; an immunity -> the warning, and Fear leaves the row
+r = UI.comboFor({ { name = "Shaman", guid = "c1", casting = "Healing Wave" } }, "Imp", { level = 28, shards = 3 })
+check(r.now and r.now.spell == "Fear" and r.now.text == "Casting Healing Wave: Fear now", "a cast is answered with Fear")
+AuraUtil = { FindAuraByName = function(name, unit, filter) if name == "Berserker Rage" and filter == "HELPFUL" then return name end end }
+r = UI.comboFor({ { name = "War", player = true, class = "WARRIOR", guid = "w1", unit = "target" } }, "Imp", { level = 28, shards = 3 })
+check(r.now and r.now.immune == "Berserker Rage" and not seq(r):find("Fear", 1, true), "Berserker Rage: warned, and Fear is out of the row: " .. seq(r))
+AuraUtil = nil
+-- an enemy on a party member is listed with whom it is on
+r = UI.comboFor({ mob, { name = "Add", guid = "pa", onParty = "Healer" } }, "Imp", { level = 28, shards = 3 })
+check(r.others[1].onParty == "Healer", "enemy on a party member is shown")
+-- a row sent by the mentor replaces the built-in one, and unknown spells in it are still dropped
+S.combos = { one = { seq = { "Corruption", "Bane of Agony", "Wrack", "Shadow Bolt" }, note = "From your fights: 14% faster over 22 fights." } }
+r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
+check(seq(r) == "Corruption>Bane of Agony>Shadow Bolt" and r.tuned and r.note:find("14%% faster"), "tuned row: " .. seq(r))
+S.combos = {}
 KNOWN.Seduction = 1
 r = UI.comboFor({ mob, { name = "Bandit", guid = "h", humanoid = true }, { name = "Wolf", guid = "w" } }, "Succubus")
 check(r.others[1].action == "Seduction" and r.others[2].action == "Corruption", "Succubus with Seduction: seduce the humanoid")

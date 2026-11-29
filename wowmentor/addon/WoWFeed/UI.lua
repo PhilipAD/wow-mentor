@@ -2445,6 +2445,18 @@ local function knows(name)
 	local ok, info = pcall(function() return (C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(name)) or (GetSpellInfo and GetSpellInfo(name)) end)
 	return ok and info ~= nil
 end
+-- the name of the party member (or their pet) this unit is attacking, if any
+function UI.partyTargetOf(u)
+	for i = 1, 4 do
+		for _, pu in ipairs({ "party" .. i, "partypet" .. i }) do
+			if truthy(call(UnitExists, pu)) and truthy(call(UnitIsUnit, u .. "target", pu)) then
+				local ok, nm = pcall(UnitName, pu)
+				return (ok and plainStr(nm)) or "your party"
+			end
+		end
+	end
+	return nil
+end
 local function unitInfo(u)
 	if not truthy(call(UnitExists, u)) or truthy(call(UnitIsDead, u)) or not truthy(call(UnitCanAttack, "player", u)) then return nil end
 	local okN, nm = pcall(UnitName, u)
@@ -2456,6 +2468,7 @@ local function unitInfo(u)
 	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil,
 		elite = okK and (kind == "elite" or kind == "rareelite" or kind == "worldboss") or false, humanoid = okT and plainStr(ctype) == "Humanoid" or false,
 		guid = (okG and plainStr(guid)) or u, level = plainNum(call(UnitLevel, u)),
+		casting = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u))), onParty = UI.partyTargetOf(u),
 		onMe = truthy(call(UnitIsUnit, u .. "target", "player")), onPet = truthy(call(UnitIsUnit, u .. "target", "pet")) }
 end
 -- enemies fighting him or his demon, the current target first
@@ -2466,7 +2479,7 @@ function UI.comboThreats()
 	for i = 1, 40 do
 		local u = "nameplate" .. i
 		local info = unitInfo(u)
-		if info and not seen[info.guid] and (info.onMe or info.onPet) and truthy(call(UnitAffectingCombat, u)) then
+		if info and not seen[info.guid] and (info.onMe or info.onPet or info.onParty) and truthy(call(UnitAffectingCombat, u)) then
 			seen[info.guid] = true
 			out[#out + 1] = info
 			if #out >= 6 then break end
@@ -2513,6 +2526,34 @@ local function stillToDo(seq, filler)
 	if #out == 0 then for _, n in ipairs(onlyKnown(filler)) do out[#out + 1] = n end end
 	return out
 end
+-- What the enemy is doing right now changes the next press. Returns { spell, text } or nil. Order = urgency.
+local IMMUNE = { ["Divine Shield"] = "Divine Shield: wait, do not waste casts", ["Ice Block"] = "Ice Block: wait, do not waste casts", ["Blessing of Protection"] = "Protected from melee only: keep casting",
+	["Berserker Rage"] = "Berserker Rage: Fear will not work for 10 sec", ["Fear Ward"] = "Fear Ward: your first Fear is eaten", ["Recklessness"] = "Recklessness: he cannot be Feared",
+	["Grounding Totem Effect"] = "Grounding Totem: your next spell is eaten, cast Searing Pain into it" }
+function UI.comboNow(t)
+	if not t then return nil end
+	local lost
+	pcall(function()
+		if C_LossOfControl and C_LossOfControl.GetActiveLossOfControlData then local d = C_LossOfControl.GetActiveLossOfControlData(1); lost = d and (plainStr(d.locType) or "control") end
+	end)
+	if lost and knows("Will to Survive") then return { spell = "Will to Survive", text = "You are controlled: Will to Survive" } end
+	for buff, text in pairs(IMMUNE) do
+		local ok, res = pcall(function() return AuraUtil and AuraUtil.FindAuraByName and AuraUtil.FindAuraByName(buff, t.unit or "target", "HELPFUL") end)
+		if ok and res ~= nil and not (issecretvalue and issecretvalue(res)) then return { texture = "Spell_Holy_DivineIntervention", text = text, immune = buff } end
+	end
+	if t.casting and knows("Fear") and UI.comboUp("Fear") ~= true then
+		return { spell = "Fear", text = "Casting " .. t.casting .. ": Fear now" }
+	end
+	return nil
+end
+-- rows the mentor sent (measured from his fights) replace the built-in row of that situation
+local function rowFor(key, seq, note)
+	local o = S.combos and S.combos[key]
+	if type(o) == "table" and type(o.seq) == "table" and #o.seq > 0 then
+		return onlyKnown(o.seq), (type(o.note) == "string" and o.note ~= "") and o.note or note, true
+	end
+	return onlyKnown(seq), note, false
+end
 -- the decision table: situation -> title, icon sequence, and the action for every other enemy
 function UI.comboFor(threats, pet, me)
 	local t = threats[1]
@@ -2534,22 +2575,28 @@ function UI.comboFor(threats, pet, me)
 	elseif t.player then
 		local c = PVP_COMBO[t.class or ""] or { { "Corruption", "Bane of Agony", "Fear", "Drain Life" }, "DoT, Fear, drain." }
 		res.title = "Player" .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
-		res.seq, res.note = onlyKnown(c[1]), c[2]
+		res.seq, res.note, res.tuned = rowFor("pvp:" .. (t.class or "?"), c[1], c[2])
 	elseif n >= 4 then
 		res.title = n .. " on you: too many"
 		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Rain of Fire", "Drain Life" }), "Fear one, DoT the rest, back away. Leave if it turns."
 	elseif n == 3 then
 		res.title = "3 enemies"
-		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Bane of Agony", "Rain of Fire" }), "Fear one. Corruption on each. Rain of Fire if they stand together."
+		res.seq, res.note, res.tuned = rowFor("three", { "Fear", "Corruption", "Bane of Agony", "Rain of Fire" }, "Fear one. Corruption on each. Rain of Fire if they stand together.")
 	elseif n == 2 then
 		res.title = "2 enemies"
-		res.seq, res.note = onlyKnown({ "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }), "DoT this one, " .. cc .. " the other, demon on this one."
+		res.seq, res.note, res.tuned = rowFor("two", { "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }, "DoT this one, " .. cc .. " the other, demon on this one.")
 	elseif t.elite or (me.level and t.level and (t.level < 0 or t.level >= me.level + 3)) then
 		res.title = t.elite and "Elite" or "Strong enemy"
-		res.seq, res.note = onlyKnown({ "Amplify Curse", "Bane of Agony", "Curse of Weakness", "Corruption", "Immolate", "Drain Life" }), "Long fight: every DoT, a curse, drain to stay up."
+		res.seq, res.note, res.tuned = rowFor("elite", { "Amplify Curse", "Bane of Agony", "Curse of Weakness", "Corruption", "Immolate", "Drain Life" }, "Long fight: every DoT, a curse, drain to stay up.")
 	else
 		res.title = "One enemy"
-		res.seq, res.note = onlyKnown({ "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }), "Demon in first. Wand to finish."
+		res.seq, res.note, res.tuned = rowFor("one", { "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }, "Demon in first. Wand to finish.")
+	end
+	res.now = UI.comboNow(t)
+	if res.now and res.now.immune then                         -- he cannot be Feared right now: take Fear out of the row
+		local kept = {}
+		for _, nm in ipairs(res.seq) do if nm ~= "Fear" and nm ~= "Seduction" then kept[#kept + 1] = nm end end
+		res.seq = kept
 	end
 	res.seq = stillToDo(res.seq, filler)                       -- what is already on the target drops out of the row
 	if not t.player and me.shards == 0 and knows("Drain Soul") then res.seq[#res.seq + 1] = "Drain Soul"; res.note = res.note .. " Last hit with Drain Soul: you have no shard." end
@@ -2561,7 +2608,7 @@ function UI.comboFor(threats, pet, me)
 		if not ccUsed and not o.player and (cc ~= "Seduction" or o.humanoid) then act, ccUsed = cc, true
 		elseif not ccUsed and o.player and knows("Fear") then act, ccUsed = "Fear", true
 		else act = knows("Corruption") and "Corruption" or nil end
-		res.others[#res.others + 1] = { name = o.name, action = act, onPet = o.onPet and not o.onMe, player = o.player }
+		res.others[#res.others + 1] = { name = o.name, action = act, onPet = o.onPet and not o.onMe, player = o.player, onParty = (not o.onMe and not o.onPet) and o.onParty or nil, casting = o.casting }
 	end
 	return res
 end
@@ -2602,6 +2649,9 @@ local function buildCombo()
 	if not combo and #rem == 0 then return nil end
 	local kids = {}
 	local function add(c) kids[#kids + 1] = c end
+	if combo and combo.now then
+		add({ type = "icon", spell = combo.now.spell and SPELL_IDS[combo.now.spell] or nil, texture = combo.now.texture, iconSize = 30, text = "[c=#ff5a36]" .. combo.now.text .. "[/c]" })
+	end
 	if combo then
 		local cells = {}
 		for i, name in ipairs(combo.seq) do
@@ -2613,24 +2663,25 @@ local function buildCombo()
 		add({ type = "text", size = 11, muted = true, text = combo.note })
 		for _, o in ipairs(combo.others) do
 			add({ type = "icon", spell = o.action and SPELL_IDS[o.action] or nil, texture = (not o.action) and "Ability_DualWield" or nil, iconSize = 20,
-				text = (o.action or "Attack") .. ": " .. o.name .. (o.onPet and " (on your demon)" or "") })
+				text = (o.action or "Attack") .. ": " .. o.name .. (o.onPet and " (on your demon)" or "") .. (o.onParty and (" (on " .. o.onParty .. ")") or "") .. (o.casting and (" casting " .. o.casting) or "") })
 		end
 	else
 		for _, r in ipairs(rem) do add({ type = "icon", spell = SPELL_IDS[r.spell], iconSize = 22, text = r.text }) end
 	end
-	return { id = "sys-combo", title = combo and combo.title or "Before you pull", anchor = "CENTER", x = 0, y = -170, w = 230, fontSize = 12, bgAlpha = 0.55, accent = "#f5c518", pin = true,
+	return { id = "sys-combo", title = combo and (combo.title .. (combo.tuned and " (tuned)" or "")) or "Before you pull", anchor = "CENTER", x = 0, y = -170, w = 230, fontSize = 12, bgAlpha = 0.55, accent = "#f5c518", pin = true,
 		visibility = { combat = "show", mouseover = false }, children = kids }
 end
 UI.registerBuiltin({ id = "sys-combo", key = "combo", hide = "hideCombo", build = buildCombo })
 -- redraw when the target changes at once, and a few times a second while anything is engaged (the driver calls comboTick)
 local comboEv = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
-comboEv:SetScript("OnEvent", function() S.comboDue = 0 end)
+for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
+	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
+comboEv:SetScript("OnEvent", function() S.comboDue = min(S.comboDue or 0, now() + 0.1) end)       -- anything changed: redraw within a tenth of a second (many events collapse into one redraw)
 function UI.comboTick()
 	if DB.hideCombo then return end
 	local t = now()
 	if S.comboDue and t < S.comboDue then return end
-	S.comboDue = t + ((truthy(call(UnitAffectingCombat, "player")) or truthy(call(UnitExists, "target"))) and 0.4 or 2.0)
+	S.comboDue = t + ((truthy(call(UnitAffectingCombat, "player")) or truthy(call(UnitExists, "target"))) and 0.25 or 2.0)
 	pcall(UI.refreshBuiltin)
 end
 
@@ -2692,6 +2743,7 @@ local function applyDoc(doc)
 	end
 	S.rules = type(doc.rules) == "table" and doc.rules or {}
 	S.watch = type(doc.watch) == "table" and doc.watch or {}
+	S.combos = type(doc.combos) == "table" and doc.combos or {}
 	S.watchSpells = type(doc.watch_spells) == "table" and doc.watch_spells or {}
 	S.verdicts = type(doc.verdicts) == "table" and doc.verdicts or {}
 	do      -- unit marks: only touch the nameplates when the list actually changed

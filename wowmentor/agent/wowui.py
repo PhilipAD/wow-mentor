@@ -1570,6 +1570,10 @@ def insights_refresh(a, C, fights, panel=True):
             fh.write(txt)
     except OSError:
         pass
+    try:
+        combo_evolve(a, allf)
+    except (SystemExit, Exception) as e:
+        print(json.dumps({"evolve_error": type(e).__name__}), flush=True)
     top = [f for f in INS.findings(allf, known, extra) if f["strength"] != "none"][:3]
     if panel and top:
         body = "\n".join("%d. %s%s" % (i, f["text"], " (early: %d fights)" % f["n"] if f["strength"] == "early signal" else "") for i, f in enumerate(top, 1))
@@ -1656,6 +1660,51 @@ def kit_check(a, announce=False):
 
 def cmd_kit(a):
     print(json.dumps(kit_check(a, announce=a.announce)))
+
+
+def combo_evolve(a, fights):
+    """Recompute the tuned combo rows from every stored fight; send them when they changed and say what changed and why."""
+    from . import evolve as EV, combatknow as K
+    rows, evidence = EV.propose(fights, K.class_from_spells)
+    statep = os.path.join(combat_home(), "combo-evolution.json")
+    try:
+        with open(statep, encoding="utf-8") as fh:
+            st = json.load(fh)
+    except (OSError, ValueError):
+        st = {"rows": {}, "history": []}
+    cov = EV.coverage(fights, K.class_from_spells)
+    changed = rows != st.get("rows")
+    if changed:
+        send(base_url(a), [{"op": "combos", "rows": rows}], None, True)
+        for key in sorted(set(rows) | set(st.get("rows", {}))):
+            new, old = rows.get(key), st.get("rows", {}).get(key)
+            if new != old:
+                what = ("%s: now opens %s. %s" % (key, " > ".join(new["seq"][:3]), new["note"])) if new else ("%s: back to the built-in row (the tuned one is no longer clearly better)" % key)
+                st.setdefault("history", []).append({"t": int(time.time()), "change": what})
+                try:
+                    send(base_url(a), {"op": "coach", "text": ("Combo updated. " + what)[:390], "chat": True, "toast": False}, None)
+                except SystemExit:
+                    pass
+        st["rows"] = rows
+    st["evidence"], st["coverage"], st["checked"] = evidence, cov, int(time.time())
+    try:
+        with open(statep, "w", encoding="utf-8") as fh:
+            json.dump(st, fh, indent=1)
+    except OSError:
+        pass
+    return {"rows": rows, "evidence": evidence, "coverage": cov, "changed": changed}
+
+
+def cmd_combos(a):
+    """Tuned combo rows: what the fights support, how much data each situation has, and the change history."""
+    from . import combatlog as C
+    res = combo_evolve(a, fight_store(C))
+    try:
+        with open(os.path.join(combat_home(), "combo-evolution.json"), encoding="utf-8") as fh:
+            res["history"] = json.load(fh).get("history", [])[-10:]
+    except (OSError, ValueError):
+        pass
+    print(json.dumps(dict(res, ok=True)))
 
 
 def cmd_verdict(a):
@@ -2778,6 +2827,7 @@ def main():
     p = add("macsync", cmd_macsync, "two-Mac sync status (it runs by itself every 5 minutes)")
     p = add("insights", cmd_insights, "findings measured from his own stored fights: demon, curses, Fear, pull size, damage per mana"); p.add_argument("--backfill", action="store_true", help="read every combat log file into the store first"); p.add_argument("--panel", action="store_true"); p.add_argument("--json", action="store_true")
     p = add("kit", cmd_kit, "class kit check: spells not trained, demon grimoires not bought, spells never used (runs by itself at every new level)"); p.add_argument("--announce", action="store_true")
+    p = add("combos", cmd_combos, "the combo rows tuned from his own fights: current rows, the evidence, how much data each situation has, change history")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")

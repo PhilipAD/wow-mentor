@@ -9,6 +9,18 @@ class UiDocTests(unittest.TestCase):
         uidoc.apply_ops(d, uidoc.catalog()["example"])
         return d
 
+    def test_combos_op(self):
+        d = self.doc()
+        uidoc.apply_ops(d, {"op": "combos", "rows": {"one": {"seq": ["Corruption", "Bane of Agony"], "note": "from your fights"}, "pvp:MAGE": {"seq": ["Fear"]}}})
+        self.assertEqual(d.combos["one"]["seq"], ["Corruption", "Bane of Agony"])
+        self.assertIn('"combos":{"one"', d.wire())
+        with self.assertRaises(Exception):
+            uidoc.apply_ops(d, {"op": "combos", "rows": {"bogus": {"seq": ["Fear"]}}})
+        with self.assertRaises(Exception):
+            uidoc.apply_ops(d, {"op": "combos", "rows": {"one": {"seq": ["|cffEvil"]}}})
+        uidoc.apply_ops(d, {"op": "combos", "rows": {}})
+        self.assertEqual(d.combos, {})
+
     def test_an_update_that_changes_nothing_keeps_the_revision(self):
         d = self.doc()
         op = {"op": "child", "panel": "plan", "component": {"id": "same", "type": "text", "text": "hello"}}

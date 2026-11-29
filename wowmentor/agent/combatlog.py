@@ -294,7 +294,7 @@ def summary(fg):
             "spells": spells, "dot_uptime": uptime, "casts": ncast, "cpm": round(ncast / dur * 60, 1), "idle_s": round(idle, 1),
             "active_pct": round(100 * max(0.0, 1 - idle / dur)), "mana_spent": round(cost), "mana_start": fg["mana0"], "mana_end": fg["mana1"],
             "max_mana": fg["maxmana"], "taken": round(fg["taken"]), "taken_by": {k: round(v) for k, v in sorted(fg["taken_by"].items(), key=lambda kv: -kv[1])[:4]},
-            "enemy_spells": sorted(fg["enemy_spells"])[:30], "deaths": fg["deaths"], "kills": fg["kills"], "kill_names": fg["kill_names"][:6], "encounter": fg["encounter"]}
+            "enemy_spells": sorted(fg["enemy_spells"])[:30], "opener": [c[1] for c in casts if c[1] not in ("Shoot", "Auto Shot")][:5], "deaths": fg["deaths"], "kills": fg["kills"], "kill_names": fg["kill_names"][:6], "encounter": fg["encounter"]}
 
 
 # ---------------------------------------------------------------- the rotation model

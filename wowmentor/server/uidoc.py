@@ -491,11 +491,12 @@ class Doc:
         self.watch_spells = [int(i) for i in d.get("watch_spells", []) if isinstance(i, int)][:MAX_WATCH]
         self.verdicts = {str(k): str(v)[:160] for k, v in dict(d.get("verdicts", {})).items()}
         self.marks = [m for m in d.get("marks", []) if isinstance(m, dict)][:MAX_MARKS]
+        self.combos = {str(k): v for k, v in dict(d.get("combos", {})).items() if isinstance(v, dict)}
         self.updated = d.get("updated", time.time())
 
     def to_dict(self):
         return {"v": VERSION, "rev": self.rev, "updated": self.updated, "theme": self.theme, "panels": self.panels,
-                "waypoints": self.waypoints, "toasts": self.toasts, "actions": self.actions, "builtin": self.builtin, "rules": self.rules, "inbox": self.inbox, "watch": self.watch, "guide_live": self.guide_live, "watch_spells": self.watch_spells, "verdicts": self.verdicts, "marks": self.marks}
+                "waypoints": self.waypoints, "toasts": self.toasts, "actions": self.actions, "builtin": self.builtin, "rules": self.rules, "inbox": self.inbox, "watch": self.watch, "guide_live": self.guide_live, "watch_spells": self.watch_spells, "verdicts": self.verdicts, "marks": self.marks, "combos": self.combos}
 
     def wire(self):
         d = self.to_dict()
@@ -865,6 +866,26 @@ class Doc:
             c.setdefault("toast", False)
             self.inbox = (self.inbox + [c])[-MAX_HISTORY:]
 
+    def _op_combos(self, b, errs, warns):
+        """Replace the combo rows the game's combo window uses instead of its built-in ones: {rows: {key: {seq: [spell names], note}}}.
+        Keys: one, two, three, elite, pvp:<CLASS>. An empty rows object returns every situation to the built-in row."""
+        rows = b.get("rows")
+        if not isinstance(rows, dict) or len(rows) > 24:
+            errs.append("combos.rows: an object of at most 24 rows, key -> {seq, note}")
+            return
+        out = {}
+        for k, v in rows.items():
+            if not re.match(r"^(one|two|three|elite|pvp:[A-Z]{4,12})$", str(k)):
+                errs.append("combos.rows: key %r must be one, two, three, elite or pvp:<CLASS>" % k)
+                continue
+            seq = v.get("seq") if isinstance(v, dict) else None
+            if not isinstance(seq, list) or not 1 <= len(seq) <= 6 or not all(isinstance(x, str) and re.match(r"^[A-Za-z' :]{2,40}$", x) for x in seq):
+                errs.append("combos.rows[%s].seq: 1 to 6 spell names" % k)
+                continue
+            out[str(k)] = {"seq": seq, "note": str(v.get("note", ""))[:160]}
+        if not errs:
+            self.combos = out
+
     def _op_inbox_clear(self, b, errs, warns):
         keep = b.get("keep", 0)
         if not isinstance(keep, int) or isinstance(keep, bool) or keep < 0:
@@ -964,6 +985,7 @@ def catalog():
             "rule": "upsert an addon-side rule: {id, when:{type,...}, then:[{do,...}], cooldown_s, once, enabled}. Evaluated instantly in the game, no polling",
             "rule_remove": {"id": "rule id"}, "rules_clear": "remove every rule",
             "coach": {"text": "message", "chat": "print a chat line (default true)", "toast": "also a banner (default false)", "level": list(LEVELS), "sound": list(SOUNDS)},
+            "combos": {"rows": "{key: {seq: [spell names, up to 6], note}} for keys one, two, three, elite, pvp:<CLASS>; replaces the combo window's built-in row for that situation; {} restores the built-in rows"},
             "inbox_clear": {"keep": "how many of the newest coach inbox messages to keep (default 0 = clear them all)"},
             "watch": {"items": "[item ids] replace the list", "add": "[item ids]", "remove": "[item ids]", "note": "up to %d; the ITEM_WATCH feed section reports name, quality, level, slot, stats, vendor and AH price, and how many the player owns" % MAX_WATCH},
             "builtin": {"me": "true|false: show or hide the built-in character panel (professions, skills, gear, talents), on by default"},
@@ -1123,7 +1145,7 @@ With partial the valid ops are applied and the bad ones come back as `rejected:[
 
 ### Model: one document, changed by ops
 Ops: panel (upsert), child (upsert a component by id), check (tick an item), remove, theme, toast, waypoint, waypoint_clear,
-action (flash | sound | chat | track_quest | unfocus_quest | abandon_quest (quest; only when he asked) | guidelime with cmd = skip, complete, toggle_window, arrow_tomtom, arrow_builtin, arrow_show, arrow_hide, open_guide or skip_to{{step}}; tomtom_poi{{on}}), mark (an icon over a unit), builtin (me on/off), watch (item ids to report in ITEM_WATCH), rule, rule_remove, rules_clear, coach, coach_answer, inbox_clear, set (replace all), clear, reset.
+action (flash | sound | chat | track_quest | unfocus_quest | abandon_quest (quest; only when he asked) | guidelime with cmd = skip, complete, toggle_window, arrow_tomtom, arrow_builtin, arrow_show, arrow_hide, open_guide or skip_to{{step}}; tomtom_poi{{on}}), mark (an icon over a unit), builtin (me on/off), watch (item ids to report in ITEM_WATCH), rule, rule_remove, rules_clear, coach, coach_answer, inbox_clear, combos, set (replace all), clear, reset.
 Panel: id, title, subtitle, anchor (TOPLEFT..CENTER), x, y, w, maxH, scale, alpha, bg, bgAlpha, border, accent, fontSize, font,
 padding, gap, collapsed, collapsible, draggable, interactive, header, ttl, pin, visibility {{combat: show|dim|hide, dim, mouseover,
 idleFade, idleAlpha, hideWhenMounted, hideInInstance, minLevel, maxLevel}}, children[].

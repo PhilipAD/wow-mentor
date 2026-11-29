@@ -50,6 +50,25 @@ class InsightsTests(unittest.TestCase):
         self.assertEqual(I.usage_audit([fight() for _ in range(3)], {"Fear", "Curse of Weakness"}), [], "too few fights: no opinion")
         self.assertTrue(any(f["key"] == "usage:Curse" for f in I.findings(bad, {"Curse of Weakness"})))
 
+    def test_combo_rows_evolve_only_on_clear_evidence(self):
+        from wowmentor.agent import evolve as E
+        def f(op, seconds, kills=1, deaths=0, kind="pack1"):
+            return dict(fight(kind=kind, seconds=seconds, kills=kills, deaths=deaths), opener=op)
+        slow = [f(["Bane of Agony", "Corruption", "Immolate"], 40) for _ in range(8)]
+        fast = [f(["Corruption", "Bane of Agony", "Shadow Bolt"], 28) for _ in range(8)]
+        rows, ev = E.propose(slow + fast)
+        self.assertEqual(rows["one"]["seq"][:3], ["Corruption", "Bane of Agony", "Shadow Bolt"])
+        self.assertIn("30% faster kills over 8 fights", rows["one"]["note"])
+        self.assertEqual(ev[0]["n"], 8)
+        self.assertEqual(E.propose(slow + fast[:4])[0], {}, "too few fights with the opening: no change")
+        risky = [f(["Corruption", "Bane of Agony", "Shadow Bolt"], 28, deaths=1 if i < 3 else 0) for i in range(8)]
+        self.assertEqual(E.propose(slow + risky)[0], {}, "faster but deadlier is not better")
+        same = [f(["Corruption", "Bane of Agony", "Shadow Bolt"], 38) for _ in range(8)]
+        self.assertEqual(E.propose(slow + same)[0], {}, "a small difference changes nothing")
+        self.assertEqual(E.opening({"opener": ["Life Tap", "Corruption", "Corruption", "Fear", "Immolate"]}), ("Corruption", "Fear", "Immolate"))
+        self.assertEqual(E.situation({"kind": "pvp", "enemy_spells": ["Frostbolt"]}, lambda s: "Mage"), "pvp:MAGE")
+        self.assertEqual(E.coverage(slow)["one"]["fights"], 8)
+
     def test_kit(self):
         sk = "Spellbook tab: General\n  Attack #6603\nSpellbook tab: Affliction\n  Corruption #172 (Rank 1)\n  Curse of Tongues #1714 (Rank 1)\nSpellbook tab: Demonology\n  Summon Imp #688 (Summon)\n"
         known, ids = K.spellbook(sk)
