@@ -1516,6 +1516,10 @@ driver:SetScript("OnUpdate", function(_, dt)
 		S.gearTick = (S.gearTick or 0) + 1
 		if S.gear.state ~= before or S.gearTick % 10 == 0 then pcall(UI.refreshBuiltin) end
 	end
+	if S.gear and S.gear.needNames and S.winOpen and S.winOpen.auction then          -- item names arrive a moment after they are asked for
+		S.gearTick = (S.gearTick or 0) + 1
+		if S.gearTick % 10 == 0 then pcall(UI.refreshBuiltin) end
+	end
 	if DB.stacks and next(DB.stacks) then local okS, errS = pcall(refreshStacks); if not okS then lerr("stacks: " .. tostring(errS)) end end
 end)
 
@@ -2284,11 +2288,37 @@ function UI.gearWindow(open)
 	if open then pcall(UI.gearScanStart) end
 	pcall(UI.refreshBuiltin)
 end
+-- The verdict for one upgrade, from two numbers: the gain (Forever Leveling BiS, percent) and the price as a share of his gold.
+-- Leveling gear is replaced within a few levels, so no single item should take most of the purse.
+--   BUY         a real gain for small money:  gain >= 5 and price <= 10% of gold, or gain >= 10 and price <= 25%
+--   CHEAP WIN   any gain of 2 or more for pocket change (price <= 3% of gold)
+--   BIG, PRICEY gain >= 10 but it takes 25% to 60% of his gold: his call
+--   TOO DEAR    price above 60% of his gold (or more than he has)
+--   SKIP        gain under 2, or a small gain that is not cheap
+function UI.gearVerdict(gain, price, money)
+	local share = (money and money > 0) and (price / money) or 99
+	if share > 0.6 then return "TOO DEAR", "#ff5a36" end
+	if (gain >= 5 and share <= 0.10) or (gain >= 10 and share <= 0.25) then return "BUY", "#5bd37a" end
+	if gain >= 2 and share <= 0.03 then return "CHEAP WIN", "#5bd37a" end
+	if gain >= 10 then return "BIG, PRICEY", "#f5c518" end
+	return "SKIP", "#8a8a8a"
+end
+local QUALITY_HEX = { [0] = "#9d9d9d", [1] = "#ffffff", [2] = "#1eff00", [3] = "#0070dd", [4] = "#a335ee", [5] = "#ff8000" }
+local function itemLabel(id)
+	local ok, name, _, quality = pcall((C_Item and C_Item.GetItemInfo) or GetItemInfo, id)
+	name = ok and plainStr(name) or nil
+	if not name then
+		if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+		return nil
+	end
+	return strfmt("[c=%s]%s[/c]", QUALITY_HEX[plainNum(quality) or 1] or "#ffffff", name)
+end
 local function buildAhGear()
 	if not (S.winOpen and S.winOpen.auction) then return nil end
 	local G = S.gear
 	local kids = {}
 	local function add(c) kids[#kids + 1] = c end
+	G.needNames = false
 	if G.state == "noflb" then
 		add({ type = "text", text = "Forever Leveling BiS is not loaded, so items cannot be rated.", muted = true })
 	elseif G.state == "noscan" then
@@ -2297,22 +2327,30 @@ local function buildAhGear()
 		add({ type = "text", text = strfmt("Rating the scan: %d of %d items...", min(G.i, G.total), G.total), muted = true })
 	else
 		local money = plainNum(call(GetMoney)) or 0
-		local any = false
+		local buyN, buyCost, none = 0, 0, {}
 		for _, slot in ipairs(GEAR_ORDER) do
 			local b = G.best[slot]
-			if b then
-				any = true
-				local dear = b.price > money
-				add({ type = "text", size = 11, text = strfmt("%s: {item:%d}  [c=#5bd37a]+%d%%[/c]  %s%s%s", slot, b.id, floor(b.gain + 0.5), dear and "[c=#ff5a36]" or "", coin(b.price), dear and "[/c]" or "") })
+			if b and b.gain >= 1 then
+				local verdict, hex = UI.gearVerdict(b.gain, b.price, money)
+				local label = itemLabel(b.id)
+				if not label then G.needNames = true; label = "loading..." end
+				if verdict == "BUY" or verdict == "CHEAP WIN" then buyN = buyN + 1; buyCost = buyCost + b.price end
+				add({ type = "text", size = 11, text = strfmt("[c=%s]%s[/c]  %s: %s  +%d%%  %s", hex, verdict, slot, label, floor(b.gain + 0.5), coin(b.price)) })
 			else
-				add({ type = "text", size = 11, muted = true, text = slot .. ": none" })
+				none[#none + 1] = slot
 			end
 		end
+		if #none > 0 then add({ type = "text", size = 11, muted = true, text = "None: " .. tconcat(none, ", ") }) end
 		add({ type = "divider" })
-		add({ type = "text", size = 10, muted = true, text = (any and "Best upgrade per slot for your spec, lowest price in the scan. " or "No upgrade is listed right now. ") ..
-			"Items with random stats (of the Owl and so on) are not rated: hover those yourself. A price in red is more than your gold." })
+		if buyN > 0 then
+			add({ type = "text", size = 11, text = strfmt("[c=#5bd37a]Buy list: %d item%s for %s[/c] (%d%% of your gold).", buyN, buyN == 1 and "" or "s", coin(buyCost), floor(buyCost / max(money, 1) * 100 + 0.5)) })
+		else
+			add({ type = "text", size = 11, muted = true, text = "Nothing here is worth buying right now." })
+		end
+		add({ type = "text", size = 10, muted = true, text = "BUY: clear gain for under a tenth of your gold. CHEAP WIN: small gain, pocket change. BIG, PRICEY: 10% or more but a quarter or more of your gold. TOO DEAR: over 60% of your gold. " ..
+			"Random-stat items (of the Owl and so on) are not rated." })
 	end
-	return { id = "sys-ahgear", title = "Gear upgrades at the auction house", anchor = "TOP", x = 400, y = -110, w = 300, fontSize = 11, bgAlpha = 0.7, accent = "#5bd37a", pin = true,
+	return { id = "sys-ahgear", title = "Gear upgrades at the auction house", anchor = "TOP", x = 400, y = -110, w = 320, fontSize = 11, bgAlpha = 0.7, accent = "#5bd37a", pin = true,
 		visibility = { window = "auction" }, children = kids }
 end
 UI.registerBuiltin({ id = "sys-ahgear", key = "ahgear", hide = "hideAhGear", build = buildAhGear })

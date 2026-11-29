@@ -26,6 +26,8 @@ end }
 CraftersJournalDB = { scans = { old = { time = 10, items = { [1] = { minUnit = 1 } } },
 	new = { time = 500, items = { [1] = { minUnit = 900 }, [2] = { minUnit = 45000 }, [3] = { minUnit = 120 }, [4] = { minUnit = 5 }, [5] = { minUnit = 50 }, [6] = { minUnit = 77 } } } } }
 GetMoney = function() return 10000 end
+GetItemInfo = function(id) return "Item" .. id, nil, 2 end
+C_Item.GetItemInfo = GetItemInfo
 check(S.panels["sys-ahgear"] == nil or S.panels["sys-ahgear"].removed, "no panel away from the auction house")
 W.fire("AUCTION_HOUSE_SHOW")
 for i = 1, 40 do W.advance(0.1); W.runDriver(0.1) end
@@ -40,8 +42,16 @@ local P = S.panels["sys-ahgear"]
 check(P and P.data and not P.removed, "panel shown at the auction house")
 local text = ""
 for _, c in ipairs(P.data.children) do text = text .. (c.text or "") .. "\n" end
-check(text:find("Head: {item:2}", 1, true) and text:find("+12%", 1, true) and text:find("[c=#ff5a36]4g 50s", 1, true), "head line with gain and a red price above his gold: " .. text)
-check(text:find("Chest: none", 1, true) and text:find("Trinket: none", 1, true), "slots without an upgrade say none")
+check(text:find("TOO DEAR", 1, true) and text:find("Head:", 1, true) and text:find("+12%", 1, true) and text:find("4g 50s", 1, true), "head: big gain but more than his gold: " .. text)
+check(text:find("None: ", 1, true) and text:find("Chest", 1, true) and text:find("Trinket", 1, true), "slots without an upgrade are listed as none")
+check(text:find("Buy list: 2 items for 1s 97c", 1, true), "buy list totals the BUY and CHEAP WIN items: " .. text)
+-- the verdict math
+local function v(g, p, m) return (UI.gearVerdict(g, p, m)) end
+check(v(12, 500, 10000) == "BUY" and v(6, 900, 10000) == "BUY" and v(12, 2400, 10000) == "BUY", "BUY: gain 5+ under 10% of gold, or 10+ under 25%")
+check(v(3, 200, 10000) == "CHEAP WIN", "CHEAP WIN: small gain for 3% or less")
+check(v(15, 4000, 10000) == "BIG, PRICEY", "BIG, PRICEY: 10+ gain for 25 to 60% of gold")
+check(v(43, 7000, 10000) == "TOO DEAR" and v(5, 20000, 10000) == "TOO DEAR", "TOO DEAR: over 60% of gold")
+check(v(4, 1500, 10000) == "SKIP" and v(1, 10, 10000) == "SKIP", "SKIP: small gain that is not cheap, or under 2")
 W.fire("AUCTION_HOUSE_CLOSED")
 check(S.panels["sys-ahgear"].removed, "panel gone when the window closes")
 check(#S.errors == 0, "no errors: " .. table.concat(S.errors, " | "))
