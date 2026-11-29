@@ -14,12 +14,16 @@ class UiDocTests(unittest.TestCase):
         uidoc.apply_ops(d, {"op": "combos", "rows": {"one": {"seq": ["Corruption", "Bane of Agony"], "note": "from your fights"}, "pvp:MAGE": {"seq": ["Fear"]}}})
         self.assertEqual(d.combos["one"]["seq"], ["Corruption", "Bane of Agony"])
         self.assertIn('"combos":{"one"', d.wire())
+        uidoc.apply_ops(d, {"op": "combos", "rows": {}, "ttk": {"names": {"Gnoll": 12.34}, "default": 15}})
+        self.assertEqual(d.combos["ttk"], {"names": {"Gnoll": 12.3}, "default": 15})
+        uidoc.apply_ops(d, {"op": "combos", "rows": {"one": {"seq": ["Corruption"]}}})
+        self.assertEqual(d.combos["ttk"]["default"], 15, "kill times stay when only the rows change")
         with self.assertRaises(Exception):
             uidoc.apply_ops(d, {"op": "combos", "rows": {"bogus": {"seq": ["Fear"]}}})
         with self.assertRaises(Exception):
             uidoc.apply_ops(d, {"op": "combos", "rows": {"one": {"seq": ["|cffEvil"]}}})
         uidoc.apply_ops(d, {"op": "combos", "rows": {}})
-        self.assertEqual(d.combos, {})
+        self.assertEqual({k: v for k, v in d.combos.items() if k != "ttk"}, {})
 
     def test_an_update_that_changes_nothing_keeps_the_revision(self):
         d = self.doc()

@@ -1684,9 +1684,18 @@ def combo_evolve(a, fights):
             if key not in st.get("trials", {}):
                 st.setdefault("history", []).append({"t": int(time.time()), "change": "%s: trial started, %s instead of %s" % (key, " > ".join(tr["seq"][:3]), tr["usual"])})
     st["trials"] = trials
+    ttk = EV.ttk_table(fights)
+    acc = EV.ttk_accuracy(fights)
     changed = rows != st.get("rows")
+    ttk_changed = ttk is not None and ttk != st.get("ttk")
+    if changed or ttk_changed:
+        op = {"op": "combos", "rows": rows}
+        if ttk:
+            op["ttk"] = {"names": ttk["names"], "default": ttk["default"]}
+        send(base_url(a), [op], None, True)
+        st["ttk"] = ttk
+    st["ttk_accuracy"] = acc
     if changed:
-        send(base_url(a), [{"op": "combos", "rows": rows}], None, True)
         for key in sorted(set(rows) | set(st.get("rows", {}))):
             new, old = rows.get(key), st.get("rows", {}).get(key)
             if new != old:
@@ -1705,7 +1714,7 @@ def combo_evolve(a, fights):
             json.dump(st, fh, indent=1)
     except OSError:
         pass
-    return {"rows": rows, "evidence": evidence, "coverage": cov, "changed": changed, "trials": trials}
+    return {"rows": rows, "evidence": evidence, "coverage": cov, "changed": changed, "trials": trials, "ttk": {"default": ttk and ttk["default"], "names": ttk and len(ttk["names"]), "accuracy": acc}}
 
 
 def review_refresh(a, fights, known=None, panel=True):

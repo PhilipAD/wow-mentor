@@ -127,3 +127,43 @@ def experiments(fights, class_of=None):
         out[key] = {"seq": seq[:6], "have": have, "need": MIN_N, "usual": usual,
                     "note": "Trial %d of %d: open this way so it can be measured against your usual opening." % (have + 1, MIN_N)}
     return out
+
+
+# ---------------------------------------------------------------- how long a fight will last
+# The row should fit the fight: a 24 second DoT is wasted on something that dies in 8. Kill times come from his own fights, per mob
+# name (median seconds per kill when he fought it alone), with the median over all single fights as the fallback.
+def _one_kill(f):
+    return f.get("kind") == "pack1" and f.get("kills") == 1 and not f.get("deaths") and f.get("seconds", 0) >= 3 and f.get("targets") and not f["targets"][0].get("player")
+
+
+def ttk_table(fights, limit=180):
+    """-> {"names": {mob: seconds}, "default": seconds, "n": fights used}. Names with at least 2 clean kills, newest first up to `limit`."""
+    by, order = {}, []
+    for f in sorted(fights, key=lambda x: -x.get("start", 0)):
+        if _one_kill(f):
+            nm = f["targets"][0]["name"]
+            if nm not in by:
+                order.append(nm)
+            by.setdefault(nm, []).append(f["seconds"])
+    allv = [v for vs in by.values() for v in vs]
+    if len(allv) < 5:
+        return None
+    names = {nm: round(statistics.median(by[nm]), 1) for nm in order if len(by[nm]) >= 2 and len(nm) <= 48}
+    return {"names": dict(list(names.items())[:limit]), "default": round(statistics.median(allv), 1), "n": len(allv)}
+
+
+def ttk_accuracy(fights):
+    """How good the prediction is, measured honestly: each kill is predicted from the OTHER kills of that mob (or the overall median
+    when there are none) and compared with what happened. -> {"n", "median_error_s", "within_5s", "class_right"} or None."""
+    rows = [(f["targets"][0]["name"], f["seconds"]) for f in fights if _one_kill(f)]
+    if len(rows) < 8:
+        return None
+    cls = lambda s: "short" if s < 10 else ("long" if s > 25 else "normal")
+    errs, right = [], 0
+    for i, (nm, secs) in enumerate(rows):
+        same = [s for j, (n2, s) in enumerate(rows) if j != i and n2 == nm]
+        rest = [s for j, (_n2, s) in enumerate(rows) if j != i]
+        pred = statistics.median(same) if len(same) >= 2 else statistics.median(rest)
+        errs.append(abs(pred - secs))
+        right += cls(pred) == cls(secs)
+    return {"n": len(rows), "median_error_s": round(statistics.median(errs), 1), "within_5s": round(sum(1 for e in errs if e <= 5) / len(errs), 2), "class_right": round(right / len(rows), 2)}

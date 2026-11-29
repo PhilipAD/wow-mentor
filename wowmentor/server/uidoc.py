@@ -883,6 +883,18 @@ class Doc:
                 errs.append("combos.rows[%s].seq: 1 to 6 spell names" % k)
                 continue
             out[str(k)] = {"seq": seq, "note": str(v.get("note", ""))[:160]}
+        ttk = b.get("ttk")
+        if ttk is not None:
+            # how long his kills take, measured: {names: {mob name: seconds}, default: seconds}. The combo window sizes the row to it.
+            names = ttk.get("names") if isinstance(ttk, dict) else None
+            ok = isinstance(names, dict) and len(names) <= 200 and all(isinstance(k, str) and 1 <= len(k) <= 48 and isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= v <= 900 for k, v in names.items())
+            dflt = ttk.get("default") if isinstance(ttk, dict) else None
+            if not ok or not (isinstance(dflt, (int, float)) and not isinstance(dflt, bool) and 1 <= dflt <= 900):
+                errs.append("combos.ttk: {names: {mob name: seconds} (at most 200), default: seconds}")
+            else:
+                out["ttk"] = {"names": {k: round(v, 1) for k, v in names.items()}, "default": round(dflt, 1)}
+        elif isinstance(self.combos.get("ttk"), dict):
+            out["ttk"] = self.combos["ttk"]                   # rows changed, the measured kill times stay
         if not errs:
             self.combos = out
 
@@ -985,7 +997,7 @@ def catalog():
             "rule": "upsert an addon-side rule: {id, when:{type,...}, then:[{do,...}], cooldown_s, once, enabled}. Evaluated instantly in the game, no polling",
             "rule_remove": {"id": "rule id"}, "rules_clear": "remove every rule",
             "coach": {"text": "message", "chat": "print a chat line (default true)", "toast": "also a banner (default false)", "level": list(LEVELS), "sound": list(SOUNDS)},
-            "combos": {"rows": "{key: {seq: [spell names, up to 6], note}} for keys one, two, three, elite, pvp:<CLASS>; replaces the combo window's built-in row for that situation; {} restores the built-in rows"},
+            "combos": {"rows": "{key: {seq: [spell names, up to 6], note}} for keys one, two, three, elite, pvp:<CLASS>; replaces the combo window's built-in row for that situation; {} restores the built-in rows", "ttk": "optional {names: {mob name: seconds per kill}, default: seconds}: his measured kill times, used to size the row (short, normal, long fight)"},
             "inbox_clear": {"keep": "how many of the newest coach inbox messages to keep (default 0 = clear them all)"},
             "watch": {"items": "[item ids] replace the list", "add": "[item ids]", "remove": "[item ids]", "note": "up to %d; the ITEM_WATCH feed section reports name, quality, level, slot, stats, vendor and AH price, and how many the player owns" % MAX_WATCH},
             "builtin": {"me": "true|false: show or hide the built-in character panel (professions, skills, gear, talents), on by default"},

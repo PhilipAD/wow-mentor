@@ -123,6 +123,16 @@ class InsightsTests(unittest.TestCase):
         self.assertIn("Followed the combo in 1 of 3 fights", RV.summary(pgs))
         self.assertNotRegex(" ".join(x["text"] for x in pgs), "\u2014|\u2013")
 
+    def test_kill_time_table_and_its_measured_accuracy(self):
+        from wowmentor.agent import evolve as EV
+        mk = lambda nm, s, i: {"kind": "pack1", "kills": 1, "seconds": s, "start": 1000 + i, "targets": [{"name": nm}]}
+        fs = [mk("Deer", 6, i) for i in range(5)] + [mk("Giant", 40 + i, 10 + i) for i in range(5)] + [mk("Once", 15, 30)]
+        t = EV.ttk_table(fs)
+        self.assertEqual(t["names"]["Deer"], 6); self.assertEqual(t["names"]["Giant"], 42); self.assertNotIn("Once", t["names"])
+        acc = EV.ttk_accuracy(fs)
+        self.assertGreaterEqual(acc["class_right"], 0.9)
+        self.assertIsNone(EV.ttk_table(fs[:3]))
+
 
 if __name__ == "__main__":
     unittest.main()

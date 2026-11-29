@@ -125,6 +125,30 @@ KNOWN["Curse of Tongues"] = nil
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
 check(not seq(r):find("Tongues", 1, true), "a spell he does not know is left out")
 check(UI.comboFor({}, "Imp") == nil, "nothing engaged: no combo")
+-- every other enemy has his own small row and a picture; one a party member is hitting says so
+r = UI.comboFor({ mob, { name = "Add", guid = "ad", unit = "nameplate3", onMe = true }, { name = "Tanked", guid = "tk", unit = "party1target", partyOn = "Bob" } }, "Imp", { level = 28 })
+check(r.main and r.main.name == "Gnoll" and #r.others == 2, "main picture and two other rows")
+check(r.others[1].seq[1] == "Fear" and r.others[1].seq[2] == "Corruption" and r.others[1].unit == "nameplate3" and r.others[1].states[1].state == "ready", "the second enemy: Fear then Corruption, no gold frame")
+check(r.others[2].seq[1] == "Corruption" and r.others[2].partyOn == "Bob", "the one a party member is on: DoTs, and it says who is on it")
+-- the row is sized to how long the fight will last
+S.combos = { ttk = { names = { ["Sickly Deer"] = 6, ["Stone Giant"] = 40 }, default = 15 } }
+local secs, len, from = UI.comboPredict({ name = "Sickly Deer" }, 1, { level = 28 })
+check(secs == 6 and len == "short" and from == "your kills", "a mob he kills in 6 sec is a short fight")
+r = UI.comboFor({ { name = "Sickly Deer", guid = "sd" } }, "Imp", { level = 28 })
+check(seq(r) == "Corruption>Shadow Bolt" and r.note:find("Short fight", 1, true), "short fight: no Bane, no Immolate: " .. seq(r))
+r = UI.comboFor({ { name = "Stone Giant", guid = "sg" } }, "Imp", { level = 28 })
+check(r.seq[1] == "Amplify Curse" and r.predict.len == "long", "a mob that takes him 40 sec gets the long-fight row: " .. seq(r))
+r = UI.comboFor({ { name = "Unknown Boar", guid = "ub" } }, "Imp", { level = 28 })
+check(r.predict.secs == 15 and r.predict.from == "your average" and seq(r):find("^Bane of Agony"), "an unknown mob uses his average: normal row")
+secs, len = UI.comboPredict({ name = "Unknown Ogre", elite = true }, 1, { level = 28 })
+check(secs == 45 and len == "long", "an elite he never fought: three times his average")
+secs, len, from = UI.comboPredict({ name = "Unknown Ogre", elite = true }, 1, { level = 28, group = 4 })
+check(secs == 11 and from == "group of 5", "with four friends on it the same elite dies fast: " .. secs)
+r = UI.comboFor({ { name = "Dungeon Trash", guid = "dt", elite = true } }, "Imp", { level = 28, group = 4 })
+check(r.predict.len == "normal" and r.title == "Elite", "group elite: " .. r.predict.len)
+secs, len, from = UI.comboPredict({ name = "X", player = true }, 1, { level = 28 })
+check(len == "long" and from == "player", "a player is a long fight")
+S.combos = {}
 -- reactions to what the enemy is casting
 local nowr = UI.comboNow({ unit = "target", casting = "Healing Touch" })
 check(nowr and nowr.spell == "Fear" and nowr.text:find("Healing", 1, true), "a heal: Fear now")
