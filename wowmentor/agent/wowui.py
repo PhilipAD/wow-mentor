@@ -1177,7 +1177,9 @@ def cmd_selftest(a):
     d = wait(lambda: any(tag in r.get("text", "") for r in G.read_incidents()[n0 - 1 if n0 else 0:]), 60)
     row("error -> guard incident", d is not None, ("%ss" % d) if d is not None else "no incident within 60s")
     # 5 context: auction window, quest change
-    for name, etype, data, secs in (("auction window -> panels refresh", "window_open", {"window": "auction", "selftest": True}, 45),
+    for name, etype, data, secs in (("zone change -> panels refresh", "zone_changed", {"zone": "Selftest %s" % uuid.uuid4().hex[:5], "selftest": True}, 45),
+                                    ("level up -> panels refresh", "level_up", {"selftest": True}, 60),
+                                    ("auction window -> panels refresh", "window_open", {"window": "auction", "selftest": True}, 45),
                                     ("quest change -> panels refresh", "quest_accepted", {"quest": 0, "selftest": True}, 60)):
         m0 = mtime("context-last.json")
         time.sleep(1.1)
@@ -1221,7 +1223,29 @@ def cmd_selftest(a):
         row("coach messages shown in game", not miss, "all %d older messages acknowledged" % len(old) if not miss else "sent but never displayed (inbox panel hidden and no chat line): %s" % miss)
     except (SystemExit, ValueError, KeyError):
         pass
-    print(json.dumps({"ok": all(r["ok"] for r in rows), "rows": rows}, indent=1))
+    # 10 has the game itself raised each event type (not just this test)? and has each in-game rule fired?
+    try:
+        evs = get_ok(a, "events?limit=400")["events"]
+        real = {}
+        for e in evs:
+            if e.get("boot") and not (e.get("data") or {}).get("selftest"):
+                real[e["type"]] = e["t"]
+                if e["type"] == "window_open":
+                    real["window_open:" + str((e.get("data") or {}).get("window"))] = e["t"]
+        for et in ("login", "zone_changed", "quest_accepted", "quest_turned_in", "quest_complete", "fight", "death", "level_up", "window_open:merchant", "window_open:trainer",
+                   "window_open:quest_reward", "window_open:loot", "window_open:auction", "readiness_changed", "buff_missing", "item_looted", "enemy_player", "ack", "addon_error"):
+            row("game raised: " + et, et in real, ("last %d min ago" % ((time.time() - real[et]) / 60)) if et in real else "not seen from the game in the last 400 events (unproven, not broken)")
+        fired = {}
+        for e in get_ok(a, "events?types=rule_fired&limit=400")["events"]:
+            fired[(e.get("data") or {}).get("rule")] = e["t"]
+        doc = json.loads(_self(["doc"]))
+        for r in doc.get("rules", []):
+            rid = r.get("id")
+            row("rule fired in play: %s" % rid, rid in fired, ("last %d min ago" % ((time.time() - fired[rid]) / 60)) if rid in fired else "has not fired in the stored history (its condition may simply not have happened)")
+    except (SystemExit, ValueError, KeyError):
+        pass
+    hard = [r for r in rows if not r["ok"] and not r["check"].startswith(("game raised:", "rule fired in play:"))]
+    print(json.dumps({"ok": not hard, "failed": [r["check"] for r in hard], "unproven": [r["check"] for r in rows if not r["ok"] and r not in hard], "rows": rows}, indent=1))
 
 
 def cmd_verdict(a):
