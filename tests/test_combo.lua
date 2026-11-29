@@ -122,6 +122,14 @@ UI.comboCast("Corruption", "mobB")
 r = UI.comboFor({ mob, { name = "Other", guid = "mobB", unit = "nameplate2", onMe = true } }, "Imp", { level = 28 })
 local bs = r.others[1]
 check(bs.seq[2] == "Corruption" and bs.states[2].state == "up" and bs.states[3].state == "ready", "the other enemy's row shows Corruption ticked without targeting it: " .. bs.states[2].state)
+-- casting Immolate on a second enemy does not hide the first enemy's Immolate timer
+S.myDots, S.myCds = {}, {}
+UI.comboCast("Immolate", "mobA")
+S.myCasting, S.myCastKey = "Immolate", "mobB"
+local sa = UI.comboStates({ "Corruption", "Immolate" }, "mobA", "nameplate1")
+local sb = UI.comboStates({ "Corruption", "Immolate" }, "mobB", "nameplate2")
+check(sa[2].state == "up" and sb[2].state == "casting", "the cast shows on the enemy it is going to, the other keeps its timer: " .. sa[2].state .. "," .. sb[2].state)
+S.myCastKey = nil
 S.myCasting = nil; S.myDots, S.myCds = {}, {}
 AuraUtil = nil
 -- reacting to the enemy: casting -> Fear now; an immunity -> the warning, and Fear leaves the row

@@ -2840,7 +2840,9 @@ function UI.comboStates(seq, guid, unit)
 		local cd = UI.comboCooldown(name)
 		local left, est = UI.comboLeft(name, guid, unit)
 		local castTime = (name == "Immolate" or name == "Fear" or name == "Seduction") and 2 or 0.5
-		if casting == name then st = { state = "casting" }
+		-- "casting" belongs to the enemy the cast is going to. On every other row the spell keeps showing what is on THAT enemy
+		-- (before: casting Immolate on a second mob hid the first mob's Immolate timer until the cast ended).
+		if casting == name and (S.myCastKey == nil or guid == nil or S.myCastKey == guid) then st = { state = "casting" }
 		elseif cd > 0.5 then st = { state = "cd", left = cd }
 		elseif left and left > 0.3 then st = { state = "up", left = left, est = est } end
 		if st.state == "ready" and not nextSet and casting == nil then st.state = "next"; nextSet = true end
@@ -3531,11 +3533,19 @@ comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 			end
 			nm = plainStr(nm)
 			if e == "UNIT_SPELLCAST_CHANNEL_START" then S.myChannel = true end
-			if e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" then S.myCasting = nm
+			if e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" then
+				-- remember who the cast is going to: he may switch target before it lands, and it still lands on this one
+				S.myCasting = nm
+				S.myCastName, S.myCastAt = nm, now()
+				S.myCastKey = truthy(call(UnitExists, "target")) and (UI.unitKey("target")) or nil
 			elseif e == "UNIT_SPELLCAST_STOP" then S.myCasting = nil
 			elseif nm then
 				if not S.myChannel then S.myCasting = nil end        -- a channel keeps "casting" until it stops
-				if truthy(call(UnitExists, "target")) then UI.comboCast(nm, (UI.unitKey("target"))) else UI.comboCast(nm, nil) end
+				local key
+				if S.myCastName == nm and S.myCastKey and now() - (S.myCastAt or 0) < 12 then key = S.myCastKey      -- a cast with a cast time: where it was aimed when it started
+				elseif truthy(call(UnitExists, "target")) then key = (UI.unitKey("target")) end                       -- an instant: the target right now
+				S.myCastName, S.myCastKey = nil, nil
+				UI.comboCast(nm, key)
 			end
 		end)
 	end
