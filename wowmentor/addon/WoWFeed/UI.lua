@@ -2802,7 +2802,11 @@ function UI.comboFor(threats, pet, me)
 	-- size the row to the fight: nothing that needs 15 to 24 seconds on something that dies in 8, the long-fight row on something that lasts
 	local secs, len, from = UI.comboPredict(t, quiet and 1 or n, me)
 	res.predict = { secs = secs, len = len, from = from }
-	if not t.player and not stronger and n <= 3 then
+	-- only a number with something behind it changes the row: his own kills of this mob, or friends hitting it too. His overall
+	-- average says little about one particular mob, so then the normal row stays.
+	local sure = from == "your kills" or from:sub(1, 5) == "group"
+	res.predict.sure = sure
+	if sure and not t.player and not stronger and n <= 3 then
 		if len == "short" then
 			res.seq, res.tuned = onlyKnown((n >= 2) and { "Corruption", "Fear", "Shadow Bolt", "Shoot" } or { "Corruption", "Shadow Bolt", "Shoot" }), nil
 			res.note = "Short fight: no Bane of Agony or Immolate, they would not finish. Corruption, then Shadow Bolt and wand."
@@ -2925,7 +2929,7 @@ local function buildCombo()
 		while #cells < 7 do cells[#cells + 1] = { type = "spacer", height = 1 } end
 		add({ type = "row", gap = 4, children = cells })
 		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] press next   [c=#5fd35f]green[/c] seconds left   [c=#ff5a36]red[/c] cooldown" }) end
-		if combo.predict then add({ type = "text", size = 10, muted = true, text = "About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. combo.predict.len .. " fight" }) end
+		if combo.predict then add({ type = "text", size = 10, muted = true, text = combo.predict.sure and ("About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. combo.predict.len .. " fight") or ("Length not known yet for this one (" .. combo.predict.from .. " " .. combo.predict.secs .. " sec)") }) end
 		add({ type = "text", size = 11, muted = true, text = combo.note })
 		-- every other enemy: picture, his own icons, then one line saying who he is and what he is doing
 		local function enemyRow(o, label)

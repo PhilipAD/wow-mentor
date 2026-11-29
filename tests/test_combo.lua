@@ -140,6 +140,10 @@ r = UI.comboFor({ { name = "Stone Giant", guid = "sg" } }, "Imp", { level = 28 }
 check(r.seq[1] == "Amplify Curse" and r.predict.len == "long", "a mob that takes him 40 sec gets the long-fight row: " .. seq(r))
 r = UI.comboFor({ { name = "Unknown Boar", guid = "ub" } }, "Imp", { level = 28 })
 check(r.predict.secs == 15 and r.predict.from == "your average" and seq(r):find("^Bane of Agony"), "an unknown mob uses his average: normal row")
+S.combos.ttk.default = 40
+r = UI.comboFor({ { name = "Unknown Boar", guid = "ub" } }, "Imp", { level = 28 })
+check(seq(r):find("^Bane of Agony") and not r.predict.sure, "his average alone never changes the row, even when it is long: " .. seq(r))
+S.combos.ttk.default = 15
 secs, len = UI.comboPredict({ name = "Unknown Ogre", elite = true }, 1, { level = 28 })
 check(secs == 45 and len == "long", "an elite he never fought: three times his average")
 secs, len, from = UI.comboPredict({ name = "Unknown Ogre", elite = true }, 1, { level = 28, group = 4 })
