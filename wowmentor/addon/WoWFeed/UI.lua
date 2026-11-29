@@ -117,7 +117,7 @@ end
 local SPELL_IDS = {
 	["Corruption"] = 172, ["Bane of Agony"] = 980, ["Curse of Agony"] = 980, ["Siphon Life"] = 18265, ["Immolate"] = 348, ["Shadow Bolt"] = 686, ["Drain Life"] = 689,
 	["Drain Soul"] = 1120, ["Drain Mana"] = 5138, ["Life Tap"] = 1454, ["Fear"] = 5782, ["Death Coil"] = 6789, ["Howl of Terror"] = 5484, ["Hellfire"] = 1949, ["Rain of Fire"] = 5740,
-	["Wrack"] = 1316697, ["Demon Armor"] = 706, ["Demon Skin"] = 687, ["Curse of Exhaustion"] = 18223, ["Curse of Tongues"] = 1714, ["Curse of the Elements"] = 1490,
+	["Wrack"] = 1316697, ["Demon Armor"] = 706, ["Demon Skin"] = 687, ["Curse of Exhaustion"] = 18223, ["Curse of Tongues"] = 1714, ["Curse of the Elements"] = 440892,
 	["Curse of Weakness"] = 702, ["Curse of Recklessness"] = 704, ["Bane of Doom"] = 603, ["Amplify Curse"] = 18288, ["Searing Pain"] = 5676, ["Shadowburn"] = 17877,
 	["Conflagrate"] = 17962, ["Soul Link"] = 19028, ["Healthstone"] = 6201, ["Soulstone"] = 693, ["Spell Lock"] = 19244, ["Banish"] = 710, ["Shadow Ward"] = 6229,
 	["Fel Domination"] = 18708, ["Health Funnel"] = 755, ["Nightfall"] = 18094, ["Shadow Trance"] = 17941, ["Improved Life Tap"] = 18182, ["Improved Corruption"] = 17810,

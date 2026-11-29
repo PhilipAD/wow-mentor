@@ -577,6 +577,14 @@ def death_text(d, clock=None):
     return "Died %s%s to %s. %s%s" % (stamp, (" at " + where) if where else "", who, ("Last hits: " + hits + ". ") if hits else "", fix)
 
 
+CURSE_HELP = ("Curse of Weakness (20 mana) on mobs that hit hard, Curse of Tongues on casters, Curse of Recklessness on humanoids that run for help. "
+              "It sits beside Bane of Agony, not instead of it.")
+
+
+def curses_cast(f):
+    return sum(x["casts"] or x["apps"] for x in f["spells"] if x["spell"].startswith("Curse of") and not x["spell"].startswith("Pet"))
+
+
 def patterns(fights, limit=5):
     """What repeats across many fights (not one fight's mistake): each line is a short sentence backed by counts.
     Ordered by how much it costs. Needs at least 5 fights."""
@@ -608,6 +616,11 @@ def patterns(fights, limit=5):
     if worst and worst[0][0] < 0.8:
         a, sp, cnt, low = worst[0]
         out.append((80 + (0.8 - a) * 50, "%s is up only %d%% on average (low in %d of %d longer fights). It falls off before you recast it." % (sp, round(a * 100), low, cnt)))
+    # 2b. curses: never used although several are known
+    longer = [f for f in fights if f["seconds"] >= 25 and f["kind"] in ("pack1", "pack2", "boss", "pvp")]
+    nocurse = [f for f in longer if not curses_cast(f)]
+    if len(longer) >= 4 and len(nocurse) * 5 >= len(longer) * 4:
+        out.append((85, "No curse in %d of %d longer fights. Add one: %s" % (len(nocurse), len(longer), CURSE_HELP)))
     # 3. short single fights where slow DoTs are wasted
     short = [f for f in fights if f["kind"] == "pack1" and f["seconds"] < 12]
     wasted = [f for f in short if any(x["spell"] in ("Bane of Agony", "Siphon Life") and x["casts"] for x in f["spells"])]

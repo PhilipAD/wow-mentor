@@ -153,6 +153,19 @@ class CombatLogTests(unittest.TestCase):
         short = [f(seconds=8, spells=[{"spell": "Bane of Agony", "ticks": 2, "casts": 1, "damage": 10}]) for _ in range(5)]
         self.assertTrue(any("5 of 5 short single fights" in x for x in C.patterns(short)))
 
+    def test_curses_are_taught(self):
+        def f(curse):
+            sp = [{"spell": "Bane of Agony", "ticks": 5, "casts": 1, "apps": 1, "damage": 100}]
+            if curse:
+                sp.append({"spell": "Curse of Weakness", "ticks": 0, "casts": 1, "apps": 1, "damage": 0})
+            return {"kind": "pack1", "seconds": 40, "dps": 20, "deaths": 0, "dot_uptime": {}, "spells": sp, "active_pct": 100, "damage": 400, "kills": 1, "casts": 5, "idle_s": 0}
+        fights = [f(False) for _ in range(5)]
+        self.assertTrue(any("No curse in 5 of 5 longer fights" in p and "Curse of Weakness (20 mana)" in p for p in C.patterns(fights)), C.patterns(fights))
+        self.assertFalse(any("No curse" in p for p in C.patterns([f(True) for _ in range(5)])))
+        from wowmentor.agent import wowui as W
+        self.assertTrue(any("No curse cast" in x for x in W.fight_fixes(C, f(False))))
+        self.assertFalse(any("No curse cast" in x for x in W.fight_fixes(C, f(True))))
+
     def test_bad_lines_are_ignored(self):
         r = C.analyse(["", "garbage", "11/28 99:99:99.000-5  X,1", "11/28 20:00:00.000-5  SPELL_DAMAGE,1"], year=2026)
         self.assertEqual(r["fights"], [])

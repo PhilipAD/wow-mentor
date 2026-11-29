@@ -733,6 +733,8 @@ def fight_fixes(C, f, rot=None):
         out.append("%s was up only %d%%. Recast it just before it ends." % (low[0][1], round(low[0][0] * 100)))
     if f["active_pct"] < 85 and f["seconds"] >= 10:
         out.append("Idle %.0fs. Queue the next spell sooner." % f["idle_s"])
+    if f["seconds"] >= 25 and f["kind"] in ("pack1", "pack2", "boss") and not C.curses_cast(f):
+        out.append("No curse cast. Curse of Weakness (20 mana) on hard hitters, Tongues on casters.")
     n = {"pack1": 1, "pack2": 2, "pack3": 3, "pack4": 4}.get(f["kind"])
     if rot and rot.get("ok") and n and f["casts"] >= 3 and f["dps"] >= 5:
         near = min((sc for sc in rot["scenarios"] if sc["targets"] == n), key=lambda sc: abs(sc["seconds"] - f["seconds"]), default=None)

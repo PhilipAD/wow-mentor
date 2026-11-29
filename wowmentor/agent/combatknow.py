@@ -47,7 +47,7 @@ BY_KIND = {
     "pack3": [("3 or more mobs: if the pack dies in about 20s, channel Hellfire at once; if it lives longer, DoT each mob first, then Hellfire.", "wh-aff")],
     "pack4": [("3 or more mobs: if the pack dies in about 20s, channel Hellfire at once; if it lives longer, DoT each mob first, then Hellfire. Rain of Fire when you cannot stand in the pack.", "wh-aff")],
     "pack2": [("2 mobs: DoT the second mob (Corruption, plus Agony and Siphon Life if it lives 30s). Wrack only speeds the DoTs on the mob you channel it on. Hellfire is not worth it for 2.", "wh-aff")],
-    "pack1": [("Skip Siphon Life and the Bane on mobs that die within about 10s. A DoT only pays if it ticks.", "wh-aff")],
+    "pack1": [("Skip Siphon Life and the Bane on mobs that die within about 10s. A DoT only pays if it ticks. On a longer fight add a curse beside Bane of Agony: Weakness on hard hitters, Tongues on casters, Recklessness on runners.", "wh-aff")],
 }
 BENCH = {"dot_uptime_boss": 0.90, "active_pct": 90}
 
