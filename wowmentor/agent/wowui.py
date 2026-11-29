@@ -936,6 +936,32 @@ def context_refresh(a, why="manual", note_zone=None):
                     new = X.refresh_skills(c["text"], skills)
                     if new != c["text"]:
                         ops.append({"op": "child", "panel": "crafts", "component": dict(c, text=new)})
+    # PvP panel and the auction house panel (created once at a default place; after that only their text changes)
+    try:
+        from . import addons as AD, combatknow as K
+        have = set(p.get("id") for p in doc.get("panels", []))
+        live = X.live_addons(feed_section(feed, "ADDONS"))
+        if "pvp" not in have:
+            ops.append({"op": "panel", "id": "pvp", "title": "PvP", "anchor": "LEFT", "x": 20, "y": 60, "w": 280, "bgAlpha": 0.35, "accent": "#f5c518", "fontSize": 12, "visibility": {"combat": "dim", "idleFade": 40}})
+        tipf = lambda cls: (lambda m: ("%s: %s" % (m[1], m[2])) if m else None)(K.MATCHUPS.get(cls))
+        ops += [{"op": "child", "panel": "pvp", "component": c} for c in X.pvp_components(live, AD.pvp(), tipf)]
+        if "ah" not in have:
+            ops.append({"op": "panel", "id": "ah", "title": "At the auction house", "anchor": "TOP", "x": 0, "y": -110, "w": 380, "bgAlpha": 0.7, "accent": "#ff5a36", "fontSize": 13, "pin": True, "visibility": {"window": "auction"}})
+        craft = []
+        for p in doc.get("panels", []):
+            if p.get("id") == "squares":
+                stack = list(p.get("children", []))
+                while stack:
+                    c = stack.pop(0)
+                    if isinstance(c, dict):
+                        if "AH mats" in (c.get("text") or ""):
+                            craft.append(re.sub(r" \(.*?\)", "", c["text"]))
+                        stack += [x for x in (c.get("children") or []) if isinstance(x, dict)]
+        cj_t = max([X._n(live.get("craftersjournal", {}).get("scan_t"))] + [int(sc.get("time") or 0) for sc in ((AD.load_sv("CraftersJournal").get("CraftersJournalDB") or {}).get("scans") or {}).values() if isinstance(sc, dict)])
+        auc = (AD.prices()["sources"].get("Auctionator") or {}).get("age_s")
+        ops += [{"op": "child", "panel": "ah", "component": c} for c in X.ah_components(time.time(), cj_t, auc, craft)]
+    except Exception as e:
+        print(json.dumps({"context_panels_error": "%s: %s" % (type(e).__name__, str(e)[:120])}), flush=True)
     try:
         send(base_url(a), ops, None, True)
     except SystemExit:
@@ -1007,13 +1033,7 @@ def cmd_context(a):
                 if e["type"] == "window_open":
                     if (e.get("data") or {}).get("window") == "auction" and time.time() - ah_said > 1800:
                         ah_said = time.time()
-                        try:
-                            pp = AD.profession_plan()
-                            old = [p for p in pp["plans"].values() if time.time() - (p.get("locked_at") or 0) > 3 * 86400]
-                            if old:
-                                send(base_url(a), {"op": "toast", "text": "Auction house: run the Crafter's Journal scan and keep this window open until it finishes. Its plans use prices from %d days ago." % round((time.time() - min(p["locked_at"] or 0 for p in old)) / 86400), "level": "info", "ttl": 12}, None)
-                        except (SystemExit, Exception):
-                            pass
+                        due = time.time() + 1          # the auction panel shows by itself; refresh its text now
                     continue
                 if e["type"] == "zone_changed":
                     z = (e.get("data") or {}).get("zone")

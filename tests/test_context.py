@@ -40,6 +40,24 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(log, [(146, "Messenger to Darkshire", True), (249, "Morganth", False)])
         self.assertEqual(X.guide_gaps(log, {249}), [(146, "Messenger to Darkshire", True)])
 
+    def test_live_addons_pvp_and_ah(self):
+        live = X.live_addons("warledger honor=120 honor_cap=25000 rank=1 wishlist=0\nwarlords kills=3 deaths=2 killing_blows=1\nwarlords killed_by=Tax Evasion class=ROGUE deaths=2\ncraftersjournal scan_t=1000 scan_fail_t=0\nnow=5000")
+        self.assertEqual(live["warledger"]["honor"], "120")
+        self.assertEqual(live["killed_by"], [{"name": "Tax Evasion", "class": "Rogue", "deaths": 2}])
+        files = {"totals": {"kills": 1, "deaths": 1}, "honor": 5, "honor_cap": 25000, "rank": 0, "killed_by": [],
+                 "warlock_gear": [{"name": "Bracers", "honor": 4500, "marks": 0, "vendor": "Biggins", "requires": ["Requires Level 55"]}]}
+        c = {x["id"]: x["text"] for x in X.pvp_components(live, files, lambda cls: "Key: Death Coil" if cls == "Rogue" else None)}
+        self.assertEqual(c["honor"], "Honor 120 of 25000, rank 1. Player kills 3, deaths 2.")
+        self.assertIn("Tax Evasion (Rogue), 2 times. Key: Death Coil", c["nemesis"])
+        self.assertIn("4380 honor to go", c["gear"])
+        self.assertNotRegex(" ".join(c.values()).lower().replace("requires level 55", ""), r"\bxp\b|\u2014|\u2013")
+        old = {x["id"]: x for x in X.ah_components(100 * 86400, 86 * 86400, 7200, ["Engineering 46/75: Bolts, AH mats about 1s 70c a craft"])}
+        self.assertEqual(old["do"]["level"], "warn")
+        self.assertIn("14 days old", old["do"]["text"])
+        self.assertIn("2 hours", old["auc"]["text"])
+        fresh = X.ah_components(100 * 86400, 100 * 86400 - 3600, None, [])
+        self.assertEqual(fresh[0]["level"], "good")
+
     def test_skill_numbers_refresh_and_zone_parse(self):
         self.assertEqual(X.refresh_skills("Alchemy 53/150: buy herbs. Engineering 46/75.", {"Alchemy": (61, 150)}), "Alchemy 61/150: buy herbs. Engineering 46/75.")
         self.assertEqual(X.zone_of("Position: map=1440 (Ashenvale) x=1 y=2\nZone: Ashenvale | Subzone: Maestra's Post"), "Ashenvale")

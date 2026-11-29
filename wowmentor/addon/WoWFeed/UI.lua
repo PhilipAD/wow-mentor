@@ -1320,6 +1320,10 @@ local function computeTarget(P)
 	if (v.minLevel and lvl < v.minLevel) or (v.maxLevel and lvl > v.maxLevel) then return 0 end
 	if v.hideWhenMounted and truthy(call(IsMounted)) then return 0 end
 	if v.hideInInstance and truthy(call(IsInInstance)) then return 0 end
+	if v.window then
+		if not (S.winOpen and S.winOpen[v.window]) then return 0 end
+		return max(0.95, (d.alpha or 1) * DB.alpha)                -- a window panel is meant to be seen: never dimmed or faded
+	end
 	if v.ctx then local cx, okc = UI.context(), false; for _, x in ipairs(v.ctx) do if x == cx then okc = true end end; if not okc then return 0 end end
 	local full = (d.alpha or 1) * DB.alpha
 	local a = full
@@ -1351,6 +1355,18 @@ combatEv:SetScript("OnEvent", function()
 		if P.secure and #P.secure > 0 then S.secureStale = true end
 	end
 	if S.modelTip then S.modelTip:Hide() end
+end)
+
+-- which game windows are open (visibility.window panels show only then)
+S.winOpen = {}
+local winEv = CreateFrame("Frame")
+local WIN_EVENTS = { AUCTION_HOUSE_SHOW = { "auction", true }, AUCTION_HOUSE_CLOSED = { "auction", false }, MERCHANT_SHOW = { "merchant", true }, MERCHANT_CLOSED = { "merchant", false },
+	TRAINER_SHOW = { "trainer", true }, TRAINER_CLOSED = { "trainer", false }, BANKFRAME_OPENED = { "bank", true }, BANKFRAME_CLOSED = { "bank", false },
+	MAIL_SHOW = { "mail", true }, MAIL_CLOSED = { "mail", false } }
+for e in pairs(WIN_EVENTS) do pcall(winEv.RegisterEvent, winEv, e) end
+winEv:SetScript("OnEvent", function(_, e)
+	local w = WIN_EVENTS[e]
+	if w then S.winOpen[w[1]] = w[2]; for _, P in pairs(S.panels) do if P.data and P.data.visibility and P.data.visibility.window == w[1] then P.lastActivity = now() end end end
 end)
 
 local questEv = CreateFrame("Frame")

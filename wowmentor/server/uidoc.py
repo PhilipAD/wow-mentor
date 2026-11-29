@@ -140,13 +140,16 @@ def _ctxlist(v):
     return list(dict.fromkeys(v))
 
 
+WINDOWS = ("auction", "merchant", "trainer", "bank", "mail")      # visibility.window: the panel shows only while that game window is open
+
+
 def _visibility(v):
     if not isinstance(v, dict):
         raise ValueError("must be an object")
     spec = {
         "combat": _enum(COMBAT), "dim": _num(0, 1), "mouseover": _bool, "idleFade": _num(0, 3600), "idleAlpha": _num(0, 1),
         "hideWhenMounted": _bool, "hideInInstance": _bool, "minLevel": _int(1, 80), "maxLevel": _int(1, 80),
-        "ctx": _ctxlist,
+        "ctx": _ctxlist, "window": _enum(WINDOWS),
     }
     out = {}
     for k, val in v.items():

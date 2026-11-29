@@ -1,5 +1,7 @@
 # Changelog
 
+- Live addon data: the addon reads Warledger, Warlords Forever, RareNet, Crafter's Journal, NeedRoll and Leveling BiS from memory into an ADDONS feed section (read only, no /reload needed). New `visibility.window` (auction, merchant, trainer, bank, mail): a panel that shows only while that window is open. New panels kept current by the context watcher: `ah` (scan steps, price ages, what to buy) and `pvp` (honor, kill log, who killed you with the matchup key, first PvP item).
+
 - Stacked overlay panels: drop a panel on another panel's title and they become one window with tabs; click a tab to show that panel, drag a tab away to separate it. `/wfui unstack` separates everything.
 
 - `wowui context --watch` (launchd service): when the zone, the quest log or the level changes (and every 10 minutes) it rebuilds the `here` panel (title, kill list from the database, hand-ins, rares), the playbook Now line and the skill numbers in `crafts`, refreshes unit marks, and logs a zone_entered incident so the mentor re-researches the zone next session.

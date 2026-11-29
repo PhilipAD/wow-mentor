@@ -160,3 +160,76 @@ def turnin_ids_from_files(addons_dirs):
             except OSError:
                 pass
     return ids
+
+
+def live_addons(section):
+    """ADDONS feed section (read live from the other addons' memory) -> {addon: {key: value}} plus 'killed_by' rows."""
+    out = {"killed_by": []}
+    for ln in (section or "").splitlines():
+        parts = ln.strip().split(" ", 1)
+        if len(parts) < 2 and "=" not in parts[0]:
+            continue
+        name, rest = (parts[0], parts[1]) if "=" not in parts[0] else ("meta", ln.strip())
+        kv = dict(re.findall(r"(\w+)=((?:(?! \w+=).)*)", rest))
+        if "killed_by" in kv:
+            out["killed_by"].append({"name": kv.get("killed_by"), "class": (kv.get("class") or "").title(), "deaths": int(kv.get("deaths") or 0)})
+        else:
+            out.setdefault(name, {}).update(kv)
+    return out
+
+
+def _n(v, d=0):
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return d
+
+
+def pvp_components(live, files, matchup_tip=None):
+    """Lines for the PvP panel. `live` wins over `files` (addons.pvp()) when it has the number."""
+    wl, wf = live.get("warledger", {}), live.get("warlords", {})
+    honor = _n(wl.get("honor"), _n(files.get("honor")))
+    cap = _n(wl.get("honor_cap"), _n(files.get("honor_cap")))
+    rank = _n(wl.get("rank"), _n(files.get("rank")))
+    t = files.get("totals") or {}
+    kills, deaths = _n(wf.get("kills"), _n(t.get("kills"))), _n(wf.get("deaths"), _n(t.get("deaths")))
+    comps = [{"id": "honor", "type": "text", "text": "Honor %d of %d, rank %d. Player kills %d, deaths %d." % (honor, cap, rank, kills, deaths)}]
+    killers = live.get("killed_by") or files.get("killed_by") or []
+    if killers:
+        k = sorted(killers, key=lambda x: -(x.get("deaths") or 0))[0]
+        txt = "Killed you most: %s (%s), %d time%s." % (k["name"], k["class"], k["deaths"], "" if k["deaths"] == 1 else "s")
+        tip = matchup_tip(k["class"]) if matchup_tip else None
+        if tip:
+            txt += " " + tip
+        comps.append({"id": "nemesis", "type": "text", "text": txt})
+    else:
+        comps.append({"id": "nemesis", "type": "text", "muted": True, "text": "No player has killed you yet."})
+    gear = files.get("warlock_gear") or []
+    if gear:
+        g = gear[0]
+        need = max(0, (g.get("honor") or 0) - honor)
+        req = ""                                   # the overlay never prints levels
+        comps.append({"id": "gear", "type": "text", "text": "First PvP item: %s, %d honor%s from %s.%s %s" % (
+            g["name"], g["honor"], (" and %d marks" % g["marks"]) if g.get("marks") else "", g["vendor"], req, ("%d honor to go." % need) if need else "You can afford it.")})
+    comps.append({"id": "how", "type": "text", "muted": True, "text": "Honor comes from battlegrounds and world kills. Type /warledger to plan gear, /wl for your kill log."})
+    return comps
+
+
+def ah_components(now, cj_scan_t, auctionator_age_s, craft_lines):
+    cj_days = (now - cj_scan_t) / 86400.0 if cj_scan_t else None
+    need = cj_days is None or cj_days > 3
+    comps = []
+    if need:
+        comps.append({"id": "do", "type": "callout", "level": "warn", "title": "Scan now",
+                      "text": "1. Type /cj scan. 2. Keep this window open until it says the scan finished. 3. Type /reload. Crafter's Journal prices are %s." % (
+                          ("%d days old" % round(cj_days)) if cj_days is not None else "missing")})
+    else:
+        comps.append({"id": "do", "type": "callout", "level": "good", "title": "Prices are fresh", "text": "No scan needed. Crafter's Journal scanned %.0f hours ago." % (cj_days * 24)})
+    if auctionator_age_s is not None:
+        comps.append({"id": "auc", "type": "text", "muted": True, "text": "Auctionator prices: %s old." % (("%.0f hours" % (auctionator_age_s / 3600.0)) if auctionator_age_s < 2 * 86400 else ("%d days" % round(auctionator_age_s / 86400.0)))})
+    if craft_lines:
+        comps.append({"id": "buy", "type": "text", "text": "Next crafts: " + " | ".join(craft_lines[:4])})
+    else:
+        comps.append({"id": "buy", "type": "text", "muted": True, "text": "Nothing to buy for your next crafts."})
+    comps.append({"id": "sell", "type": "text", "muted": True, "text": "Sell: item tooltips say Mentor: keep or sell. Never auction below the vendor price."})
+    return comps
