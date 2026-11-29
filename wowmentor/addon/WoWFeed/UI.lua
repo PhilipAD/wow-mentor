@@ -3286,6 +3286,7 @@ function UI.boardBuild()
 				local hit = tri(call(UnitIsUnit, "target", self.np))
 				S.boardLast = ("%s %s row %s -> target is it: %s"):format(tostring(button), self.np, tostring(self.slot), (hit == nil) and "hidden" or (hit and "yes" or "no"))
 				S.comboDiagAt = 0
+				S.boardSendAt = 0                                    -- tell the mentor right away
 			end)
 			b:HookScript("OnEnter", function() S.boardHover = (S.boardHover or 0) + 1 end)
 			b.slot = (i - 1) % BOARD_ROWS + 1
@@ -3445,6 +3446,11 @@ function UI.boardTick()
 	end
 	S.boardDiag = ("rows %d, buttons shown %d, rule %s, in combat %s, hovers %d, clicks %d, last click: %s | %s"):format(n, shownBtn, S.boardWatch and "unit exists" or "hostile and alive",
 		inCombat and "yes" or "no", S.boardHover or 0, S.boardClicks or 0, S.boardLast or "none", table.concat(rowsInfo, " ; "))
+	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
+	if n > 0 and now() - (S.boardSendAt or -100) > 20 and (S.boardSent or 0) < 40 then
+		S.boardSendAt = now(); S.boardSent = (S.boardSent or 0) + 1
+		pcall(function() WoWFeedCoach.event("board_diag", { text = S.boardDiag:sub(1, 600), err = S.boardErr }) end)
+	end
 end
 function UI.assistTick()
 	local f = S.assist or UI.assistBuild()
