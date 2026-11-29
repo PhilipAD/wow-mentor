@@ -1173,7 +1173,7 @@ local function cursorOnTitle(Q)
 	local l, r, t = f:GetLeft(), f:GetRight(), f:GetTop()
 	if type(cx) ~= "number" or type(l) ~= "number" or type(r) ~= "number" or type(t) ~= "number" or type(es) ~= "number" or es <= 0 then return false end
 	cx, cy = cx / es, cy / es
-	return cx >= l and cx <= r and cy <= t + 22 and cy >= t - 28
+	return cx >= l - 26 and cx <= r and cy <= t + 4 and cy >= t - 28
 end
 -- called when a drag ends: a single panel released over another panel's title joins that panel's stack
 function UI.stackDrop(P)
@@ -1189,15 +1189,27 @@ local function shortTitle(Q)
 	if #t > 14 then t = t:sub(1, 13) .. "." end
 	return t
 end
+local TAB_ICONS = { next = "INV_Misc_Note_01", gear = "INV_Chest_Cloth_17", playbook = "INV_Misc_Book_09", upkeep = "Trade_BlackSmithing", crafts = "Trade_Alchemy",
+	here = "INV_Misc_Map_01", squares = "INV_Misc_Bag_08", fights = "Ability_DualWield", points = "Ability_Marksmanship", pvp = "INV_BannerPVP_02", ah = "INV_Misc_Coin_01",
+	["sys-inbox"] = "INV_Letter_15", ["sys-me"] = "INV_Misc_Head_Human_01" }
+local TAB = 22
 local function tabButton(strip, i)
 	local b = strip.tabs[i]
 	if b then return b end
 	b = CreateFrame("Button", nil, strip)
 	b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints()
+	b.icon = b:CreateTexture(nil, "ARTWORK"); b.icon:SetPoint("TOPLEFT", 2, -2); b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+	pcall(b.icon.SetTexCoord, b.icon, 0.08, 0.92, 0.08, 0.92)
 	b.txt = b:CreateFontString(nil, "OVERLAY"); b.txt:SetPoint("CENTER")
-	pcall(b.txt.SetFont, b.txt, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "")
+	pcall(b.txt.SetFont, b.txt, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
 	b:RegisterForDrag("LeftButton")
 	b:SetScript("OnClick", function(self) if self.pid then UI.stackShow(self.pid) end end)
+	b:SetScript("OnEnter", function(self)
+		if GameTooltip and self.label then
+			pcall(function() GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:SetText(self.label, 1, 0.82, 0); GameTooltip:AddLine("Click to show. Drag away to separate.", 0.8, 0.8, 0.8); GameTooltip:Show() end)
+		end
+	end)
+	b:SetScript("OnLeave", function() if GameTooltip then pcall(GameTooltip.Hide, GameTooltip) end end)
 	b:SetScript("OnDragStart", function(self)
 		local pid = self.pid
 		if not pid or DB.locked then return end
@@ -1248,6 +1260,8 @@ function UI.tabWindow(widths, avail, offset, mustShow)
 	while first > 1 and span(first - 1) == #widths do first = first - 1 end      -- no empty space at the end
 	return first, span(first), true
 end
+-- One small icon per stacked panel, in a column beside the window (left side; right side when the window touches the left edge).
+-- Every panel is one click away however many are stacked. The tooltip names the panel.
 local function refreshStacks()
 	S.strips = S.strips or {}
 	local used = {}
@@ -1257,51 +1271,40 @@ local function refreshStacks()
 		if act and act.data then
 			used[host] = true
 			local strip = S.strips[host]
-			if not strip then strip = CreateFrame("Frame", nil, UIParent); strip.tabs = {}; strip.arrows = {}; strip.offset = 0; strip:SetFrameStrata("MEDIUM"); S.strips[host] = strip end
-			local avail = (act.data.w or 300)
-			local sig = act.id .. "#" .. avail
-			for _, id in ipairs(st.ids) do sig = sig .. "|" .. id .. (S.panels[id] and S.panels[id].data and shortTitle(S.panels[id]) or "") end
+			if not strip then strip = CreateFrame("Frame", nil, UIParent); strip.tabs = {}; strip.arrows = {}; strip:SetFrameStrata("MEDIUM"); S.strips[host] = strip end
+			local left = act.frame.GetLeft and act.frame:GetLeft()
+			local side = (type(left) == "number" and left < TAB + 6) and "R" or "L"
+			local sig = act.id .. side
+			for _, id in ipairs(st.ids) do sig = sig .. "|" .. id .. (S.panels[id] and S.panels[id].data and "1" or "0") end
 			if strip.sig ~= sig then
 				strip.sig = sig
-				strip:ClearAllPoints(); strip:SetPoint("BOTTOMLEFT", act.frame, "TOPLEFT", 0, 1)
-				local list, widths, actIdx = {}, {}, nil
+				strip:ClearAllPoints()
+				if side == "L" then strip:SetPoint("TOPRIGHT", act.frame, "TOPLEFT", -2, 0) else strip:SetPoint("TOPLEFT", act.frame, "TOPRIGHT", 2, 0) end
+				local n = 0
 				for _, id in ipairs(st.ids) do
 					local Q = S.panels[id]
 					if Q and Q.data and not Q.removed then
-						list[#list + 1] = Q
-						widths[#widths + 1] = max(40, #shortTitle(Q) * 6 + 12)
-						if id == act.id then actIdx = #list end
+						n = n + 1
+						local b = tabButton(strip, n)
+						b.pid = id
+						b.label = (Q.data.title and expand(Q.data.title)) or id
+						local icon = TAB_ICONS[id]
+						if icon then
+							b.icon:SetTexture("Interface\\Icons\\" .. icon); b.icon:Show(); b.txt:SetText("")
+						else
+							b.icon:Hide(); b.txt:SetText(tostring(b.label):sub(1, 2)); b.txt:SetTextColor(1, 0.82, 0)
+						end
+						b:ClearAllPoints(); b:SetPoint("TOPLEFT", strip, "TOPLEFT", 0, -(n - 1) * (TAB + 2)); b:SetSize(TAB, TAB)
+						if id == act.id then b.bg:SetColorTexture(0.96, 0.77, 0.09, 1); b.icon:SetAlpha(1) else b.bg:SetColorTexture(0, 0, 0, 0.7); b.icon:SetAlpha(0.75) end
+						b:Show()
 					end
 				end
-				local first, last, arrows = UI.tabWindow(widths, avail, strip.offset, strip.lastAct ~= act.id and actIdx or nil)
-				strip.lastAct = act.id
-				strip.offset = first - 1
-				local x, n = 0, 0
-				for i = first, last do
-					local Q = list[i]
-					n = n + 1
-					local b = tabButton(strip, n)
-					b.pid = Q.id
-					b.txt:SetText(shortTitle(Q))
-					b:ClearAllPoints(); b:SetPoint("BOTTOMLEFT", strip, "BOTTOMLEFT", x, 0); b:SetSize(widths[i], 16)
-					if Q.id == act.id then b.bg:SetColorTexture(0.96, 0.77, 0.09, 0.85); b.txt:SetTextColor(0, 0, 0) else b.bg:SetColorTexture(0, 0, 0, 0.6); b.txt:SetTextColor(0.85, 0.85, 0.85) end
-					b:Show()
-					x = x + widths[i] + 2
-				end
 				for i = n + 1, #strip.tabs do strip.tabs[i]:Hide() end
-				local L, R = arrowButton(strip, "left", "<", -1), arrowButton(strip, "right", ">", 1)
-				if arrows then
-					L:ClearAllPoints(); L:SetPoint("BOTTOMRIGHT", strip, "BOTTOMLEFT", avail - 16, 0); L:SetSize(15, 16)
-					R:ClearAllPoints(); R:SetPoint("BOTTOMRIGHT", strip, "BOTTOMLEFT", avail, 0); R:SetSize(15, 16)
-					L:SetAlpha(first > 1 and 1 or 0.3); R:SetAlpha(last < #list and 1 or 0.3)
-					L:Show(); R:Show()
-				else
-					L:Hide(); R:Hide()
-				end
-				strip:SetSize(max(1, arrows and avail or x), 16)
+				strip:SetSize(TAB, max(1, n * (TAB + 2) - 2))
+				strip.count = n
 			end
 			strip:SetScale(act.frame:GetScale() or 1)
-			strip:SetAlpha(act.alpha or 1)
+			strip:SetAlpha(max(0.6, act.alpha or 1))
 			if act.shown then strip:Show() else strip:Hide() end
 		end
 	end
