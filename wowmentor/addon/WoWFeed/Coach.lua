@@ -1085,7 +1085,11 @@ function C.hookErrors()
 		local old = geterrorhandler and geterrorhandler()
 		if seterrorhandler and old then
 			seterrorhandler(function(msg)
-				pcall(C.reportError, "lua", msg)
+				pcall(function()
+					local where = ""
+					if debugstack then where = " | at " .. tostring(debugstack(3, 2, 0)):gsub("\n", " < "):sub(1, 160) end   -- which addon and line raised it
+					C.reportError("lua", (U.str(msg) or "?") .. where)
+				end)
 				return old(msg)
 			end)
 		end

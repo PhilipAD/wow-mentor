@@ -1357,6 +1357,8 @@ def master_view(a):
     feed = read_feed(a)
     L = ["# Master view (%s)" % time.strftime("%Y-%m-%d %H:%M"), ""]
     sec = lambda n: feed_section(feed, n) or ""
+    from . import facts as FA
+    L += ["## Facts (use these, do not assume)"] + ["- %s: %s" % kv for kv in FA.compose(sec)[0]] + [""]
     summ = [l for l in sec("SUMMARY").splitlines() if l.startswith("Level ")]
     L += ["## Character", "- " + (summ[0] if summ else "unknown"), "- Zone: %s" % (X.zone_of(sec("FAST")) or "?")]
     eq = re.search(r"Equipped items:.*$", sec("EQUIPMENT"), re.M)
@@ -1411,6 +1413,30 @@ def cmd_master(a):
     except OSError:
         pass
     sys.stdout.write(txt)
+
+
+def cmd_facts(a):
+    """Hard facts for planning (known flight points, hearthstone, riding, gold) and how to read every data source."""
+    from . import facts as FA, guard as G
+    feed = read_feed(a)
+    txt = FA.render(feed, lambda n: feed_section(feed, n))
+    try:
+        with open(os.path.join(G.HOME, "facts.md"), "w", encoding="utf-8") as fh:
+            fh.write(txt)
+    except OSError:
+        pass
+    sys.stdout.write(txt)
+
+
+def flight_warnings(a, text):
+    """Flight destinations in new guide text that he has not discovered (empty when the feed cannot be read)."""
+    try:
+        from . import facts as FA
+        feed = read_feed(a)
+        fp = FA.flight_points(feed_section(feed, "FLIGHTPATHS"))
+        return FA.check_text(text, fp["known"])
+    except (SystemExit, Exception):
+        return []
 
 
 def cmd_verdict(a):
@@ -1721,6 +1747,33 @@ def tug_get(a, route, **params):
 def tug_send(a, edits):
     """Send one edit request or a list. Public endpoint: GET with base64 (chunked), local: POST."""
     base = base_url(a)
+    # a new step must not send him on a flight he has not discovered: refused in the guide he is on now, a warning in later guides
+    fw = []
+    try:
+        texts = []
+        def walk(v):
+            if isinstance(v, dict):
+                for k, x in v.items():
+                    if k in ("text", "with", "lines", "new") and isinstance(x, str):
+                        texts.append(x)
+                    else:
+                        walk(x)
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+        walk(edits)
+        unknown = flight_warnings(a, "\n".join(texts)) if texts else []
+        if unknown:
+            cur = re.search(r"current guide: .*?(\d+-\d+[^\n]*)$", feed_section(read_feed(a), "GUIDES") or "", re.M)
+            guides = [e.get("guide", "") for e in edits if isinstance(e, dict)]
+            on_now = bool(cur) and any(cur.group(1).strip().lower() in g.lower() for g in guides)
+            fw = ["flight to %s: he has NOT discovered that flight point (wowui facts lists the ones he knows)" % u for u in unknown]
+            if on_now and os.environ.get("WOWUI_ALLOW_UNKNOWN_FLIGHTS") != "1":
+                fail(fw + ["this is the guide he is on now, so the edit is refused. Route him with known flight points, boats or on foot (or set WOWUI_ALLOW_UNKNOWN_FLIGHTS=1 if he will discover it on the way)."])
+    except SystemExit:
+        raise
+    except Exception:
+        fw = []
     body = edits[0] if len(edits) == 1 else {"edits": edits}
     if is_local(base):
         code, raw = http(base + "/tug/ops", json.dumps(body).encode())
@@ -1746,6 +1799,8 @@ def tug_send(a, edits):
             res["queued"] += r["queued"]
     if not res.get("ok"):
         fail(res.get("errors") or [json.dumps(res)])
+    if fw:
+        res["flight_warnings"] = fw
     print(json.dumps(res, indent=2))
 
 
@@ -2500,6 +2555,7 @@ def main():
     p.add_argument("what"); p.add_argument("args", nargs="*"); p.add_argument("--path", default=""); p.add_argument("--depth", type=int, default=2); p.add_argument("--full", action="store_true")
     p = add("selftest", cmd_selftest, "end-to-end test of every trigger and watcher (injects harmless test events and times each reaction)")
     p = add("master", cmd_master, "one page with everything known right now: character, points, route, professions and costs, every addon, fight patterns, problems")
+    p = add("facts", cmd_facts, "hard facts for planning: flight points he really knows, hearthstone, riding, gold; and how to read every data source")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")
