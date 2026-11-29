@@ -1001,6 +1001,39 @@ def cmd_context(a):
         time.sleep(a.every)
 
 
+def cmd_addons(a):
+    """Other addons as data: list (what each is for, data age), data <addon> [--path a.b.c], prices [ids or names], plan."""
+    from . import addons as AD
+    if a.what == "list":
+        print(json.dumps({"ok": True, "note": "addon data reaches disk only at /reload or logout: age_s is how old it is", "addons": AD.inventory()}))
+    elif a.what == "data":
+        if not a.args:
+            fail(["addons data <addon> [--path a.b.c] [--full]"])
+        v = AD.dig(AD.load_sv(a.args[0]), a.path)
+        print(json.dumps({"ok": v is not None, "addon": a.args[0], "path": a.path or "", "value": v if a.full else AD.shape(v, a.depth)}, default=str))
+    elif a.what == "prices":
+        pr = AD.prices()
+        want = []
+        for x in a.args:
+            if x.isdigit():
+                want.append((int(x), None))
+            else:
+                try:
+                    res = json.loads(_self(["db", "item", "--name", x]))
+                    want += [(it["id"], it.get("name")) for it in res.get("items", [])[:5]]
+                except (ValueError, KeyError):
+                    pass
+        rows = []
+        for iid, name in want:
+            r = pr["items"].get(iid)
+            rows.append(dict(r or {"min": None}, id=iid, name=name, text=AD.gold(r["min"]) if r else "no price seen"))
+        print(json.dumps({"ok": True, "sources": pr["sources"], "known_items": len(pr["items"]), "prices": rows}))
+    elif a.what == "plan":
+        print(json.dumps(dict(AD.profession_plan(), ok=True), default=str))
+    else:
+        fail(["addons list | data <addon> [--path] | prices <item id or name>... | plan"])
+
+
 def cmd_verdict(a):
     if a.clear:
         run(a, {"op": "verdict", "clear": True})
@@ -2084,6 +2117,8 @@ def main():
     p = add("guard", cmd_guard, "watch for game errors (Lua, Guidelime parse) and dead services: undo a broken guide edit, restart services, write incidents"); p.add_argument("--watch", action="store_true"); p.add_argument("--every", type=float, default=20.0)
     p = add("incidents", cmd_incidents, "what the guard caught and did (read this at the start of a session)"); p.add_argument("--hours", type=float, default=0); p.add_argument("--limit", type=int, default=50)
     p = add("context", cmd_context, "refresh the zone-dependent overlay text (here panel, Now line, skill numbers); --watch reacts to zone, quest and level changes"); p.add_argument("--watch", action="store_true"); p.add_argument("--every", type=float, default=5.0)
+    p = add("addons", cmd_addons, "the player's other addons as data: list | data <addon> [--path a.b] | prices <item id or name>... | plan (profession plans)")
+    p.add_argument("what"); p.add_argument("args", nargs="*"); p.add_argument("--path", default=""); p.add_argument("--depth", type=int, default=2); p.add_argument("--full", action="store_true")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")
