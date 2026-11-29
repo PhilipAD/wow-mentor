@@ -1464,7 +1464,7 @@ local WIN_EVENTS = { AUCTION_HOUSE_SHOW = { "auction", true }, AUCTION_HOUSE_CLO
 for e in pairs(WIN_EVENTS) do pcall(winEv.RegisterEvent, winEv, e) end
 winEv:SetScript("OnEvent", function(_, e)
 	local w = WIN_EVENTS[e]
-	if w then S.winOpen[w[1]] = w[2]; pcall(UI.stackWindow, w[1], w[2]); for _, P in pairs(S.panels) do if P.data and P.data.visibility and P.data.visibility.window == w[1] then P.lastActivity = now() end end end
+	if w then S.winOpen[w[1]] = w[2]; pcall(UI.stackWindow, w[1], w[2]); if w[1] == "auction" then pcall(function() UI.gearWindow(w[2]) end) end; for _, P in pairs(S.panels) do if P.data and P.data.visibility and P.data.visibility.window == w[1] then P.lastActivity = now() end end end
 end)
 
 local questEv = CreateFrame("Frame")
@@ -1509,6 +1509,12 @@ driver:SetScript("OnUpdate", function(_, dt)
 			local show = a > 0.01
 			if show ~= P.shown then P.shown = show; if show then P.frame:Show() else P.frame:Hide() end; autoStack() end
 		end
+	end
+	if S.gear and S.gear.state == "scanning" and S.winOpen and S.winOpen.auction then
+		local before = S.gear.state
+		pcall(UI.gearScanStep, 60)
+		S.gearTick = (S.gearTick or 0) + 1
+		if S.gear.state ~= before or S.gearTick % 10 == 0 then pcall(UI.refreshBuiltin) end
 	end
 	if DB.stacks and next(DB.stacks) then local okS, errS = pcall(refreshStacks); if not okS then lerr("stacks: " .. tostring(errS)) end end
 end)
@@ -2210,6 +2216,106 @@ local function refreshBuiltin()
 	end
 end
 UI.refreshBuiltin = refreshBuiltin
+
+---------------------------------------------------------------- gear upgrades on the auction house (built in the game, shown only there)
+-- Every item in Crafter's Journal's newest auction scan is rated with Forever Leveling BiS (the same gain its tooltip shows for the
+-- spec picked there). The best upgrade per slot is listed with its lowest price. Read only: nothing is searched or bought.
+local GEAR_SLOT = { INVTYPE_HEAD = "Head", INVTYPE_NECK = "Neck", INVTYPE_SHOULDER = "Shoulders", INVTYPE_CHEST = "Chest", INVTYPE_ROBE = "Chest", INVTYPE_WAIST = "Waist",
+	INVTYPE_LEGS = "Legs", INVTYPE_FEET = "Feet", INVTYPE_WRIST = "Wrists", INVTYPE_HAND = "Hands", INVTYPE_FINGER = "Ring", INVTYPE_TRINKET = "Trinket", INVTYPE_CLOAK = "Back",
+	INVTYPE_WEAPON = "Weapon", INVTYPE_2HWEAPON = "Weapon", INVTYPE_WEAPONMAINHAND = "Weapon", INVTYPE_HOLDABLE = "Off hand", INVTYPE_RANGEDRIGHT = "Wand", INVTYPE_RANGED = "Wand" }
+local GEAR_ORDER = { "Head", "Neck", "Shoulders", "Back", "Chest", "Wrists", "Hands", "Waist", "Legs", "Feet", "Ring", "Trinket", "Weapon", "Off hand", "Wand" }
+S.gear = { state = "idle", best = {} }
+local function coin(c)
+	c = floor((plainNum(c) or 0) + 0.5)
+	if c >= 10000 then return strfmt("%dg %ds", floor(c / 10000), floor(c % 10000 / 100)) end
+	if c >= 100 then return strfmt("%ds %dc", floor(c / 100), c % 100) end
+	return strfmt("%dc", c)
+end
+function UI.gearScanStart()
+	local FLB, cj = rawget(_G, "ForeverLevelingBiS_API"), rawget(_G, "CraftersJournalDB")
+	if not (type(FLB) == "table" and FLB.GetGain) then S.gear = { state = "noflb", best = {} }; return false end
+	local items, newest = nil, 0
+	if type(cj) == "table" and type(cj.scans) == "table" then
+		for _, sc in pairs(cj.scans) do
+			if type(sc) == "table" and type(sc.items) == "table" and (plainNum(sc.time) or 0) > newest then newest = plainNum(sc.time); items = sc.items end
+		end
+	end
+	if not items then S.gear = { state = "noscan", best = {} }; return false end
+	if S.gear.state == "done" and S.gear.scanT == newest and S.gear.doneAt and now() - S.gear.doneAt < 600 then return true end
+	local ids = {}
+	for id, r in pairs(items) do if type(id) == "number" and type(r) == "table" and plainNum(r.minUnit) then ids[#ids + 1] = id end end
+	S.gear = { state = "scanning", ids = ids, i = 0, total = #ids, prices = items, best = {}, pending = {}, scanT = newest, rated = 0 }
+	return true
+end
+function UI.gearScanStep(n)
+	local G = S.gear
+	if G.state ~= "scanning" then return end
+	if G.wait and now() < G.wait then return end
+	local FLB = rawget(_G, "ForeverLevelingBiS_API")
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+	if not (FLB and instant) then G.state = "noflb"; return end
+	for _ = 1, n do
+		G.i = G.i + 1
+		local id = G.ids[G.i]
+		if not id then
+			if #G.pending > 0 and (G.retries or 0) < 3 then           -- item data was still loading: ask those again shortly
+				G.ids, G.pending, G.i, G.retries, G.wait = G.pending, {}, 0, (G.retries or 0) + 1, now() + 1.5
+				return
+			end
+			G.state, G.doneAt = "done", now()
+			return
+		end
+		local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
+		local slot = ok and GEAR_SLOT[equipLoc or ""]
+		if slot and (classID == 4 or classID == 2) then
+			local okg, gain, loading = pcall(FLB.GetGain, "item:" .. id)
+			if okg and loading then
+				G.pending[#G.pending + 1] = id
+			elseif okg and plainNum(gain) and gain > 0 then
+				G.rated = G.rated + 1
+				local price = plainNum(G.prices[id] and G.prices[id].minUnit) or 0
+				local cur = G.best[slot]
+				if not cur or gain > cur.gain then G.best[slot] = { id = id, gain = gain, price = price } end
+			end
+		end
+	end
+end
+function UI.gearWindow(open)
+	if open then pcall(UI.gearScanStart) end
+	pcall(UI.refreshBuiltin)
+end
+local function buildAhGear()
+	if not (S.winOpen and S.winOpen.auction) then return nil end
+	local G = S.gear
+	local kids = {}
+	local function add(c) kids[#kids + 1] = c end
+	if G.state == "noflb" then
+		add({ type = "text", text = "Forever Leveling BiS is not loaded, so items cannot be rated.", muted = true })
+	elseif G.state == "noscan" then
+		add({ type = "text", text = "No auction scan yet. Type /cj scan and keep this window open." })
+	elseif G.state == "scanning" then
+		add({ type = "text", text = strfmt("Rating the scan: %d of %d items...", min(G.i, G.total), G.total), muted = true })
+	else
+		local money = plainNum(call(GetMoney)) or 0
+		local any = false
+		for _, slot in ipairs(GEAR_ORDER) do
+			local b = G.best[slot]
+			if b then
+				any = true
+				local dear = b.price > money
+				add({ type = "text", size = 11, text = strfmt("%s: {item:%d}  [c=#5bd37a]+%d%%[/c]  %s%s%s", slot, b.id, floor(b.gain + 0.5), dear and "[c=#ff5a36]" or "", coin(b.price), dear and "[/c]" or "") })
+			else
+				add({ type = "text", size = 11, muted = true, text = slot .. ": none" })
+			end
+		end
+		add({ type = "divider" })
+		add({ type = "text", size = 10, muted = true, text = (any and "Best upgrade per slot for your spec, lowest price in the scan. " or "No upgrade is listed right now. ") ..
+			"Items with random stats (of the Owl and so on) are not rated: hover those yourself. A price in red is more than your gold." })
+	end
+	return { id = "sys-ahgear", title = "Gear upgrades at the auction house", anchor = "TOP", x = 400, y = -110, w = 300, fontSize = 11, bgAlpha = 0.7, accent = "#5bd37a", pin = true,
+		visibility = { window = "auction" }, children = kids }
+end
+UI.registerBuiltin({ id = "sys-ahgear", key = "ahgear", hide = "hideAhGear", build = buildAhGear })
 
 ---------------------------------------------------------------- applying a document
 local function applyDoc(doc)

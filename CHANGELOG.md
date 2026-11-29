@@ -1,5 +1,7 @@
 # Changelog
 
+- Gear upgrades at the auction house: a built-in panel shown only there rates every item in Crafter's Journal's newest scan with Forever Leveling BiS (`ForeverLevelingBiS_API.GetGain`) and lists the best upgrade per slot with its lowest price, or none.
+
 - Live addon data: the addon reads Warledger, Warlords Forever, RareNet, Crafter's Journal, NeedRoll and Leveling BiS from memory into an ADDONS feed section (read only, no /reload needed). New `visibility.window` (auction, merchant, trainer, bank, mail): a panel that shows only while that window is open. New panels kept current by the context watcher: `ah` (scan steps, price ages, what to buy) and `pvp` (honor, kill log, who killed you with the matchup key, first PvP item).
 
 - Stacked overlay panels: drop a panel on another panel's title and they become one window with tabs; click a tab to show that panel, drag a tab away to separate it. `/wfui unstack` separates everything.
