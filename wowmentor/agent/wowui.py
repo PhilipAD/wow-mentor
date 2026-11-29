@@ -918,6 +918,11 @@ def combat_watch(a, C):
                     pass
                 first_panel = False
             if len(fights) > seen:
+                try:
+                    insights_refresh(a, C, fights, panel=a.panel)
+                except Exception as e:
+                    print(json.dumps({"insights_error": type(e).__name__}), flush=True)
+            if len(fights) > seen:
                 combat_write(C, res["fights"], os.path.join(home, "combat-latest.md"), os.path.join(home, "combat-history.jsonl"), fights[seen:])
             seen = len(fights)
         time.sleep(a.every)
@@ -1181,6 +1186,11 @@ def cmd_context(a):
             since = res.get("next", since)
             zone_new = None
             for e in res.get("events", []):
+                if e["type"] == "level_up" and not (e.get("data") or {}).get("selftest"):
+                    try:
+                        print(json.dumps(dict(kit_check(a, announce=True), why="level")), flush=True)
+                    except (SystemExit, Exception) as ex:
+                        print(json.dumps({"kit_error": type(ex).__name__}), flush=True)
                 if e["type"] == "window_open":
                     if (e.get("data") or {}).get("window") == "auction" and time.time() - ah_said > 1800:
                         ah_said = time.time()
@@ -1498,6 +1508,134 @@ def cmd_macsync(a):
     st = sync_status()
     st["how"] = "newest file wins both ways: mentor code, notes, guide pack, WoWFeed addon, WTF/Account. Saved data is never written into a Mac while WoW runs there."
     print(json.dumps(st))
+
+
+def fight_store(C, fights=None, path=None):
+    """All fights ever analysed, with their full numbers (fights.jsonl, keyed by start time). Adds `fights`, returns everything."""
+    path = path or os.path.join(combat_home(), "fights.jsonl")
+    known = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for ln in fh:
+                try:
+                    r = json.loads(ln)
+                    known[r["start"]] = r
+                except (ValueError, KeyError):
+                    pass
+    except OSError:
+        pass
+    new, seen_new = [], set()
+    for f in (fights or []):
+        k = round(f["start"], 1)
+        if k not in known and k not in seen_new:
+            seen_new.add(k); new.append(f)
+    if new:
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                for f in new:
+                    f = dict(f, start=round(f["start"], 1))
+                    known[f["start"]] = f
+                    fh.write(json.dumps(f) + "\n")
+        except OSError:
+            pass
+    return [known[k] for k in sorted(known)]
+
+
+def insights_refresh(a, C, fights, panel=True):
+    """Store the fights, recompute the findings, write insights.md and put the top ones on the Fights panel."""
+    from . import insights as INS
+    allf = fight_store(C, fights)
+    txt = INS.render(allf)
+    try:
+        with open(os.path.join(combat_home(), "insights.md"), "w", encoding="utf-8") as fh:
+            fh.write(txt)
+    except OSError:
+        pass
+    top = [f for f in INS.findings(allf) if f["strength"] != "none"][:3]
+    if panel and top:
+        body = "\n".join("%d. %s%s" % (i, f["text"], " (early: %d fights)" % f["n"] if f["strength"] == "early signal" else "") for i, f in enumerate(top, 1))
+        try:
+            send(base_url(a), [{"op": "child", "panel": "fights", "component": {"id": "insights", "type": "callout", "level": "good", "title": "From your own data (%d fights)" % len(allf), "text": body[:780]}}], None, True)
+        except SystemExit:
+            pass
+    return allf, txt
+
+
+def cmd_insights(a):
+    """Findings measured from his own stored fights (pet, curses, Fear, pull size, damage per mana). --backfill reads every log file first."""
+    from . import combatlog as C
+    fights = []
+    if a.backfill:
+        for p in C.newest_logs(50):
+            fights += C.analyse(C.read_lines([p]))["fights"]
+    allf, txt = insights_refresh(a, C, fights, panel=a.panel)
+    if a.json:
+        from . import insights as INS
+        print(json.dumps({"ok": True, "fights": len(allf), "findings": INS.findings(allf), "spells": INS.spell_efficiency(allf)}))
+    else:
+        sys.stdout.write(txt)
+
+
+def kit_check(a, announce=False):
+    """Untrained spells, grimoires not bought, spells never used. Updates the playbook line; with announce, also tells the coach."""
+    from . import kit as KT, addons as AD, combatlog as C
+    feed = read_feed(a)
+    known, ids = KT.spellbook(feed_section(feed, "SKILLS"))
+    m = re.search(r"\blevel=(\d+)", feed_section(feed, "SUMMARY") or "")
+    level = int(m.group(1)) if m else 1
+    cls = (re.search(r"class=(\w+)", feed_section(feed, "SUMMARY") or "") or [None, "WARLOCK"])[1].title()
+    try:
+        train = json.loads(_self(["db", "training", "--class", cls])).get("spells", [])
+    except ValueError:
+        train = []
+    untr = KT.untrained(train, ids, level)
+    cache_p = os.path.join(combat_home(), "spell-names.json")
+    try:
+        with open(cache_p, encoding="utf-8") as fh:
+            names = {int(k): v for k, v in json.load(fh).items()}
+    except (OSError, ValueError):
+        names = {}
+    for s in untr:
+        if s["spell"] not in names:
+            try:
+                w = json.loads(_self(["wh", "spell", str(s["spell"])]))
+                if w.get("name"):
+                    names[s["spell"]] = w["name"]
+            except ValueError:
+                pass
+    try:
+        with open(cache_p, "w", encoding="utf-8") as fh:
+            json.dump(names, fh)
+    except OSError:
+        pass
+    items = {}
+    if cls == "Warlock":
+        for ab in KT.PET_ABILITIES:
+            try:
+                for it in json.loads(_self(["db", "item", "--name", "Grimoire of " + ab])).get("items", []):
+                    items[it["id"]] = it
+            except ValueError:
+                pass
+    learned = set(int(k) for k in (AD.load_sv("WhatsTraining").get("WT_LearnedPetAbilities") or {}) if str(k).isdigit())
+    grims = KT.missing_grimoires(list(items.values()), learned, level, feed_section(feed, "PET"))
+    lines = KT.compose(untr, names, grims, KT.unused(known, fight_store(C)))
+    try:
+        with open(os.path.join(combat_home(), "kit.md"), "w", encoding="utf-8") as fh:
+            fh.write("# Class kit check (%s)\n\n" % time.strftime("%Y-%m-%d %H:%M") + "\n".join("- " + v for v in lines.values()) + "\n")
+    except OSError:
+        pass
+    ops = [{"op": "child", "panel": "playbook", "component": {"id": "kit", "type": "text", "text": " ".join(v for k, v in lines.items() if k != "unused")}}]
+    if announce and (untr or grims):
+        ops.append({"op": "coach", "text": ("New level. " + lines["train"] + " " + lines["grimoires"])[:390], "chat": True, "toast": True})
+    try:
+        send(base_url(a), ops, None, True)
+    except SystemExit:
+        pass
+    return {"ok": True, "untrained": len(untr), "grimoires": len(grims), "lines": lines}
+
+
+def cmd_kit(a):
+    print(json.dumps(kit_check(a, announce=a.announce)))
 
 
 def cmd_verdict(a):
@@ -2618,6 +2756,8 @@ def main():
     p = add("master", cmd_master, "one page with everything known right now: character, points, route, professions and costs, every addon, fight patterns, problems")
     p = add("facts", cmd_facts, "hard facts for planning: flight points he really knows, hearthstone, riding, gold; and how to read every data source")
     p = add("macsync", cmd_macsync, "two-Mac sync status (it runs by itself every 5 minutes)")
+    p = add("insights", cmd_insights, "findings measured from his own stored fights: demon, curses, Fear, pull size, damage per mana"); p.add_argument("--backfill", action="store_true", help="read every combat log file into the store first"); p.add_argument("--panel", action="store_true"); p.add_argument("--json", action="store_true")
+    p = add("kit", cmd_kit, "class kit check: spells not trained, demon grimoires not bought, spells never used (runs by itself at every new level)"); p.add_argument("--announce", action="store_true")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")

@@ -1,0 +1,60 @@
+import os, sys, tempfile, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from wowmentor.agent import insights as I, kit as K
+
+
+def fight(kind="pack1", seconds=30, dps=20, taken=100, deaths=0, kills=1, pet="Pet: Firebolt", curse=False, fear=False, start=0):
+    sp = [{"spell": "Corruption", "casts": 2, "apps": 2, "damage": 300, "cost": 50, "cast_time": 0, "ticks": 6},
+          {"spell": "Shadow Bolt", "casts": 3, "apps": 0, "damage": 300, "cost": 100, "cast_time": 2.5, "ticks": 0},
+          {"spell": pet, "casts": 0, "apps": 0, "damage": 100, "cost": 0, "cast_time": 0, "ticks": 0}]
+    if curse:
+        sp.append({"spell": "Curse of Weakness", "casts": 1, "apps": 1, "damage": 0, "cost": 20, "cast_time": 0, "ticks": 0})
+    if fear:
+        sp.append({"spell": "Fear", "casts": 1, "apps": 1, "damage": 0, "cost": 30, "cast_time": 1.5, "ticks": 0})
+    return {"damage": 600, "casts": 6, "start": start, "kind": kind, "seconds": seconds, "dps": dps, "total_dps": dps + 3, "taken": taken, "deaths": deaths, "kills": kills, "spells": sp,
+            "taken_by": {"Gnoll": taken}, "max_mana": 1000, "mana_end": 600}
+
+
+class InsightsTests(unittest.TestCase):
+    def test_too_few_fights_says_so(self):
+        f = I.findings([fight()] * 2)
+        self.assertEqual(f[0]["key"], "more")
+
+    def test_measured_findings_with_counts(self):
+        fights = [fight(pet="Pet: Firebolt", taken=200) for _ in range(6)] + [fight(pet="Pet: Lash of Pain", taken=60, dps=30) for _ in range(6)]
+        fights += [fight(curse=True, taken=40) for _ in range(5)]
+        fights += [fight("pack2", fear=True, taken=90, kills=2) for _ in range(5)] + [fight("pack2", taken=300, deaths=1, kills=2) for _ in range(5)]
+        by = {f["key"]: f for f in I.findings(fights)}
+        self.assertIn("Corruption 3.0", by["mana"]["text"])
+        self.assertIn("Shadow Bolt 1.0", by["mana"]["text"])
+        self.assertIn("Succubus", by["pet"]["text"]); self.assertIn("Imp", by["pet"]["text"])
+        self.assertIn("Other explanation", by["pet"]["text"])
+        self.assertIn("With a curse you take 1.3 damage a second", by["curse"]["text"])
+        self.assertIn("with Fear you take 3.0 a second and died in 0%, without Fear 10.0 and 100%", by["fear"]["text"])
+        self.assertIn("pulls of 2", by["pull"]["text"])
+        self.assertEqual(by["fear"]["strength"], "early signal")
+        passing = dict(fight(taken=900, deaths=1), damage=0, casts=0)
+        self.assertEqual(len([f for f in I.findings(fights + [passing] * 9) if f["key"] == "pet"][0]["text"].split(";")), 2, "being hit while running past is not counted as a fight")
+        self.assertIn("early signal", I.render(fights))
+        self.assertEqual(I.pet_of(fight(pet="Pet: Torment")), "Voidwalker")
+
+    def test_kit(self):
+        sk = "Spellbook tab: General\n  Attack #6603\nSpellbook tab: Affliction\n  Corruption #172 (Rank 1)\n  Curse of Tongues #1714 (Rank 1)\nSpellbook tab: Demonology\n  Summon Imp #688 (Summon)\n"
+        known, ids = K.spellbook(sk)
+        self.assertEqual((sorted(known), ids), (["Corruption", "Curse of Tongues", "Summon Imp"], {172, 1714, 688}))
+        train = [{"level": 4, "spell": 172, "cost_copper": 100}, {"level": 28, "spell": 710, "cost_copper": 6000}, {"level": 24, "spell": 18867, "cost_copper": 4800}, {"level": 30, "spell": 9, "cost_copper": 1}]
+        u = K.untrained(train, ids, 28)
+        self.assertEqual([s["spell"] for s in u], [710], "known, talent-gated and higher-level spells are left out")
+        items = [{"id": 1, "name": "Grimoire of Seduction", "requiredLevel": 26}, {"id": 2, "name": "Grimoire of Soothing Kiss (Rank 1)", "requiredLevel": 22},
+                 {"id": 3, "name": "Grimoire of Torment (Rank 3)", "requiredLevel": 30}, {"id": 4, "name": "Grimoire of Firebolt (Rank 2)", "requiredLevel": 8}]
+        g = K.missing_grimoires(items, {4}, 28, "pet spells:\n  Soothing Kiss #6360 autocast=on")
+        self.assertEqual([x["name"] for x in g], ["Seduction"], "learned, above his level, and already on the demon are left out")
+        self.assertEqual(K.unused(known, [fight()]), ["Curse of Tongues"])
+        lines = K.compose(u, {710: "Banish"}, g, ["Curse of Tongues"])
+        self.assertEqual(lines["train"], "Train now (1, about 0g 60s): Banish.")
+        self.assertIn("Seduction", lines["grimoires"])
+        self.assertNotRegex(" ".join(lines.values()).lower(), r"\blevel\b|\bxp\b")
+
+
+if __name__ == "__main__":
+    unittest.main()

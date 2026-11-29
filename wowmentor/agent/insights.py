@@ -1,0 +1,129 @@
+"""Findings from the player's own fights: measured, with counts, never from a guide.
+
+Input is the list of fight summaries the combat watcher stores (fights.jsonl). Every finding says how many fights it rests on, and is
+marked "early" below 15 per side. Differences use medians, so one odd fight does not decide anything. Nothing here is causal proof:
+a finding says what went together in his fights, and names the obvious other explanation where there is one.
+"""
+import statistics
+
+PET_OF = {"Pet: Firebolt": "Imp", "Pet: Lash of Pain": "Succubus", "Pet: Torment": "Voidwalker", "Pet: Suffering": "Voidwalker", "Pet: Spell Lock": "Felhunter", "Pet: Shadow Bite": "Felhunter"}
+MIN_N = 5
+
+
+def med(xs):
+    return statistics.median(xs) if xs else 0.0
+
+
+def pet_of(f):
+    for s in f.get("spells", []):
+        if s["spell"] in PET_OF:
+            return PET_OF[s["spell"]]
+    return "Pet (melee only)" if any(s["spell"].startswith("Pet: ") for s in f.get("spells", [])) else "no pet"
+
+
+def cast_any(f, names):
+    return any((s.get("casts") or s.get("apps")) and s["spell"].startswith(names) for s in f.get("spells", []))
+
+
+def _tag(n1, n2=None):
+    n = min(n1, n2) if n2 is not None else n1
+    return "early signal" if n < 15 else "solid"
+
+
+def spell_efficiency(fights):
+    agg = {}
+    for f in fights:
+        for s in f.get("spells", []):
+            if s["spell"].startswith("Pet: ") or not s.get("casts"):
+                continue
+            a = agg.setdefault(s["spell"], {"dmg": 0.0, "casts": 0, "mana": 0.0, "time": 0.0})
+            a["dmg"] += s.get("damage", 0); a["casts"] += s["casts"]
+            a["mana"] += s["casts"] * (s.get("cost") or 0)
+            a["time"] += s["casts"] * max(s.get("cast_time") or 0, 1.5)
+    rows = []
+    for name, a in agg.items():
+        if a["casts"] >= 10 and a["dmg"] > 0:
+            rows.append({"spell": name, "casts": a["casts"], "dmg_per_cast": round(a["dmg"] / a["casts"]), "dmg_per_mana": round(a["dmg"] / a["mana"], 2) if a["mana"] else None,
+                         "dmg_per_cast_second": round(a["dmg"] / a["time"], 1)})
+    return rows
+
+
+def findings(fights):
+    """-> list of {"key", "text", "n", "strength"} ordered by usefulness."""
+    out = []
+    def add(key, text, n, strength=None, weight=50):
+        out.append({"key": key, "text": text, "n": n, "strength": strength or _tag(n), "weight": weight})
+    # only fights he actually fought: being hit while running past is not a fight
+    mobs = [f for f in fights if f.get("kind", "").startswith("pack") and f.get("seconds", 0) >= 6 and f.get("damage", 0) > 0 and f.get("casts", 2) >= 2]
+    if len(mobs) < MIN_N:
+        return [{"key": "more", "text": "Only %d fights stored. Findings start at %d." % (len(mobs), MIN_N), "n": len(mobs), "strength": "none", "weight": 0}]
+    # 1. damage per mana and per second of casting, measured
+    eff = spell_efficiency(fights)
+    pm = sorted([e for e in eff if e["dmg_per_mana"]], key=lambda e: -e["dmg_per_mana"])
+    if len(pm) >= 2:
+        add("mana", "Damage per mana, measured: " + ", ".join("%s %.1f" % (e["spell"], e["dmg_per_mana"]) for e in pm[:4]) + ". %s gives %.1f times the damage per mana of %s." % (
+            pm[0]["spell"], pm[0]["dmg_per_mana"] / max(pm[-1]["dmg_per_mana"], 0.01), pm[-1]["spell"]), sum(e["casts"] for e in pm), "solid" if min(e["casts"] for e in pm[:2]) >= 30 else "early signal", 80)
+    ps = sorted(eff, key=lambda e: -e["dmg_per_cast_second"])
+    if len(ps) >= 2:
+        add("tempo", "Damage per second spent casting: " + ", ".join("%s %.0f" % (e["spell"], e["dmg_per_cast_second"]) for e in ps[:4]) + ".", sum(e["casts"] for e in ps), None, 60)
+    # 2. which demon: speed and safety
+    by = {}
+    for f in mobs:
+        by.setdefault(pet_of(f), []).append(f)
+    pets = {k: v for k, v in by.items() if len(v) >= MIN_N}
+    if len(pets) >= 2:
+        rows = sorted(((med([x["total_dps"] for x in v]), med([x["taken"] / max(x["seconds"], 1) for x in v]), sum(1 for x in v if x["deaths"]) / len(v), k, len(v)) for k, v in pets.items()), reverse=True)
+        add("pet", "By demon: " + "; ".join("%s %.0f total DPS, you take %.1f a second, died in %d%% (%d fights)" % (k, d, t, round(100 * dr), n) for d, t, dr, k, n in rows) +
+            ". Other explanation: you may use each demon on different mobs.", sum(r[4] for r in rows), _tag(min(r[4] for r in rows)), 75)
+    # 3. curses: do fights with one go better
+    longer = [f for f in mobs if f["seconds"] >= 20]
+    wc, nc = [f for f in longer if cast_any(f, ("Curse of",))], [f for f in longer if not cast_any(f, ("Curse of",))]
+    if len(wc) >= MIN_N and len(nc) >= MIN_N:
+        a, b = med([x["taken"] / x["seconds"] for x in wc]), med([x["taken"] / x["seconds"] for x in nc])
+        add("curse", "With a curse you take %.1f damage a second, without one %.1f (%d and %d longer fights)." % (a, b, len(wc), len(nc)), len(wc) + len(nc), _tag(len(wc), len(nc)), 70)
+    elif len(nc) >= MIN_N:
+        add("curse", "No measurement of curses yet: only %d of %d longer fights had one. Cast a curse in the next few fights and this will compare them." % (len(wc), len(longer)), len(longer), "none", 40)
+    # 4. Fear on packs
+    packs = [f for f in mobs if f["kind"] in ("pack2", "pack3", "pack4")]
+    wf, nf = [f for f in packs if cast_any(f, ("Fear", "Howl of Terror"))], [f for f in packs if not cast_any(f, ("Fear", "Howl of Terror"))]
+    if len(wf) >= MIN_N and len(nf) >= MIN_N:
+        a, b = med([x["taken"] / x["seconds"] for x in wf]), med([x["taken"] / x["seconds"] for x in nf])
+        da, db = sum(1 for x in wf if x["deaths"]) / len(wf), sum(1 for x in nf if x["deaths"]) / len(nf)
+        add("fear", "Pulls of 2 or more: with Fear you take %.1f a second and died in %d%%, without Fear %.1f and %d%% (%d and %d fights).%s" % (a, round(100 * da), b, round(100 * db), len(wf), len(nf),
+            " Other explanation: you reach for Fear when a pull is already going badly, so this does not show Fear hurting. Try Fear at the start of the pull and it will compare again." if a > b else ""),
+            len(wf) + len(nf), _tag(len(wf), len(nf)), 72)
+    # 5. pull size: kills per minute of fighting, and risk
+    rows = []
+    for k in ("pack1", "pack2", "pack3", "pack4"):
+        v = [f for f in mobs if f["kind"] == k]
+        if len(v) >= MIN_N:
+            secs = sum(x["seconds"] for x in v)
+            rows.append((k, sum(x["kills"] for x in v) / max(secs / 60.0, 0.1), sum(1 for x in v if x["deaths"]) / len(v), len(v)))
+    if len(rows) >= 2:
+        best = max(rows, key=lambda r: r[1] * (1 - 2 * r[2]))
+        add("pull", "Kills per minute of fighting: " + ", ".join("%s %.1f (died in %d%%, %d fights)" % (k.replace("pack", "pulls of "), kpm, round(100 * dr), n) for k, kpm, dr, n in rows) +
+            ". Best trade of speed and risk so far: %s." % best[0].replace("pack", "pulls of "), sum(r[3] for r in rows), _tag(min(r[3] for r in rows)), 85)
+    # 6. the mobs that hurt most
+    hurt = {}
+    for f in mobs:
+        for name, dmg in (f.get("taken_by") or {}).items():
+            h = hurt.setdefault(name, [0.0, 0, 0]); h[0] += dmg; h[1] += 1; h[2] += 1 if f["deaths"] else 0
+    top = sorted(((d / n, name, n, k) for name, (d, n, k) in hurt.items() if n >= 3 and name != "nil"), reverse=True)[:3]
+    if top:
+        add("danger", "Hits hardest per fight: " + ", ".join("%s %.0f damage a fight (%d fights%s)" % (name, avg, n, ", %d deaths" % k if k else "") for avg, name, n, k in top) + ".", sum(t[2] for t in top), None, 45)
+    # 7. mana at the end
+    withmana = [f for f in mobs if f.get("max_mana") and f.get("mana_end") is not None and f["seconds"] >= 15]
+    if len(withmana) >= MIN_N:
+        low = [f for f in withmana if f["mana_end"] < 0.2 * f["max_mana"]]
+        add("oom", "You ended %d of %d longer fights under 20%% mana.%s" % (len(low), len(withmana), " Mana is not what limits you: you can afford the curse and every DoT." if len(low) * 5 < len(withmana) else " Mana is limiting you: lean on the best damage per mana above."),
+            len(withmana), None, 55)
+    out.sort(key=lambda x: -x["weight"])
+    return out
+
+
+def render(fights, limit=None):
+    fs = findings(fights)
+    L = ["# What your own fights show (%d fights)" % len(fights), "", "Measured from your combat logs. 'early signal' means few fights so far: treat it as a hint.", ""]
+    for i, f in enumerate(fs[:limit] if limit else fs, 1):
+        L.append("%d. %s [%s, n=%d]" % (i, f["text"], f["strength"], f["n"]))
+    return "\n".join(L) + "\n"

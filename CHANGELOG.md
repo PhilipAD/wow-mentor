@@ -1,5 +1,8 @@
 # Changelog
 
+- `wowui insights`: findings measured from the player's own stored fights (fights.jsonl keeps every fight with its numbers): kills per minute and death rate by pull size, damage per mana and per second of casting by spell, demon comparison, curses, Fear, the mobs that hurt most, mana. Each finding carries its count and is marked early below 15 fights a side. The combat watcher recomputes after every fight and shows the top three on the Fights panel.
+- `wowui kit`: spells not trained, demon grimoires not bought, spells never used; runs by itself at every new level and tells the coach.
+
 - Gear upgrades at the auction house: a built-in panel shown only there rates every item in Crafter's Journal's newest scan with Forever Leveling BiS (`ForeverLevelingBiS_API.GetGain`) and lists the best upgrade per slot with its lowest price, or none.
 
 - Live addon data: the addon reads Warledger, Warlords Forever, RareNet, Crafter's Journal, NeedRoll and Leveling BiS from memory into an ADDONS feed section (read only, no /reload needed). New `visibility.window` (auction, merchant, trainer, bank, mail): a panel that shows only while that window is open. New panels kept current by the context watcher: `ah` (scan steps, price ages, what to buy) and `pvp` (honor, kill log, who killed you with the matchup key, first PvP item).
