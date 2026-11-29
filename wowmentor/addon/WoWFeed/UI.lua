@@ -122,6 +122,7 @@ local SPELL_IDS = {
 	["Conflagrate"] = 17962, ["Soul Link"] = 19028, ["Healthstone"] = 6201, ["Soulstone"] = 693, ["Spell Lock"] = 19244, ["Banish"] = 710, ["Shadow Ward"] = 6229,
 	["Fel Domination"] = 18708, ["Health Funnel"] = 755, ["Nightfall"] = 18094, ["Shadow Trance"] = 17941, ["Improved Life Tap"] = 18182, ["Improved Corruption"] = 17810,
 	["Improved Drains"] = 17804, ["Pandemic"] = 427712, ["Fel Concentration"] = 17783, ["Soul Siphon"] = 17804, ["Shadow Mastery"] = 18271, ["Suppression"] = 18174,
+	["Seduction"] = 6358, ["Lash of Pain"] = 7814, ["Soothing Kiss"] = 6360, ["Create Firestone"] = 6366, ["Eye of Kilrogg"] = 126, ["Ritual of Summoning"] = 698, ["Detect Invisibility"] = 132, ["Unending Breath"] = 5697, ["Sense Demons"] = 5500, ["Torment"] = 3716, ["Sacrifice"] = 7812, ["Phase Shift"] = 4511, ["Blood Pact"] = 6307, ["Fire Shield"] = 2947, ["Consume Shadows"] = 17767, ["Suffering"] = 17735, ["Firebolt"] = 3110,
 	["Imp"] = 688, ["Voidwalker"] = 697, ["Succubus"] = 712, ["Felhunter"] = 691, ["Felsteed"] = 5784, ["Soul Fire"] = 6353, ["Incinerate"] = 29722, ["Hearthstone"] = 8690,
 }
 local SPELL_NAMES, iconCache, iconCacheN = nil, {}, 0
