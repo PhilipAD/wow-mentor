@@ -925,6 +925,69 @@ local function hoverOff()
 	pcall(function() GameTooltip:Hide() end)
 end
 
+-- Reacting to health the game hides. Health numbers are secret to addons here, but the game will evaluate a curve on them and
+-- accept the result for drawing: a step curve turns "health at or under 25%" into an alpha of 1 or 0, so an icon appears or
+-- fades at that point without the addon ever learning the number. Every step is checked; when the client refuses one, the
+-- icon falls back to a fixed alpha and S.hpDiag says which step failed (/wfui hp).
+S.hpDiag = { made = 0, applied = 0, failed = 0, err = nil }
+local hpCurves = {}
+function UI.hpCurve(mode, thr)
+	local key = mode .. ":" .. tostring(thr)
+	if hpCurves[key] ~= nil then return hpCurves[key] or nil end
+	local curve
+	local ok, err = pcall(function()
+		curve = C_CurveUtil.CreateCurve()
+		if curve.SetType and Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step then curve:SetType(Enum.LuaCurveType.Step) end
+		if mode == "below" then curve:AddPoint(0, 1); curve:AddPoint(thr, 0); curve:AddPoint(1, 0)      -- shown at or under the threshold
+		else curve:AddPoint(0, 0.25); curve:AddPoint(thr, 1); curve:AddPoint(1, 1) end                  -- faded at or under it
+	end)
+	if not ok or not curve then S.hpDiag.err = "curve: " .. tostring(err):sub(1, 90); hpCurves[key] = false; return nil end
+	S.hpDiag.made = S.hpDiag.made + 1
+	hpCurves[key] = curve
+	return curve
+end
+function UI.hpApply(e)
+	if e.bar then return pcall(function() e.bar:SetMinMaxValues(0, UnitHealthMax(e.unit)); e.bar:SetValue(UnitHealth(e.unit)) end) end
+	local curve = UI.hpCurve(e.mode, e.thr)
+	local ok, err = false, "no curve support"
+	if curve and UnitHealthPercent then
+		ok, err = pcall(function()
+			local v = UnitHealthPercent(e.unit, true, curve)
+			for _, r in ipairs(e.regions) do r:SetAlpha(v) end
+		end)
+	end
+	if ok then S.hpDiag.applied = S.hpDiag.applied + 1
+	else
+		S.hpDiag.failed = S.hpDiag.failed + 1; S.hpDiag.err = "apply: " .. tostring(err):sub(1, 90)
+		for _, r in ipairs(e.regions) do pcall(r.SetAlpha, r, e.fallback) end
+	end
+	return ok
+end
+function UI.hpRefresh(unit)
+	for _, P in pairs(S.panels) do
+		for _, e in ipairs(P.hpList or {}) do if not unit or e.unit == unit then UI.hpApply(e) end end
+	end
+end
+do
+	local hf = CreateFrame("Frame")
+	for _, ev in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "PLAYER_TARGET_CHANGED" }) do pcall(hf.RegisterEvent, hf, ev) end
+	hf:SetScript("OnEvent", function(_, ev, unit) if ev == "PLAYER_TARGET_CHANGED" then UI.hpRefresh("target") elseif unit == "target" or unit == "player" then UI.hpRefresh(unit) end end)
+end
+-- a thin health bar the game fills itself from the hidden number, with a mark at the threshold
+render.hpbar = function(P, c, x, w, y)
+	local b = nextBar(P)
+	b:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y); b:SetSize(w, c.height or 5)
+	b:SetStatusBarColor(hex(c.color or "#c0392b")); b.back:SetColorTexture(0, 0, 0, 0.6)
+	local unit = c.unit or "target"
+	local e = { unit = unit, bar = b }                          -- refilled on every health event of that unit (UI.hpRefresh)
+	P.hpList[#P.hpList + 1] = e
+	UI.hpApply(e)
+	if c.mark then
+		local m = nextTex(P, "OVERLAY"); m:SetColorTexture(hex("#f5c518")); m:SetSize(2, (c.height or 5) + 4)
+		m:SetPoint("TOPLEFT", P.body, "TOPLEFT", x + floor(w * c.mark), -y + 2)
+	end
+	return (c.height or 5) + 3
+end
 render.icon = function(P, c, x, w, y)
 	local size = c.iconSize or 24
 	local qd = P.questDone or { ids = {}, names = {}, alive = {} }
@@ -1004,6 +1067,12 @@ render.icon = function(P, c, x, w, y)
 			end)
 		end
 	end
+	if c.hp then                                               -- { unit, mode = "below" | "above", thr, fallback }: alpha follows that unit's health
+		local e = { unit = c.hp.unit or "target", mode = c.hp.mode or "below", thr = c.hp.thr or 0.25, fallback = c.hp.fallback or 0, regions = { tex } }
+		if bd then e.regions[2] = bd end
+		P.hpList[#P.hpList + 1] = e
+		UI.hpApply(e)
+	end
 	local th = 0
 	if c.text then
 		local fsz = c.size or P.t.size
@@ -1079,6 +1148,7 @@ end
 layout = function(P)
 	local d, t = P.data, P.t
 	P.n = { fs = 0, tex = 0, rows = 0, bars = 0 }; P.secN = 0
+	P.hpList = {}
 	P.hasQuestSquares = false; P.questDone = { ids = {}, names = {}, alive = {} }; pcall(scanQuestSquares, P, d.children, P.questDone)
 	P.dyn = {}
 	local pad = t.padding
@@ -2530,11 +2600,14 @@ function UI.comboThreats()
 	-- dungeons the game hides ids and names, so identity comes from the nameplate frame the unit resolves to: one frame, one enemy.
 	-- A unit that cannot be identified at all (no id, no nameplate) is not listed, because it would repeat an enemy already shown.
 	local byKey = {}
+	local grouped = truthy(call(UnitExists, "party1"))
+	local resolved = 0                                         -- party members whose target could be identified
 	local function keyOf(info)
 		if info.realGuid then return info.realGuid end
 		local plate
 		pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(info.unit) end)
 		if plate ~= nil and not (issecretvalue and issecretvalue(plate)) then return plate end
+		if info.unit:sub(1, 9) == "nameplate" and not info.unit:find("target", 1, true) then return info.unit end   -- every nameplate is one enemy
 		return nil
 	end
 	if t then local k = keyOf(t); t.key = k; if k then byKey[k] = t end end
@@ -2543,10 +2616,12 @@ function UI.comboThreats()
 		if not info then return end
 		local k = keyOf(info)
 		if not k then
-			if t and truthy(call(UnitIsUnit, u, "target")) and by then t.partyOn = t.partyOn or by; if member then t.focus = (t.focus or 0) + 1 end end
+			if t and truthy(call(UnitIsUnit, u, "target")) and by then t.partyOn = t.partyOn or by; if member then t.focus = (t.focus or 0) + 1; resolved = resolved + 1 end end
 			return
 		end
+		if member then resolved = resolved + 1 end
 		local known = byKey[k]
+		if not known and t and not t.key and truthy(call(UnitIsUnit, u, "target")) then known = t end
 		if known then
 			if by and not known.partyOn then known.partyOn = by end
 			if member then known.focus = (known.focus or 0) + 1 end          -- how many party members are hitting this one
@@ -2554,7 +2629,9 @@ function UI.comboThreats()
 		end
 		if member then info.focus = 1 end
 		byKey[k] = info; info.key = k
-		if (info.onMe or info.onPet or info.onParty or by) and truthy(call(UnitAffectingCombat, u)) then
+		-- in a group the game hides who a mob is attacking, so every enemy nameplate that is in combat belongs to the fight
+		local inFight = info.onMe or info.onPet or info.onParty or by or (grouped and u:sub(1, 9) == "nameplate" and not info.player)
+		if inFight and truthy(call(UnitAffectingCombat, u)) then
 			info.partyOn = by
 			if #out < 16 then out[#out + 1] = info end
 		elseif info.player or info.playerPet then
@@ -2571,7 +2648,8 @@ function UI.comboThreats()
 		look("party" .. i .. "target", pn, true); look("partypet" .. i .. "target", pn)
 	end
 	-- his target can be told apart from the others and somebody is in the party: nobody counted on it means nobody is on it
-	if t and t.key and truthy(call(UnitExists, "party1")) then t.focus = t.focus or 0 end
+	-- (when no party member's target could be identified at all, the count stays unknown and the whole group is assumed)
+	if t and t.key and grouped and resolved > 0 then t.focus = t.focus or 0 elseif t and resolved == 0 then t.focus = nil end
 	-- a friendly player in view who is fighting someone: his target is an enemy even when that enemy has no nameplate yet
 	for i = 1, 40 do
 		local u = "nameplate" .. i
@@ -2905,6 +2983,7 @@ function UI.comboFor(threats, pet, me)
 		end
 		res.states = st
 	end
+	res.wantShard = (not t.player) and me.shards == 0
 	if not t.player and me.shards == 0 and knows("Drain Soul") then res.seq[#res.seq + 1] = "Drain Soul"; res.note = res.note .. " Last hit with Drain Soul: you have no shard." end
 	-- what each other enemy gets: the first one is crowd controlled, the rest get Corruption
 	local ccUsed = me.instance and true or false                -- no Fear in a dungeon: a feared mob runs into the next pack
@@ -2988,7 +3067,7 @@ local function buildCombo()
 			elseif st.state == "cd" then cell.dim = true; cell.tick = true; cell.badge = (st.left >= 60) and (tostring(floor(st.left / 60 + 0.5)) .. "m") or tostring(floor(st.left + 0.5)); cell.badgeColor = "#ff5a36"; cell.tip = name .. ": on cooldown"
 			elseif st.state == "casting" then cell.glow = "#ffffff"; cell.tip = name .. ": casting now"
 			elseif st.state == "next" then cell.glow = "#f5c518"; cell.tip = name .. ": press this next" end
-			return cell
+			return cell, st.state
 		end
 		-- the picture of an enemy: class icon for a player, his own face for anything else; a click targets him
 		local function faceFor(o, size)
@@ -2998,12 +3077,35 @@ local function buildCombo()
 		end
 		local cells = {}
 		if combo.main then cells[1] = faceFor(combo.main, 30) end
+		-- nearly dead: a new DoT cannot pay any more. Under the threshold the DoTs not yet cast fade and the finishers light up.
+		local len = combo.predict and combo.predict.len or "normal"
+		local thr = (len == "long") and 0.12 or 0.25
+		local live = combo.states ~= nil and len ~= "burst"
 		for i, name in ipairs(combo.seq) do
 			if i > 6 then break end
-			cells[#cells + 1] = cellFor(name, combo.states and combo.states[i], 30)
+			local cell, state = cellFor(name, combo.states and combo.states[i], 30)
+			if live and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and (state == "next" or state == "ready") then cell.hp = { unit = "target", mode = "above", thr = thr, fallback = 1 } end
+			cells[#cells + 1] = cell
 		end
 		while #cells < 7 do cells[#cells + 1] = { type = "spacer", height = 1 } end
 		add({ type = "row", gap = 4, children = cells })
+		if live then
+			add({ type = "hpbar", unit = "target", mark = thr, height = 5 })
+			local strip = {}
+			local fin = { "Shadow Bolt", "Searing Pain" }
+			if combo.wantShard and knows("Drain Soul") then fin = { "Drain Soul" } end
+			for _, name in ipairs(onlyKnown(fin)) do
+				if #strip < 2 then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS[name], iconSize = 22, glow = "#f5c518", tip = name .. ": he is nearly dead, finish with this, no new DoTs", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 } } end
+			end
+			if knows("Shoot") then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Shoot"], iconSize = 22, tip = "Wand: free damage to finish", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 } } end
+			while #strip < 5 do strip[#strip + 1] = { type = "spacer", height = 1 } end
+			-- his own health: the lifesavers light up when he is low
+			for _, sv in ipairs({ { "Healthstone", 0.4 }, { "Drain Life", 0.5 } }) do
+				local ok = (sv[1] == "Healthstone") or knows(sv[1])
+				strip[#strip + 1] = ok and { type = "icon", spell = SPELL_IDS[sv[1]], iconSize = 22, glow = "#ff5a36", tip = sv[1] .. ": your health is low", hp = { unit = "player", mode = "below", thr = sv[2], fallback = 0 } } or { type = "spacer", height = 1 }
+			end
+			add({ type = "row", gap = 4, children = strip })
+		end
 		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] next  [c=#5fd35f]green[/c] on him  [c=#ff5a36]red[/c] cooldown" }) end
 		if combo.predict then add({ type = "text", size = 10, muted = true, text = combo.predict.sure and ("About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. ((combo.predict.len == "burst") and "burst it" or (combo.predict.len .. " fight"))) or ("Length not known yet for this one (" .. combo.predict.from .. " " .. combo.predict.secs .. " sec)") }) end
 		add({ type = "text", size = 11, muted = true, text = combo.note })
@@ -3382,6 +3484,9 @@ SlashCmdList.WFUI = function(msg)
 		local fx = UI.radarRange()
 		local d = S.radarDiag or {}
 		say(DB.noRadarRange and "nameplate settings left alone" or ("enemy nameplates: always shown, " .. tostring(d.dist or "?") .. " yards (the game's cap is 60)" .. ((fx and #fx > 0) and (", just fixed: " .. table.concat(fx, ", ")) or ", nothing needed fixing")))
+	elseif cmd == "hp" then
+		local d = S.hpDiag
+		say(("health reactions: curves made %d, applied %d times, failed %d%s"):format(d.made, d.applied, d.failed, d.err and (", last problem: " .. d.err) or ", no problems"))
 	elseif cmd == "unstack" then say(UI.unstackAll() .. " stacked window group(s) separated")
 	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
