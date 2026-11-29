@@ -29,9 +29,34 @@ check(r.title == "3 enemies" and r.others[1].action == "Fear" and r.others[2].ac
 r = UI.comboFor({ mob, { name = "B", guid = "b" }, { name = "C", guid = "c" }, { name = "D", guid = "d" } }, "Imp")
 check(r.title:find("too many", 1, true), "four: says too many")
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
-check(r.title == "Player" and seq(r) == "Bane of Agony>Corruption>Curse of Tongues>Fear" and r.note:find("Counterspell", 1, true), "mage: " .. seq(r))
+KNOWN["Searing Pain"] = 1
+r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
+check(r.title == "Player" and seq(r) == "Bane of Agony>Corruption>Curse of Tongues>Searing Pain>Fear" and r.note:find("Counterspell", 1, true), "mage: instants, bait, then Fear: " .. seq(r))
+check(not seq(r):find("Shadow Bolt", 1, true), "never Shadow Bolt into a class with an interrupt")
+KNOWN["Will to Survive"] = 1
 r = UI.comboFor({ { name = "Tax", player = true, class = "ROGUE", guid = "q" } }, "Imp")
-check(r.seq[1] == "Fear", "rogue: Fear first")
+check(r.seq[1] == "Will to Survive" and r.seq[2] == "Fear", "rogue: break the stun, then Fear: " .. seq(r))
+for cls in pairs({ MAGE = 1, PRIEST = 1, WARLOCK = 1, SHAMAN = 1, DRUID = 1, HUNTER = 1, ROGUE = 1, WARRIOR = 1, PALADIN = 1 }) do
+	local c = UI.comboFor({ { name = "X", player = true, class = cls, guid = cls } }, "Imp")
+	check(c and #c.seq >= 3 and c.note and #c.note > 10, "every class has a row and a reason: " .. cls)
+	check(not (seq(c):find("Recklessness", 1, true) and seq(c):find("Fear", 1, true)), "Recklessness is never in a row with Fear: " .. cls)
+end
+r = UI.comboFor({ { name = "Big", player = true, class = "MAGE", guid = "s", level = 35 } }, "Imp", { level = 28 })
+check(r.title:find("Stronger player", 1, true) and r.seq[1] == "Fear", "a player 5 or more above him: escape")
+r = UI.comboFor({ { name = "A", player = true, class = "MAGE", guid = "s1" }, { name = "B", player = true, class = "ROGUE", guid = "s2" } }, "Imp", { level = 28 })
+check(r.title == "2 players" and r.others[1].action == "Fear", "two players: Fear one")
+r = UI.comboFor({ { name = "Wolf", guid = "lv", level = 31 } }, "Imp", { level = 28 })
+check(r.title == "Strong enemy", "a mob 3 above him gets the long-fight row")
+r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 0 })
+check(r.seq[#r.seq] == "Drain Soul", "no shard: finish with Drain Soul")
+-- what is already on the target drops out; when everything is up the fillers show
+AuraUtil = { FindAuraByName = function(name) if name == "Bane of Agony" or name == "Corruption" then return name end end }
+r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
+check(seq(r) == "Immolate>Shadow Bolt", "applied DoTs leave the row: " .. seq(r))
+AuraUtil = { FindAuraByName = function(name) return name end }
+r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
+check(r.seq[1] == "Shadow Bolt" or r.seq[1] == "Drain Life", "everything up: fillers: " .. seq(r))
+AuraUtil = nil
 KNOWN.Seduction = 1
 r = UI.comboFor({ mob, { name = "Bandit", guid = "h", humanoid = true }, { name = "Wolf", guid = "w" } }, "Succubus")
 check(r.others[1].action == "Seduction" and r.others[2].action == "Corruption", "Succubus with Seduction: seduce the humanoid")

@@ -122,7 +122,7 @@ local SPELL_IDS = {
 	["Conflagrate"] = 17962, ["Soul Link"] = 19028, ["Healthstone"] = 6201, ["Soulstone"] = 693, ["Spell Lock"] = 19244, ["Banish"] = 710, ["Shadow Ward"] = 6229,
 	["Fel Domination"] = 18708, ["Health Funnel"] = 755, ["Nightfall"] = 18094, ["Shadow Trance"] = 17941, ["Improved Life Tap"] = 18182, ["Improved Corruption"] = 17810,
 	["Improved Drains"] = 17804, ["Pandemic"] = 427712, ["Fel Concentration"] = 17783, ["Soul Siphon"] = 17804, ["Shadow Mastery"] = 18271, ["Suppression"] = 18174,
-	["Seduction"] = 6358, ["Lash of Pain"] = 7814, ["Soothing Kiss"] = 6360, ["Create Firestone"] = 6366, ["Eye of Kilrogg"] = 126, ["Ritual of Summoning"] = 698, ["Detect Invisibility"] = 132, ["Unending Breath"] = 5697, ["Sense Demons"] = 5500, ["Torment"] = 3716, ["Sacrifice"] = 7812, ["Phase Shift"] = 4511, ["Blood Pact"] = 6307, ["Fire Shield"] = 2947, ["Consume Shadows"] = 17767, ["Suffering"] = 17735, ["Firebolt"] = 3110,
+	["Will to Survive"] = 1259718, ["Shoot"] = 5019, ["Seduction"] = 6358, ["Lash of Pain"] = 7814, ["Soothing Kiss"] = 6360, ["Create Firestone"] = 6366, ["Eye of Kilrogg"] = 126, ["Ritual of Summoning"] = 698, ["Detect Invisibility"] = 132, ["Unending Breath"] = 5697, ["Sense Demons"] = 5500, ["Torment"] = 3716, ["Sacrifice"] = 7812, ["Phase Shift"] = 4511, ["Blood Pact"] = 6307, ["Fire Shield"] = 2947, ["Consume Shadows"] = 17767, ["Suffering"] = 17735, ["Firebolt"] = 3110,
 	["Imp"] = 688, ["Voidwalker"] = 697, ["Succubus"] = 712, ["Felhunter"] = 691, ["Felsteed"] = 5784, ["Soul Fire"] = 6353, ["Incinerate"] = 29722, ["Hearthstone"] = 8690,
 }
 local SPELL_NAMES, iconCache, iconCacheN = nil, {}, 0
@@ -2455,7 +2455,7 @@ local function unitInfo(u)
 	local isPlayer = truthy(call(UnitIsPlayer, u))
 	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil,
 		elite = okK and (kind == "elite" or kind == "rareelite" or kind == "worldboss") or false, humanoid = okT and plainStr(ctype) == "Humanoid" or false,
-		guid = (okG and plainStr(guid)) or u,
+		guid = (okG and plainStr(guid)) or u, level = plainNum(call(UnitLevel, u)),
 		onMe = truthy(call(UnitIsUnit, u .. "target", "player")), onPet = truthy(call(UnitIsUnit, u .. "target", "pet")) }
 end
 -- enemies fighting him or his demon, the current target first
@@ -2474,31 +2474,65 @@ function UI.comboThreats()
 	end
 	return out
 end
-local PVP_COMBO = {            -- class -> opener order and the one-line reason
-	MAGE = { { "Bane of Agony", "Corruption", "Curse of Tongues", "Fear" }, "DoTs and Fear before Counterspell" },
-	PRIEST = { { "Curse of Tongues", "Corruption", "Bane of Agony", "Fear" }, "Tongues slows heals; DoT through the shield" },
-	WARLOCK = { { "Fear", "Curse of Tongues", "Corruption", "Bane of Agony" }, "Fear first: it is a Fear war" },
-	SHAMAN = { { "Curse of Tongues", "Corruption", "Bane of Agony", "Fear" }, "Tremor Totem breaks Fear: kill it or DoT and kite" },
-	DRUID = { { "Corruption", "Bane of Agony", "Fear", "Drain Life" }, "DoTs tick through forms" },
-	HUNTER = { { "Fear", "Corruption", "Bane of Agony", "Drain Life" }, "Close in: stay inside his dead zone" },
-	ROGUE = { { "Fear", "Corruption", "Bane of Agony", "Curse of Weakness" }, "Fear as he opens, then DoT so he cannot restealth" },
-	WARRIOR = { { "Curse of Weakness", "Fear", "Corruption", "Bane of Agony" }, "Fear before Berserker Rage; DoT while he runs" },
-	PALADIN = { { "Corruption", "Bane of Agony", "Curse of Tongues", "Fear" }, "Fear again after the bubble; it clears your DoTs" },
+-- Player matchups for the spells he has now (no Death Coil, Howl of Terror, Exhaustion or Spell Lock yet). Rules behind every row:
+-- instants first; never hard-cast Shadow Bolt into a class with an interrupt (a Kick, Counterspell, Pummel or Earth Shock on a
+-- Shadow spell locks Fear, curses and DoTs too, Fire stays open, so bait with Searing Pain); a bane and a curse sit together;
+-- Curse of Recklessness makes the target immune to Fear, so it is never in a row with Fear; Fear reaches only 20 yards.
+local PVP_COMBO = {
+	MAGE = { { "Bane of Agony", "Corruption", "Curse of Tongues", "Searing Pain", "Fear" }, "Instants first. Bait Counterspell with Searing Pain, then Fear. No Shadow Bolt." },
+	PRIEST = { { "Curse of Tongues", "Corruption", "Bane of Agony", "Fear", "Drain Mana" }, "Dispel strips DoTs, never the curse: reapply. Fear after his Scream." },
+	WARLOCK = { { "Fear", "Curse of Tongues", "Corruption", "Bane of Agony", "Drain Life" }, "Whoever Fears first wins. Tongues slows his Fear." },
+	SHAMAN = { { "Curse of Tongues", "Corruption", "Bane of Agony", "Searing Pain", "Fear" }, "Bait Earth Shock with Searing Pain. Fear only with no Tremor Totem down." },
+	DRUID = { { "Corruption", "Bane of Agony", "Curse of Tongues", "Fear", "Drain Life" }, "DoTs tick through every form. Tongues slows his heals." },
+	HUNTER = { { "Corruption", "Bane of Agony", "Curse of Weakness", "Fear", "Drain Life" }, "Run into him: inside 8 yards he cannot shoot and your Fear reaches." },
+	ROGUE = { { "Will to Survive", "Fear", "Corruption", "Bane of Agony", "Curse of Weakness", "Drain Life" }, "Break the stun, Fear at once. DoTs stop him vanishing." },
+	WARRIOR = { { "Curse of Weakness", "Corruption", "Bane of Agony", "Fear", "Drain Life" }, "Fear after Berserker Rage ends (10 sec). Weakness cuts his hits." },
+	PALADIN = { { "Corruption", "Bane of Agony", "Curse of Tongues", "Fear", "Drain Life" }, "Fear freely: his only interrupt is the stun. DoT again after the bubble." },
 }
 local function onlyKnown(list)
 	local out = {}
 	for _, n in ipairs(list) do if knows(n) then out[#out + 1] = n end end
 	return out
 end
+-- is my own debuff already on the target? true / false, or nil when the game hides auras (then the icon simply stays)
+local LASTING = { ["Bane of Agony"] = true, ["Corruption"] = true, ["Immolate"] = true, ["Fear"] = true, ["Curse of Weakness"] = true, ["Curse of Tongues"] = true,
+	["Curse of Recklessness"] = true, ["Curse of the Elements"] = true, ["Siphon Life"] = true, ["Seduction"] = true }
+function UI.comboUp(name)
+	if not LASTING[name] then return false end
+	local ok, res = pcall(function()
+		if AuraUtil and AuraUtil.FindAuraByName then return AuraUtil.FindAuraByName(name, "target", "HARMFUL|PLAYER") end
+		return nil
+	end)
+	if not ok then return nil end
+	if res ~= nil and issecretvalue and issecretvalue(res) then return nil end
+	return res ~= nil
+end
+local function stillToDo(seq, filler)
+	local out = {}
+	for _, n in ipairs(seq) do if UI.comboUp(n) ~= true then out[#out + 1] = n end end
+	if #out == 0 then for _, n in ipairs(onlyKnown(filler)) do out[#out + 1] = n end end
+	return out
+end
 -- the decision table: situation -> title, icon sequence, and the action for every other enemy
-function UI.comboFor(threats, pet)
+function UI.comboFor(threats, pet, me)
 	local t = threats[1]
 	if not t then return nil end
+	me = me or {}
 	local n = #threats
 	local res = { others = {} }
 	local cc = (pet == "Succubus" and knows("Seduction")) and "Seduction" or "Fear"
-	if t.player then
-		local c = PVP_COMBO[t.class or ""] or { { "Corruption", "Bane of Agony", "Fear", "Drain Life" }, "DoT, Fear, drain" }
+	local players = 0
+	for _, x in ipairs(threats) do if x.player then players = players + 1 end end
+	local stronger = t.player and me.level and t.level and (t.level < 0 or t.level >= me.level + 5)
+	local filler = { "Drain Life", "Shadow Bolt", "Shoot" }
+	if stronger then
+		res.title = "Stronger player: get away"
+		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Bane of Agony" }), "Fear and leave. Do not trade with him."
+	elseif players >= 2 then
+		res.title = players .. " players"
+		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Bane of Agony", "Drain Life" }), "Fear the nearest, Corruption on each, move toward guards or leave."
+	elseif t.player then
+		local c = PVP_COMBO[t.class or ""] or { { "Corruption", "Bane of Agony", "Fear", "Drain Life" }, "DoT, Fear, drain." }
 		res.title = "Player" .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
 		res.seq, res.note = onlyKnown(c[1]), c[2]
 	elseif n >= 4 then
@@ -2509,14 +2543,16 @@ function UI.comboFor(threats, pet)
 		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Bane of Agony", "Rain of Fire" }), "Fear one. Corruption on each. Rain of Fire if they stand together."
 	elseif n == 2 then
 		res.title = "2 enemies"
-		res.seq, res.note = onlyKnown({ "Bane of Agony", "Corruption", cc, "Immolate", "Shadow Bolt" }), "DoT this one, " .. cc .. " the other, demon on this one."
-	elseif t.elite then
-		res.title = "Elite"
+		res.seq, res.note = onlyKnown({ "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }), "DoT this one, " .. cc .. " the other, demon on this one."
+	elseif t.elite or (me.level and t.level and (t.level < 0 or t.level >= me.level + 3)) then
+		res.title = t.elite and "Elite" or "Strong enemy"
 		res.seq, res.note = onlyKnown({ "Amplify Curse", "Bane of Agony", "Curse of Weakness", "Corruption", "Immolate", "Drain Life" }), "Long fight: every DoT, a curse, drain to stay up."
 	else
 		res.title = "One enemy"
 		res.seq, res.note = onlyKnown({ "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }), "Demon in first. Wand to finish."
 	end
+	res.seq = stillToDo(res.seq, filler)                       -- what is already on the target drops out of the row
+	if not t.player and me.shards == 0 and knows("Drain Soul") then res.seq[#res.seq + 1] = "Drain Soul"; res.note = res.note .. " Last hit with Drain Soul: you have no shard." end
 	-- what each other enemy gets: the first one is crowd controlled, the rest get Corruption
 	local ccUsed = false
 	for i = 2, n do
@@ -2559,7 +2595,9 @@ end
 local function buildCombo()
 	if DB.hideCombo then return nil end
 	local threats = UI.comboThreats()
-	local combo = UI.comboFor(threats, petFamily())
+	local shards
+	pcall(function() shards = plainNum(((C_Item and C_Item.GetItemCount) or GetItemCount)(6265)) end)
+	local combo = UI.comboFor(threats, petFamily(), { level = plainNum(call(UnitLevel, "player")), shards = shards })
 	local rem = (not combo) and UI.comboReminders() or {}
 	if not combo and #rem == 0 then return nil end
 	local kids = {}
