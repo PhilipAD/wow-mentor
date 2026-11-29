@@ -541,7 +541,9 @@ function R.askCoach(text)
 end
 
 SLASH_COACH1 = "/coach"
-SlashCmdList = SlashCmdList or {}
+-- never assign the global SlashCmdList itself: a write from addon code taints the variable, and every secure macro that reads it
+-- (Guidelime's target button: /targetexact then /tm) is then blocked. Only fields are added.
+if not SlashCmdList then SlashCmdList = {} end        -- only outside the game (tests); the game always has it
 SlashCmdList.COACH = function(msg)
 	local function say(t) if print then print("|cff33ccffCoach|r: " .. t) end end
 	if R.askCoach(msg) then say("Sent to your coach.") else say("Usage: /coach <question>   (sent to your coach with your next update)") end
