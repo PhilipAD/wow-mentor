@@ -3297,6 +3297,7 @@ function UI.boardBuild()
 				if down then return end
 				S.boardClicks = (S.boardClicks or 0) + 1
 				S.boardLast = ("%s row %d (%s) -> has a target: %s"):format(tostring(button), self.slot, tostring(self.wfAim), truthy(call(UnitExists, "target")) and "yes" or "no")
+				S.boardClickRow, S.boardClickAt, S.boardWasRow = self.slot, now(), S.boardTargetRow
 				S.boardSendAt = 0
 			end)
 			f.btn[r] = b
@@ -3325,6 +3326,15 @@ function UI.boardBuild()
 			-- the same gold notch as on the main target's bar: under it, finish him and cast no new DoTs
 			row.notch = draw:CreateTexture(nil, "OVERLAY"); row.notch:SetColorTexture(hex("#f5c518")); row.notch:SetSize(2, 8); row.notch:Hide()
 			row.notchY = y - 25
+			-- who in the party is attacking this enemy: a short name tag per member. In a dungeon the game will not tell the addon,
+			-- but it will show or hide each tag itself. The tag tells him which face on the strip outside targets exactly this enemy.
+			row.tags = {}
+			for m = 1, 5 do
+				local t = draw:CreateFontString(nil, "OVERLAY"); pcall(t.SetFont, t, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 9, "OUTLINE")
+				t:SetPoint("TOPLEFT", draw, "TOPLEFT", 138 + (m - 1) * 24, y - 8); t:SetWidth(24); t:SetJustifyH("LEFT"); t:SetWordWrap(false)
+				t:SetTextColor(hex("#f5c518")); t:SetAlpha(0)
+				row.tags[m] = t
+			end
 			f.row[r] = row
 		end
 		S.board = f
@@ -3412,6 +3422,22 @@ function UI.boardTick()
 		if show then
 			local thr = S.comboThr or 0.25
 			row.notch:ClearAllPoints(); row.notch:SetPoint("TOPLEFT", f, "TOPLEFT", 1 + floor(131 * thr), row.notchY)
+			local owners = { "party1", "party2", "party3", "party4", "pet" }
+			for m, own in ipairs(owners) do
+				local t, tu = row.tags[m], own .. "target"
+				t:SetAlpha(0)
+				if truthy(call(UnitExists, own)) and truthy(call(UnitExists, tu)) then
+					local label = "pet"
+					if own ~= "pet" then local okn, nm = pcall(UnitName, own); label = ((okn and plainStr(nm)) or own):sub(1, 3) end
+					t:SetText(label)
+					local oku, same = pcall(UnitIsUnit, info.plate, tu)
+					local t3 = oku and tri(same)
+					if t3 == true then t:SetAlpha(1)
+					elseif oku and t3 == nil then
+						if not pcall(t.SetAlphaFromBoolean, t, same, 1, 0) then S.boardTagErr = "tags: SetAlphaFromBoolean refused"; t:SetAlpha(0) end
+					end
+				end
+			end
 			pcall(function() row.hp:SetMinMaxValues(0, UnitHealthMax(info.plate)); row.hp:SetValue(UnitHealth(info.plate)) end)
 			local cls = info.class and CLASS_NAME[info.class]
 			if cls then row.face:SetTexture("Interface\\Icons\\ClassIcon_" .. cls) else pcall(SetPortraitTexture, row.face, info.plate) end
@@ -3420,6 +3446,7 @@ function UI.boardTick()
 			local y0 = -(r - 1) * BOARD_H
 			row.edge:ClearAllPoints()
 			if info.isTarget then
+				S.boardTargetRowNew = r
 				row.edge:SetPoint("TOPLEFT", row.face, "TOPLEFT", -3, 3); row.edge:SetSize(30, 30); row.edge:SetColorTexture(1, 1, 1, 1)
 				row.bg:SetColorTexture(1, 1, 1, 0.16)
 			else
@@ -3445,13 +3472,23 @@ function UI.boardTick()
 			end
 		else
 			for k = 1, 4 do local ic = row.icons[k]; ic.tex:Hide(); ic.tick:Hide(); ic.fs:SetText("") end
+			for m = 1, 5 do row.tags[m]:SetAlpha(0) end
 		end
+	end
+	S.boardTargetRow, S.boardTargetRowNew = S.boardTargetRowNew, nil
+	if S.boardClickRow and now() - (S.boardClickAt or 0) > 0.2 then          -- what the last click led to, once the target has settled
+		local landed = S.boardTargetRow
+		S.boardHits = (S.boardHits or 0) + ((landed == S.boardClickRow) and 1 or 0)
+		S.boardLast = S.boardLast .. (", clicked row %d, white frame was on row %s, landed on row %s"):format(S.boardClickRow, tostring(S.boardWasRow or "none"), tostring(landed or "none (not on a row)"))
+		S.boardClickRow = nil
+		S.boardSendAt = 0
 	end
 	local aims = {}
 	for r = 1, BOARD_ROWS do if rows[r] then aims[#aims + 1] = ("row%d:%s"):format(r, (f.btn[r].wfAim == "next enemy") and "next" or "name") end end
-	S.boardDiag = ("rows %d, in combat %s, clicks %d, last click: %s | %s"):format(n, inCombat and "yes" or "no", S.boardClicks or 0, S.boardLast or "none", table.concat(aims, " "))
+	S.boardDiag = ("rows %d, in combat %s, clicks %d, landed on the clicked row %d times, last click: %s | %s%s"):format(n, inCombat and "yes" or "no", S.boardClicks or 0, S.boardHits or 0, S.boardLast or "none",
+		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
 	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
-	if n > 0 and now() - (S.boardSendAt or -100) > 20 and (S.boardSent or 0) < 40 then
+	if n > 0 and now() - (S.boardSendAt or -100) > 20 and (S.boardSent or 0) < 150 then
 		S.boardSendAt = now(); S.boardSent = (S.boardSent or 0) + 1
 		pcall(function() WoWFeedCoach.event("board_diag", { text = S.boardDiag:sub(1, 600), err = S.boardErr }) end)
 	end
