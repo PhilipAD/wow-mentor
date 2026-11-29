@@ -1212,6 +1212,42 @@ local function tabButton(strip, i)
 	strip.tabs[i] = b
 	return b
 end
+local function arrowButton(strip, key, label, delta)
+	local b = strip.arrows[key]
+	if b then return b end
+	b = CreateFrame("Button", nil, strip)
+	b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0, 0, 0, 0.75)
+	b.txt = b:CreateFontString(nil, "OVERLAY"); b.txt:SetPoint("CENTER")
+	pcall(b.txt.SetFont, b.txt, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "")
+	b.txt:SetText(label); b.txt:SetTextColor(0.96, 0.77, 0.09)
+	b:SetScript("OnClick", function() strip.offset = (strip.offset or 0) + delta; strip.sig = nil end)
+	strip.arrows[key] = b
+	return b
+end
+-- Which tabs fit: widths = natural tab widths, avail = the window width. All fit -> offset 0 and no arrows. Otherwise two arrows take
+-- ARROWS px and the window of tabs starts at `offset` (kept in range; moved so `mustShow` is inside when given). Returns first, last, arrows.
+function UI.tabWindow(widths, avail, offset, mustShow)
+	local GAP, ARROWS = 2, 32
+	local total = 0
+	for _, w in ipairs(widths) do total = total + w + GAP end
+	if total - GAP <= avail or #widths <= 1 then return 1, #widths, false end
+	local room = max(40, avail - ARROWS)
+	local function span(first)
+		local used, last = 0, first - 1
+		for i = first, #widths do
+			if used + widths[i] > room and last >= first then break end
+			used = used + widths[i] + GAP; last = i
+		end
+		return last
+	end
+	local first = max(1, min(#widths, (offset or 0) + 1))
+	if mustShow then
+		if mustShow < first then first = mustShow end
+		while span(first) < mustShow and first < mustShow do first = first + 1 end
+	end
+	while first > 1 and span(first - 1) == #widths do first = first - 1 end      -- no empty space at the end
+	return first, span(first), true
+end
 local function refreshStacks()
 	S.strips = S.strips or {}
 	local used = {}
@@ -1221,30 +1257,48 @@ local function refreshStacks()
 		if act and act.data then
 			used[host] = true
 			local strip = S.strips[host]
-			if not strip then strip = CreateFrame("Frame", nil, UIParent); strip.tabs = {}; strip:SetFrameStrata("MEDIUM"); S.strips[host] = strip end
-			local sig = act.id
+			if not strip then strip = CreateFrame("Frame", nil, UIParent); strip.tabs = {}; strip.arrows = {}; strip.offset = 0; strip:SetFrameStrata("MEDIUM"); S.strips[host] = strip end
+			local avail = (act.data.w or 300)
+			local sig = act.id .. "#" .. avail
 			for _, id in ipairs(st.ids) do sig = sig .. "|" .. id .. (S.panels[id] and S.panels[id].data and shortTitle(S.panels[id]) or "") end
 			if strip.sig ~= sig then
 				strip.sig = sig
 				strip:ClearAllPoints(); strip:SetPoint("BOTTOMLEFT", act.frame, "TOPLEFT", 0, 1)
-				local x, n = 0, 0
+				local list, widths, actIdx = {}, {}, nil
 				for _, id in ipairs(st.ids) do
 					local Q = S.panels[id]
 					if Q and Q.data and not Q.removed then
-						n = n + 1
-						local b = tabButton(strip, n)
-						b.pid = id
-						local label = shortTitle(Q)
-						b.txt:SetText(label)
-						local w = max(40, #label * 6 + 12)
-						b:ClearAllPoints(); b:SetPoint("BOTTOMLEFT", strip, "BOTTOMLEFT", x, 0); b:SetSize(w, 16)
-						if id == act.id then b.bg:SetColorTexture(0.96, 0.77, 0.09, 0.85); b.txt:SetTextColor(0, 0, 0) else b.bg:SetColorTexture(0, 0, 0, 0.6); b.txt:SetTextColor(0.85, 0.85, 0.85) end
-						b:Show()
-						x = x + w + 2
+						list[#list + 1] = Q
+						widths[#widths + 1] = max(40, #shortTitle(Q) * 6 + 12)
+						if id == act.id then actIdx = #list end
 					end
 				end
+				local first, last, arrows = UI.tabWindow(widths, avail, strip.offset, strip.lastAct ~= act.id and actIdx or nil)
+				strip.lastAct = act.id
+				strip.offset = first - 1
+				local x, n = 0, 0
+				for i = first, last do
+					local Q = list[i]
+					n = n + 1
+					local b = tabButton(strip, n)
+					b.pid = Q.id
+					b.txt:SetText(shortTitle(Q))
+					b:ClearAllPoints(); b:SetPoint("BOTTOMLEFT", strip, "BOTTOMLEFT", x, 0); b:SetSize(widths[i], 16)
+					if Q.id == act.id then b.bg:SetColorTexture(0.96, 0.77, 0.09, 0.85); b.txt:SetTextColor(0, 0, 0) else b.bg:SetColorTexture(0, 0, 0, 0.6); b.txt:SetTextColor(0.85, 0.85, 0.85) end
+					b:Show()
+					x = x + widths[i] + 2
+				end
 				for i = n + 1, #strip.tabs do strip.tabs[i]:Hide() end
-				strip:SetSize(max(1, x), 16)
+				local L, R = arrowButton(strip, "left", "<", -1), arrowButton(strip, "right", ">", 1)
+				if arrows then
+					L:ClearAllPoints(); L:SetPoint("BOTTOMRIGHT", strip, "BOTTOMLEFT", avail - 16, 0); L:SetSize(15, 16)
+					R:ClearAllPoints(); R:SetPoint("BOTTOMRIGHT", strip, "BOTTOMLEFT", avail, 0); R:SetSize(15, 16)
+					L:SetAlpha(first > 1 and 1 or 0.3); R:SetAlpha(last < #list and 1 or 0.3)
+					L:Show(); R:Show()
+				else
+					L:Hide(); R:Hide()
+				end
+				strip:SetSize(max(1, arrows and avail or x), 16)
 			end
 			strip:SetScale(act.frame:GetScale() or 1)
 			strip:SetAlpha(act.alpha or 1)

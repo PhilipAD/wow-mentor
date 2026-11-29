@@ -36,5 +36,18 @@ UI.stackLeave("c")
 check(next(WoWFeedDB.ui.stacks) == nil, "a stack of one dissolves")
 check(UI.stackActive("a") and UI.stackActive("b") and UI.stackActive("c"), "all separate again")
 UI.stackJoin("b", "a"); check(UI.unstackAll() == 1 and next(WoWFeedDB.ui.stacks) == nil, "unstack all")
+-- tabs never run past the window: a window of tabs plus two arrows
+local f, l, arrows = UI.tabWindow({ 60, 70, 50 }, 300, 0)
+check(f == 1 and l == 3 and arrows == false, "all tabs fit: no arrows")
+f, l, arrows = UI.tabWindow({ 70, 80, 50, 50, 50, 90 }, 250, 0)
+check(arrows == true and f == 1 and l == 3, "overflow: the first tabs that fit, got " .. f .. "-" .. l)
+f, l = UI.tabWindow({ 70, 80, 50, 50, 50, 90 }, 250, 0, 6)
+check(l == 6 and f > 1, "the active tab is brought into view, got " .. f .. "-" .. l)
+f, l = UI.tabWindow({ 70, 80, 50, 50, 50, 90 }, 250, 99)
+check(l == 6, "scrolling right stops at the last tab")
+f, l = UI.tabWindow({ 70, 80, 50, 50, 50, 90 }, 250, -5)
+check(f == 1, "scrolling left stops at the first tab")
+local used = 0; for i = f, l do used = used + ({ 70, 80, 50, 50, 50, 90 })[i] + 2 end
+check(used - 2 <= 250 - 32, "visible tabs fit inside the window beside the arrows")
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("stack ok\n")
