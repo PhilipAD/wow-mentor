@@ -862,6 +862,11 @@ def combat_watch(a, C):
     except SystemExit:
         ev_since = None
     while True:
+        if wait_for_local_game():
+            try:
+                ev_since = get_ok(a, "events?limit=1")["last_eid"]      # skip what happened while the other computer was playing
+            except SystemExit:
+                pass
         # live deaths: the addon reports a death within seconds, the log file only minutes later
         try:
             if ev_since is not None:
@@ -932,6 +937,8 @@ def cmd_points(a):
         PT.save_legacy(lpath, st)
     last = None
     while True:
+        if a.watch:
+            wait_for_local_game()
         feed = read_feed(a)
         lines = PT.compose(feed_section(feed, "TALENTS_TRAITS"), feed_section(feed, "PROFESSIONS"), PT.load_legacy(lpath))
         if lines != last:
@@ -1013,6 +1020,11 @@ def cmd_guard(a):
     if state["since"] is None:
         state["since"] = get_ok(a, "events?limit=1")["last_eid"]
     while True:
+        if a.watch and wait_for_local_game():
+            try:
+                state["since"] = get_ok(a, "events?limit=1")["last_eid"]
+            except SystemExit:
+                pass
         try:
             for r in guard_once(a, G, state):
                 print(json.dumps(r), flush=True)
@@ -1153,6 +1165,11 @@ def cmd_context(a):
     print(json.dumps(context_refresh(a, "start")), flush=True)
     last_full = time.time()
     while True:
+        if wait_for_local_game():
+            try:
+                since = get_ok(a, "events?limit=1")["last_eid"]
+            except SystemExit:
+                pass
         try:
             res = get_ok(a, events_route(argparse.Namespace(types=trig, limit=100, wait=None), since))
             since = res.get("next", since)
@@ -1437,6 +1454,26 @@ def flight_warnings(a, text):
         return FA.check_text(text, fp["known"])
     except (SystemExit, Exception):
         return []
+
+
+def local_game_running():
+    """Is WoW running on THIS computer? The watchers act only then, so two Macs never both answer the same event."""
+    if sys.platform != "darwin":
+        return True
+    try:
+        import subprocess
+        return subprocess.run(["pgrep", "-f", "World of Warcraft.app/Contents/MacOS/World of Warcraft"], capture_output=True).returncode == 0
+    except Exception:
+        return True
+
+
+def wait_for_local_game(every=20):
+    """Block while the game is not running here. Returns True if it had to wait (callers then start from a clean state)."""
+    waited = False
+    while not local_game_running():
+        waited = True
+        time.sleep(every)
+    return waited
 
 
 def cmd_verdict(a):
