@@ -2574,8 +2574,19 @@ function UI.partyTargetOf(u)
 	end
 	return nil
 end
+-- yes / no / nil when the game hides the answer (it does for many questions about enemies inside dungeons)
+local function tri(v)
+	if v == nil then return false end
+	if issecretvalue and issecretvalue(v) then return nil end
+	return v and true or false
+end
 local function unitInfo(u)
-	if not truthy(call(UnitExists, u)) or truthy(call(UnitIsDead, u)) or not truthy(call(UnitCanAttack, "player", u)) then return nil end
+	if not truthy(call(UnitExists, u)) or truthy(call(UnitIsDead, u)) then return nil end
+	local can = tri(call(UnitCanAttack, "player", u))
+	if can == false then return nil end
+	if can == nil then                                         -- hidden: an enemy nameplate that is not a friend is taken as attackable
+		if u:sub(1, 9) ~= "nameplate" or tri(call(UnitIsFriend, "player", u)) ~= false then return nil end
+	end
 	local okN, nm = pcall(UnitName, u)
 	local okC, _, classFile = pcall(UnitClass, u)
 	local okK, kind = pcall(UnitClassification, u)
@@ -2631,7 +2642,10 @@ function UI.comboThreats()
 		byKey[k] = info; info.key = k
 		-- in a group the game hides who a mob is attacking, so every enemy nameplate that is in combat belongs to the fight
 		local inFight = info.onMe or info.onPet or info.onParty or by or (grouped and u:sub(1, 9) == "nameplate" and not info.player)
-		if inFight and truthy(call(UnitAffectingCombat, u)) then
+		-- is it fighting? When the game hides that, a mob that has a target is fighting; when that is hidden too, it is counted.
+		local fighting = tri(call(UnitAffectingCombat, u))
+		if fighting == nil then fighting = tri(call(UnitExists, u .. "target")); if fighting == nil then fighting = true end end
+		if inFight and fighting then
 			info.partyOn = by
 			if #out < 16 then out[#out + 1] = info end
 		elseif info.player or info.playerPet then
@@ -3476,6 +3490,23 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "me" then DB.hideMe = not DB.hideMe; pcall(refreshBuiltin); say(DB.hideMe and "character panel hidden" or "character panel shown")
 	elseif cmd == "inbox" then DB.hideInbox = not DB.hideInbox; pcall(refreshBuiltin); say(DB.hideInbox and "coach inbox hidden" or "coach inbox shown")
 	elseif cmd == "icons" then local m = arg:lower(); DB.noIcons = (m == "off") and true or nil; iconCache, iconCacheN = {}, 0; for _, P in pairs(S.panels) do if P.data then P.dirty = true end end; say("spell icons in text " .. (DB.noIcons and "off" or "on"))
+	elseif cmd == "combo" and arg:lower() == "diag" then
+		-- what the game lets the addon see about each enemy nameplate right now (yes / no / hidden)
+		local function w(v) local r = tri(v); return (r == nil) and "hidden" or (r and "yes" or "no") end
+		local n, shown = 0, 0
+		for i = 1, 40 do
+			local u = "nameplate" .. i
+			if truthy(call(UnitExists, u)) then
+				n = n + 1
+				if shown < 6 then
+					shown = shown + 1
+					local okn, nm = pcall(UnitName, u)
+					say(("%s name=%s attackable=%s friend=%s combat=%s hasTarget=%s onMe=%s id=%s"):format(u, (okn and plainStr(nm)) or "hidden", w(call(UnitCanAttack, "player", u)), w(call(UnitIsFriend, "player", u)),
+						w(call(UnitAffectingCombat, u)), w(call(UnitExists, u .. "target")), w(call(UnitIsUnit, u .. "target", "player")), plainStr((call(UnitGUID, u))) and "readable" or "hidden"))
+				end
+			end
+		end
+		say(("nameplates: %d, listed by the combo window: %d, party: %s"):format(n, #UI.comboThreats(), w(call(UnitExists, "party1"))))
 	elseif cmd == "combo" then local m = arg:lower(); DB.hideCombo = (m == "off") and true or nil; pcall(UI.refreshBuiltin); say("combo window " .. (DB.hideCombo and "off" or "on"))
 	elseif cmd == "mouse" then UI.mouseTest(arg:lower() ~= "off")
 	elseif cmd == "pinned" then DB.glPinned = (arg:lower() == "on") and true or nil; pcall(UI.guidelimeInline); say("Guidelime pinned block " .. (DB.glPinned and "left as you set it in Guidelime" or "off: every step is in the one list, in order") .. ". Type /reload")
