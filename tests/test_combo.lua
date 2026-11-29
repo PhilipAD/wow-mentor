@@ -157,6 +157,9 @@ do
 	check(slotOf[3] == 1 and slotOf[17] == 2 and slotOf[25] == 5 and rows[5].name == "C", "a newcomer mid-fight takes the row where its button waits (25 -> row 5): " .. tostring(slotOf[25]))
 	rows = UI.boardAssign(slotOf, { [3] = { name = "A" }, [17] = { name = "B" }, [25] = { name = "C" }, [5] = { name = "D" } }, false)
 	check(slotOf[5] ~= 5 and slotOf[5] == 3, "its waiting row is taken: the first free row instead: " .. tostring(slotOf[5]))
+	local s3 = {}
+	UI.boardAssign(s3, { [9] = { name = "P" } }, false, { [9] = 0 })
+	check(s3[9] == 1, "a button parked away: the enemy still gets the first free row (shown, not clickable): " .. tostring(s3[9]))
 	local s2 = {}
 	UI.boardAssign(s2, { [8] = { name = "N" } }, false, { [8] = 4 })
 	check(s2[8] == 4, "the waiting row is wherever its button was last put: " .. tostring(s2[8]))

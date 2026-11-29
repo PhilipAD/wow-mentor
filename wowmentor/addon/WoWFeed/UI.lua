@@ -3256,7 +3256,7 @@ end
 -- Between fights each button is moved onto the row of its enemy, and the spare ones are spread over the free rows, so an enemy
 -- that appears mid-fight usually lands on a row whose button is already waiting. The pictures and spell icons are plain
 -- drawings laid over the rows and can change any time.
-local BOARD_ROWS, BOARD_H, BOARD_W = 10, 28, 150
+local BOARD_ROWS, BOARD_H, BOARD_W = 5, 28, 150
 -- the place inside the combo window where the enemy rows go: remembers where it is and keeps that much room
 render.board = function(P, c, x, w, y)
 	P.boardAt = { x = x, y = y, w = w }
@@ -3267,7 +3267,8 @@ function UI.boardBuild()
 	if not RegisterStateDriver then return nil end
 	local ok, err = pcall(function()
 		local f = CreateFrame("Frame", "WoWFeedEnemies", UIParent)
-		f:SetSize(BOARD_W, BOARD_ROWS * BOARD_H); f:SetFrameStrata("MEDIUM"); f:SetPoint("CENTER", UIParent, "CENTER", 230, -200)
+		-- HIGH: above the combo window it lies on, so the window can never swallow the click
+		f:SetSize(BOARD_W, BOARD_ROWS * BOARD_H); f:SetFrameStrata("HIGH"); f:SetPoint("CENTER", UIParent, "CENTER", 230, -200)
 		f.btn, f.row, f.slotOf = {}, {}, {}
 		for i = 1, 40 do
 			local b = CreateFrame("Button", nil, f, "SecureActionButtonTemplate")
@@ -3311,10 +3312,11 @@ function UI.boardAssign(slotOf, enemies, canMove, homeOf)
 	table.sort(toks)
 	for _, tok in ipairs(toks) do
 		if not slotOf[tok] then
-			local home = (homeOf and homeOf[tok]) or ((tok - 1) % BOARD_ROWS + 1)      -- the row where its button waits
+			local home = (not homeOf) and ((tok - 1) % BOARD_ROWS + 1) or homeOf[tok]   -- the row where its button waits (0: parked away)
+			if home == 0 then home = nil end
 			local r
 			if canMove then for k = 1, BOARD_ROWS do if not used[k] then r = k; break end end     -- between fights: the top free row, the button follows
-			elseif not used[home] then r = home
+			elseif home and not used[home] then r = home
 			else for k = 1, BOARD_ROWS do if not used[k] then r = k; break end end end
 			if r then slotOf[tok] = r; used[r] = tok end
 		end
@@ -3343,16 +3345,33 @@ function UI.boardTick()
 	for i = 1, 40 do homeOf[i] = f.btn[i].slot end
 	local rows = UI.boardAssign(f.slotOf, enemies, not inCombat, homeOf)
 	if not inCombat then
-		-- move each enemy's button onto its row; spread the spare buttons over the rows nobody uses, ready for newcomers
-		local free, fi = {}, 0
-		local taken = {}
+		-- Does the game's own show/hide rule work for nameplate units? An enemy in view whose button stays hidden says no; then
+		-- every button switches to the plain rule "shown while that unit exists".
+		if not S.boardWatch then
+			for i = 1, 40 do
+				local u = "nameplate" .. i
+				if truthy(call(UnitExists, u)) and truthy(call(UnitCanAttack, "player", u)) and not truthy(call(UnitIsDead, u)) and not f.btn[i]:IsShown() then S.boardWatch = true; break end
+			end
+			if S.boardWatch and RegisterUnitWatch and UnregisterStateDriver then
+				for i = 1, 40 do pcall(UnregisterStateDriver, f.btn[i], "visibility"); pcall(RegisterUnitWatch, f.btn[i]) end
+			end
+		end
+		-- Each enemy's button goes onto its row. A unit that is in view but has no row is parked off screen, so it can never lie
+		-- over somebody else's row. Buttons of nameplates not in use wait on the free rows, ready for whoever appears mid-fight.
+		local free, fi, taken = {}, 0, {}
 		for _, r in pairs(f.slotOf) do taken[r] = true end
 		for r = 1, BOARD_ROWS do if not taken[r] then free[#free + 1] = r end end
 		for i = 1, 40 do
 			local r = f.slotOf[i]
-			if not r then fi = fi + 1; r = free[(fi - 1) % max(1, #free) + 1] or ((i - 1) % BOARD_ROWS + 1) end
+			if not r then
+				if truthy(call(UnitExists, "nameplate" .. i)) or #free == 0 then r = 0
+				else fi = fi + 1; r = free[(fi - 1) % #free + 1] end
+			end
 			local b = f.btn[i]
-			if b.slot ~= r then b.slot = r; b:ClearAllPoints(); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(r - 1) * BOARD_H) end
+			if b.slot ~= r then
+				b.slot = r; b:ClearAllPoints()
+				if r == 0 then b:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -4000, 4000) else b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(r - 1) * BOARD_H) end
+			end
 		end
 		local P = S.panels["sys-combo"]
 		local body, at = P and P.body, P and P.boardAt
@@ -3365,7 +3384,9 @@ function UI.boardTick()
 		end
 	end
 	-- how many rows the window has to keep room for
-	local top = 0
+	-- The window keeps the same room for the rows all the time, so it does not jump as enemies come and go: every row in a group,
+	-- two when alone (more only when more are used).
+	local top = truthy(call(UnitExists, "party1")) and BOARD_ROWS or 2
 	for _, r in pairs(f.slotOf) do if r > top then top = r end end
 	if top ~= (S.boardMax or 0) then S.boardMax = top; S.comboDue = 0 end
 	local seq = onlyKnown(inst and { "Corruption", "Bane of Agony", "Immolate" } or { "Fear", "Corruption", "Bane of Agony", "Immolate" })
@@ -3400,7 +3421,9 @@ function UI.boardTick()
 			for k = 1, 4 do local ic = row.icons[k]; ic.tex:Hide(); ic.tick:Hide(); ic.fs:SetText("") end
 		end
 	end
-	S.boardDiag = ("rows %d, in combat %s"):format(n, inCombat and "yes" or "no")
+	local shownBtn = 0
+	for i = 1, 40 do if f.btn[i]:IsShown() then shownBtn = shownBtn + 1 end end
+	S.boardDiag = ("rows %d, buttons shown %d, rule %s, in combat %s"):format(n, shownBtn, S.boardWatch and "unit exists" or "hostile and alive", inCombat and "yes" or "no")
 end
 function UI.assistTick()
 	local f = S.assist or UI.assistBuild()
