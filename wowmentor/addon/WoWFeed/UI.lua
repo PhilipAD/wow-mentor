@@ -1518,6 +1518,7 @@ driver:SetScript("OnUpdate", function(_, dt)
 		if S.gear.state ~= before or S.gearTick % 10 == 0 then pcall(UI.refreshBuiltin) end
 	end
 	pcall(UI.gearTick)
+	pcall(UI.comboTick)
 	if S.gear and S.gear.needNames and S.winOpen and S.winOpen.auction then          -- item names arrive a moment after they are asked for
 		S.gearTick = (S.gearTick or 0) + 1
 		if S.gearTick % 10 == 0 then pcall(UI.refreshBuiltin) end
@@ -2436,6 +2437,165 @@ function UI.mouseTest(on)
 	UI.mentorSay(on and "mouse test on for 2 minutes: press the side or top buttons and I will say what WoW receives. /wfui mouse off to stop." or "mouse test off")
 end
 
+---------------------------------------------------------------- combo window (built in the game, instant)
+-- Shows, as spell icons, what to press for the situation in front of him: the target (mob, elite, player by class), how many
+-- enemies are on him or his demon, and what each of them should get (a Fear icon beside the second one, and so on). Out of combat
+-- it reminds him of missing buffs, demon, Healthstone and shards. Display and advice only: nothing is cast or targeted for him.
+local function knows(name)
+	local ok, info = pcall(function() return (C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(name)) or (GetSpellInfo and GetSpellInfo(name)) end)
+	return ok and info ~= nil
+end
+local function unitInfo(u)
+	if not truthy(call(UnitExists, u)) or truthy(call(UnitIsDead, u)) or not truthy(call(UnitCanAttack, "player", u)) then return nil end
+	local okN, nm = pcall(UnitName, u)
+	local okC, _, classFile = pcall(UnitClass, u)
+	local okK, kind = pcall(UnitClassification, u)
+	local okT, ctype = pcall(UnitCreatureType, u)
+	local okG, guid = pcall(UnitGUID, u)
+	local isPlayer = truthy(call(UnitIsPlayer, u))
+	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil,
+		elite = okK and (kind == "elite" or kind == "rareelite" or kind == "worldboss") or false, humanoid = okT and plainStr(ctype) == "Humanoid" or false,
+		guid = (okG and plainStr(guid)) or u,
+		onMe = truthy(call(UnitIsUnit, u .. "target", "player")), onPet = truthy(call(UnitIsUnit, u .. "target", "pet")) }
+end
+-- enemies fighting him or his demon, the current target first
+function UI.comboThreats()
+	local out, seen = {}, {}
+	local t = unitInfo("target")
+	if t then t.isTarget = true; out[1] = t; seen[t.guid] = true end
+	for i = 1, 40 do
+		local u = "nameplate" .. i
+		local info = unitInfo(u)
+		if info and not seen[info.guid] and (info.onMe or info.onPet) and truthy(call(UnitAffectingCombat, u)) then
+			seen[info.guid] = true
+			out[#out + 1] = info
+			if #out >= 6 then break end
+		end
+	end
+	return out
+end
+local PVP_COMBO = {            -- class -> opener order and the one-line reason
+	MAGE = { { "Bane of Agony", "Corruption", "Curse of Tongues", "Fear" }, "DoTs and Fear before Counterspell" },
+	PRIEST = { { "Curse of Tongues", "Corruption", "Bane of Agony", "Fear" }, "Tongues slows heals; DoT through the shield" },
+	WARLOCK = { { "Fear", "Curse of Tongues", "Corruption", "Bane of Agony" }, "Fear first: it is a Fear war" },
+	SHAMAN = { { "Curse of Tongues", "Corruption", "Bane of Agony", "Fear" }, "Tremor Totem breaks Fear: kill it or DoT and kite" },
+	DRUID = { { "Corruption", "Bane of Agony", "Fear", "Drain Life" }, "DoTs tick through forms" },
+	HUNTER = { { "Fear", "Corruption", "Bane of Agony", "Drain Life" }, "Close in: stay inside his dead zone" },
+	ROGUE = { { "Fear", "Corruption", "Bane of Agony", "Curse of Weakness" }, "Fear as he opens, then DoT so he cannot restealth" },
+	WARRIOR = { { "Curse of Weakness", "Fear", "Corruption", "Bane of Agony" }, "Fear before Berserker Rage; DoT while he runs" },
+	PALADIN = { { "Corruption", "Bane of Agony", "Curse of Tongues", "Fear" }, "Fear again after the bubble; it clears your DoTs" },
+}
+local function onlyKnown(list)
+	local out = {}
+	for _, n in ipairs(list) do if knows(n) then out[#out + 1] = n end end
+	return out
+end
+-- the decision table: situation -> title, icon sequence, and the action for every other enemy
+function UI.comboFor(threats, pet)
+	local t = threats[1]
+	if not t then return nil end
+	local n = #threats
+	local res = { others = {} }
+	local cc = (pet == "Succubus" and knows("Seduction")) and "Seduction" or "Fear"
+	if t.player then
+		local c = PVP_COMBO[t.class or ""] or { { "Corruption", "Bane of Agony", "Fear", "Drain Life" }, "DoT, Fear, drain" }
+		res.title = "Player" .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
+		res.seq, res.note = onlyKnown(c[1]), c[2]
+	elseif n >= 4 then
+		res.title = n .. " on you: too many"
+		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Rain of Fire", "Drain Life" }), "Fear one, DoT the rest, back away. Leave if it turns."
+	elseif n == 3 then
+		res.title = "3 enemies"
+		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Bane of Agony", "Rain of Fire" }), "Fear one. Corruption on each. Rain of Fire if they stand together."
+	elseif n == 2 then
+		res.title = "2 enemies"
+		res.seq, res.note = onlyKnown({ "Bane of Agony", "Corruption", cc, "Immolate", "Shadow Bolt" }), "DoT this one, " .. cc .. " the other, demon on this one."
+	elseif t.elite then
+		res.title = "Elite"
+		res.seq, res.note = onlyKnown({ "Amplify Curse", "Bane of Agony", "Curse of Weakness", "Corruption", "Immolate", "Drain Life" }), "Long fight: every DoT, a curse, drain to stay up."
+	else
+		res.title = "One enemy"
+		res.seq, res.note = onlyKnown({ "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }), "Demon in first. Wand to finish."
+	end
+	-- what each other enemy gets: the first one is crowd controlled, the rest get Corruption
+	local ccUsed = false
+	for i = 2, n do
+		local o = threats[i]
+		local act
+		if not ccUsed and not o.player and (cc ~= "Seduction" or o.humanoid) then act, ccUsed = cc, true
+		elseif not ccUsed and o.player and knows("Fear") then act, ccUsed = "Fear", true
+		else act = knows("Corruption") and "Corruption" or nil end
+		res.others[#res.others + 1] = { name = o.name, action = act, onPet = o.onPet and not o.onMe, player = o.player }
+	end
+	return res
+end
+function UI.comboReminders()
+	local out = {}
+	if truthy(call(UnitAffectingCombat, "player")) or truthy(call(UnitIsDeadOrGhost, "player")) or truthy(call(UnitOnTaxi, "player")) then return out end
+	local function buff(name)
+		local found = false
+		pcall(function()
+			if AuraUtil and AuraUtil.FindAuraByName then found = AuraUtil.FindAuraByName(name, "player") ~= nil
+			elseif UnitBuff then for i = 1, 40 do local b = UnitBuff("player", i); if not b then break end; if b == name then found = true end end end
+		end)
+		return found
+	end
+	local armor = knows("Demon Armor") and "Demon Armor" or (knows("Demon Skin") and "Demon Skin" or nil)
+	if armor and not buff(armor) and not buff("Demon Skin") and not buff("Demon Armor") then out[#out + 1] = { spell = armor, text = "Buff: " .. armor } end
+	if not truthy(call(UnitExists, "pet")) and not truthy(call(IsMounted)) and knows("Summon Imp") then out[#out + 1] = { spell = "Imp", text = "Summon your demon" } end
+	local count = (C_Item and C_Item.GetItemCount) or GetItemCount
+	local function have(ids) local nHave = 0; for _, id in ipairs(ids) do local ok, c = pcall(count, id); nHave = nHave + ((ok and plainNum(c)) or 0) end; return nHave end
+	local shards = have({ 6265 })
+	if knows("Create Healthstone") and have({ 5512, 19004, 19005, 5511, 19006, 19007, 5509, 19008, 19009, 5510, 19010, 19011, 9421, 19012, 19013 }) == 0 then
+		out[#out + 1] = { spell = "Healthstone", text = shards > 0 and "Make a Healthstone" or "Healthstone: needs a Soul Shard" }
+	end
+	if shards == 0 and knows("Drain Soul") then out[#out + 1] = { spell = "Drain Soul", text = "No Soul Shard: Drain Soul the next kill" } end
+	return out
+end
+local function petFamily()
+	local ok, fam = pcall(UnitCreatureFamily, "pet")
+	return ok and plainStr(fam) or nil
+end
+local function buildCombo()
+	if DB.hideCombo then return nil end
+	local threats = UI.comboThreats()
+	local combo = UI.comboFor(threats, petFamily())
+	local rem = (not combo) and UI.comboReminders() or {}
+	if not combo and #rem == 0 then return nil end
+	local kids = {}
+	local function add(c) kids[#kids + 1] = c end
+	if combo then
+		local cells = {}
+		for i, name in ipairs(combo.seq) do
+			if i > 6 then break end
+			cells[#cells + 1] = { type = "icon", spell = SPELL_IDS[name], tip = name, iconSize = 30 }
+		end
+		while #cells < 6 do cells[#cells + 1] = { type = "spacer", height = 1 } end
+		add({ type = "row", gap = 4, children = cells })
+		add({ type = "text", size = 11, muted = true, text = combo.note })
+		for _, o in ipairs(combo.others) do
+			add({ type = "icon", spell = o.action and SPELL_IDS[o.action] or nil, texture = (not o.action) and "Ability_DualWield" or nil, iconSize = 20,
+				text = (o.action or "Attack") .. ": " .. o.name .. (o.onPet and " (on your demon)" or "") })
+		end
+	else
+		for _, r in ipairs(rem) do add({ type = "icon", spell = SPELL_IDS[r.spell], iconSize = 22, text = r.text }) end
+	end
+	return { id = "sys-combo", title = combo and combo.title or "Before you pull", anchor = "CENTER", x = 0, y = -170, w = 230, fontSize = 12, bgAlpha = 0.55, accent = "#f5c518", pin = true,
+		visibility = { combat = "show", mouseover = false }, children = kids }
+end
+UI.registerBuiltin({ id = "sys-combo", key = "combo", hide = "hideCombo", build = buildCombo })
+-- redraw when the target changes at once, and a few times a second while anything is engaged (the driver calls comboTick)
+local comboEv = CreateFrame("Frame")
+for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
+comboEv:SetScript("OnEvent", function() S.comboDue = 0 end)
+function UI.comboTick()
+	if DB.hideCombo then return end
+	local t = now()
+	if S.comboDue and t < S.comboDue then return end
+	S.comboDue = t + ((truthy(call(UnitAffectingCombat, "player")) or truthy(call(UnitExists, "target"))) and 0.4 or 2.0)
+	pcall(UI.refreshBuiltin)
+end
+
 ---------------------------------------------------------------- applying a document
 local function applyDoc(doc)
 	local first = S.boot
@@ -2736,6 +2896,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "me" then DB.hideMe = not DB.hideMe; pcall(refreshBuiltin); say(DB.hideMe and "character panel hidden" or "character panel shown")
 	elseif cmd == "inbox" then DB.hideInbox = not DB.hideInbox; pcall(refreshBuiltin); say(DB.hideInbox and "coach inbox hidden" or "coach inbox shown")
 	elseif cmd == "icons" then local m = arg:lower(); DB.noIcons = (m == "off") and true or nil; iconCache, iconCacheN = {}, 0; for _, P in pairs(S.panels) do if P.data then P.dirty = true end end; say("spell icons in text " .. (DB.noIcons and "off" or "on"))
+	elseif cmd == "combo" then local m = arg:lower(); DB.hideCombo = (m == "off") and true or nil; pcall(UI.refreshBuiltin); say("combo window " .. (DB.hideCombo and "off" or "on"))
 	elseif cmd == "mouse" then UI.mouseTest(arg:lower() ~= "off")
 	elseif cmd == "unstack" then say(UI.unstackAll() .. " stacked window group(s) separated")
 	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
@@ -2746,7 +2907,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "reset" then DB.user = {}; for _, P in pairs(S.panels) do if P.data then P.dirty = true; placePanel(P) end end; say("positions, collapsed panels and ticks reset")
 	elseif cmd == "demo" then S.boot = true; pcall(applyDoc, DEMO); say("demo shown; the mentor replaces it on the next update")
 	elseif cmd == "dump" then for _, l in ipairs(stateLines()) do print(l) end
-	else say("/wfui show|hide|toggle|lock|unlock|edit|unstack|mouse|icons on|off|me|inbox|mentortab on|off|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
+	else say("/wfui show|hide|toggle|lock|unlock|edit|unstack|combo on|off|mouse|icons on|off|me|inbox|mentortab on|off|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
 	S.dirtyState = true
 end
 

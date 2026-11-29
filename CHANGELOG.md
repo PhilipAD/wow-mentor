@@ -1,5 +1,7 @@
 # Changelog
 
+- Combo window (built in the game, instant): spell icons for the situation in front of the player (one mob, elite, 2, 3, 4 or more, a player by class), an action icon beside every other enemy on him or his demon (Fear or Seduction on one, Corruption on the rest), and out of combat reminders for buff, demon, Healthstone and Soul Shard. `/wfui combo off` hides it.
+
 - `wowui insights`: findings measured from the player's own stored fights (fights.jsonl keeps every fight with its numbers): kills per minute and death rate by pull size, damage per mana and per second of casting by spell, demon comparison, curses, Fear, the mobs that hurt most, mana. Each finding carries its count and is marked early below 15 fights a side. The combat watcher recomputes after every fight and shows the top three on the Fights panel.
 - `wowui kit`: spells not trained, demon grimoires not bought, spells never used; runs by itself at every new level and tells the coach.
 

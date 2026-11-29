@@ -1,0 +1,55 @@
+-- Combo window: the right icon sequence for each situation, an action beside every other enemy, reminders out of combat.
+package.path = "tests/?.lua;" .. package.path
+local W = require("wowstub")
+W.install()
+dofile("wowmentor/addon/WoWFeed/JSON.lua")
+WoWFeed_API = { push = function() end, coords = function() return 50, 50 end }
+dofile("wowmentor/addon/WoWFeed/UI.lua")
+local UI = WoWFeedUI
+local S = UI.state
+local fails = 0
+local function check(cond, msg) if not cond then fails = fails + 1; io.stderr:write("FAIL: " .. msg .. "\n") end end
+W.slots["WFSlot000"] = { rev = 5, json = '{"v":1,"rev":5,"panels":[]}' }
+W.meta = 5
+for _, f in ipairs(W.frames) do if f.events.PLAYER_LOGIN and f.scripts.OnEvent then f.scripts.OnEvent(f, "PLAYER_LOGIN") end end
+W.runTimers()
+local KNOWN = { ["Bane of Agony"] = 1, Corruption = 1, Immolate = 1, ["Shadow Bolt"] = 1, Fear = 1, ["Curse of Weakness"] = 1, ["Curse of Tongues"] = 1, ["Amplify Curse"] = 1,
+	["Drain Life"] = 1, ["Rain of Fire"] = 1, ["Demon Armor"] = 1, ["Summon Imp"] = 1, ["Create Healthstone"] = 1, ["Drain Soul"] = 1 }
+C_Spell.GetSpellInfo = function(name) return KNOWN[name] and { name = name } or nil end
+local function seq(r) return table.concat(r.seq, ">") end
+local mob = { name = "Gnoll", guid = "a" }
+local r = UI.comboFor({ mob }, "Imp")
+check(r.title == "One enemy" and seq(r) == "Bane of Agony>Corruption>Immolate>Shadow Bolt", "one mob: " .. seq(r))
+r = UI.comboFor({ { name = "Ogre", elite = true, guid = "e" } }, "Imp")
+check(r.title == "Elite" and seq(r):find("^Amplify Curse>Bane of Agony>Curse of Weakness"), "elite opens with Amplify Curse, Bane, a curse: " .. seq(r))
+r = UI.comboFor({ mob, { name = "Gnoll Two", guid = "b", onMe = true } }, "Imp")
+check(r.title == "2 enemies" and r.others[1].action == "Fear" and r.others[1].name == "Gnoll Two", "two: Fear on the second")
+r = UI.comboFor({ mob, { name = "B", guid = "b" }, { name = "C", guid = "c", onPet = true } }, "Imp")
+check(r.title == "3 enemies" and r.others[1].action == "Fear" and r.others[2].action == "Corruption" and r.others[2].onPet, "three: one Fear, Corruption on the rest")
+r = UI.comboFor({ mob, { name = "B", guid = "b" }, { name = "C", guid = "c" }, { name = "D", guid = "d" } }, "Imp")
+check(r.title:find("too many", 1, true), "four: says too many")
+r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
+check(r.title == "Player" and seq(r) == "Bane of Agony>Corruption>Curse of Tongues>Fear" and r.note:find("Counterspell", 1, true), "mage: " .. seq(r))
+r = UI.comboFor({ { name = "Tax", player = true, class = "ROGUE", guid = "q" } }, "Imp")
+check(r.seq[1] == "Fear", "rogue: Fear first")
+KNOWN.Seduction = 1
+r = UI.comboFor({ mob, { name = "Bandit", guid = "h", humanoid = true }, { name = "Wolf", guid = "w" } }, "Succubus")
+check(r.others[1].action == "Seduction" and r.others[2].action == "Corruption", "Succubus with Seduction: seduce the humanoid")
+r = UI.comboFor({ mob, { name = "Wolf", guid = "w" } }, "Succubus")
+check(r.others[1].action ~= "Seduction", "Seduction is never suggested on a beast")
+KNOWN["Curse of Tongues"] = nil
+r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
+check(not seq(r):find("Tongues", 1, true), "a spell he does not know is left out")
+check(UI.comboFor({}, "Imp") == nil, "nothing engaged: no combo")
+-- reminders out of combat
+GetItemCount = function() return 0 end
+C_Item = C_Item or {}; C_Item.GetItemCount = GetItemCount
+local rem = UI.comboReminders()
+local txt = ""
+for _, x in ipairs(rem) do txt = txt .. x.text .. "|" end
+check(txt:find("Buff: Demon Armor", 1, true) and txt:find("Summon your demon", 1, true) and txt:find("Healthstone: needs a Soul Shard", 1, true) and txt:find("No Soul Shard", 1, true), "reminders: " .. txt)
+for i = 1, 30 do W.advance(0.1); W.runDriver(0.1) end
+local P = S.panels["sys-combo"]
+check(P and P.data and P.data.title == "Before you pull" and #S.errors == 0, "reminder panel shows out of combat: " .. table.concat(S.errors, " | "))
+if fails > 0 then error(fails .. " failure(s)", 0) end
+io.write("combo ok\n")
