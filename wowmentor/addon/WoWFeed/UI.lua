@@ -3268,7 +3268,7 @@ render.board = function(P, c, x, w, y)
 	return (c.rows or 0) * BOARD_H
 end
 function UI.boardBuild()
-	if S.board or DB.hideCombo or DB.noBoard or truthy(call(InCombatLockdown)) then return S.board end
+	if S.board or DB.hideCombo or not DB.partyRows or truthy(call(InCombatLockdown)) then return S.board end
 	if not RegisterStateDriver or not truthy(call(UnitExists, "party1")) then return nil end      -- made the first time he is in a party
 	local ok, err = pcall(function()
 		local f = CreateFrame("Frame", "WoWFeedEnemies", UIParent)
@@ -3493,7 +3493,14 @@ function UI.comboTick()
 	if S.comboDue and t < S.comboDue then return end
 	S.comboDue = t + ((truthy(call(UnitAffectingCombat, "player")) or truthy(call(UnitExists, "target"))) and 0.25 or 2.0)
 	pcall(UI.refreshBuiltin)
-	do local okb, eb = pcall(UI.boardTick); if not okb then S.boardErr = tostring(eb):sub(1, 140) end end
+	-- Layout he asked to keep (29 Nov): the click-to-target faces of what each party member is attacking sit OUTSIDE the window as
+	-- a strip; INSIDE are all the enemies in the fight, one row each, no duplicates, with their ticks and timers. The party rows
+	-- inside the window (UI.boardTick) are switched off; /wfui partyrows on brings them back.
+	if DB.partyRows then
+		do local okb, eb = pcall(UI.boardTick); if not okb then S.boardErr = tostring(eb):sub(1, 140) end end
+	else
+		pcall(UI.assistTick)
+	end
 	if truthy(call(UnitAffectingCombat, "player")) and truthy(call(UnitExists, "party1")) and t - (S.comboDiagAt or 0) > 4 then
 		S.comboDiagAt = t
 		local okd, line = pcall(UI.comboDiag)
@@ -3837,6 +3844,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "hp" then
 		local d = S.hpDiag
 		say(("health reactions: curves made %d, applied %d times, failed %d%s"):format(d.made, d.applied, d.failed, d.err and (", last problem: " .. d.err) or ", no problems"))
+	elseif cmd == "partyrows" then DB.partyRows = (arg:lower() == "on") and true or nil; say("party rows inside the combo window " .. (DB.partyRows and "on" or "off") .. ". Type /reload out of combat")
 	elseif cmd == "unstack" then say(UI.unstackAll() .. " stacked window group(s) separated")
 	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
