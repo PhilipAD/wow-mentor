@@ -962,7 +962,11 @@ render.icon = function(P, c, x, w, y)
 		if okp then tex:SetTexCoord(0, 1, 0, 1) end
 	end
 	if c.dim then tex:SetAlpha(0.35); if tex.SetDesaturated then tex:SetDesaturated(true) end end
-	if c.badge then                                            -- a short mark on the icon itself: seconds left, or a tick
+	if c.tick then                                             -- done: a green tick in the corner
+		local tk = nextTex(P, "OVERLAY"); tk:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+		tk:SetSize(floor(size * 0.6), floor(size * 0.6)); tk:SetPoint("BOTTOMRIGHT", tex, "BOTTOMRIGHT", 4, -4)
+	end
+	if c.badge then                                            -- a short mark on the icon itself: seconds left
 		local bf = nextFS(P); pcall(bf.SetFont, bf, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", max(9, floor(size * 0.48)), "OUTLINE")
 		bf:SetWordWrap(false); bf:SetJustifyH("CENTER"); bf:SetJustifyV("MIDDLE"); bf:SetTextColor(hex(c.badgeColor or "#ffffff"))
 		bf:SetPoint("CENTER", tex, "CENTER", 0, 0); bf:SetText(tostring(c.badge))
@@ -2511,7 +2515,7 @@ local function unitInfo(u)
 	local isPet = (not isPlayer) and truthy(call(UnitPlayerControlled, u))
 	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil,
 		elite = okK and (kind == "elite" or kind == "rareelite" or kind == "worldboss") or false, humanoid = okT and plainStr(ctype) == "Humanoid" or false,
-		guid = (okG and plainStr(guid)) or u, level = plainNum(call(UnitLevel, u)), playerPet = isPet or nil,
+		realGuid = okG and plainStr(guid) or nil, guid = (okG and plainStr(guid)) or ("n:" .. ((okN and plainStr(nm)) or u)), level = plainNum(call(UnitLevel, u)), playerPet = isPet or nil,
 		casting = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u))), onParty = UI.partyTargetOf(u),
 		onMe = truthy(call(UnitIsUnit, u .. "target", "player")), onPet = truthy(call(UnitIsUnit, u .. "target", "pet")) }
 end
@@ -2520,17 +2524,39 @@ end
 function UI.comboThreats()
 	local out, seen = {}, {}
 	local t = unitInfo("target")
-	if t then t.isTarget = true; out[1] = t; seen[t.guid] = true end
+	if t then t.isTarget = true; out[1] = t; if t.realGuid then seen[t.realGuid] = true end end
 	local idle = {}
+	-- The same enemy is reachable through several units (his nameplate, a party member's target, the target's target). Inside
+	-- dungeons the game hides ids and names, so identity comes from the nameplate frame the unit resolves to: one frame, one enemy.
+	-- A unit that cannot be identified at all (no id, no nameplate) is not listed, because it would repeat an enemy already shown.
+	local byKey = {}
+	local function keyOf(info)
+		if info.realGuid then return info.realGuid end
+		local plate
+		pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(info.unit) end)
+		if plate ~= nil and not (issecretvalue and issecretvalue(plate)) then return plate end
+		return nil
+	end
+	if t then local k = keyOf(t); t.key = k; if k then byKey[k] = t end end
 	local function look(u, by)                                  -- by: the party member who is attacking this unit
 		local info = unitInfo(u)
-		if not info or seen[info.guid] then return end
+		if not info then return end
+		local k = keyOf(info)
+		if not k then
+			if t and truthy(call(UnitIsUnit, u, "target")) and by then t.partyOn = t.partyOn or by end
+			return
+		end
+		local known = byKey[k]
+		if known then
+			if by and not known.partyOn then known.partyOn = by end
+			return
+		end
+		byKey[k] = info; info.key = k
 		if (info.onMe or info.onPet or info.onParty or by) and truthy(call(UnitAffectingCombat, u)) then
-			seen[info.guid] = true
 			info.partyOn = by
-			if #out < 8 then out[#out + 1] = info end
+			if #out < 16 then out[#out + 1] = info end
 		elseif info.player or info.playerPet then
-			seen[info.guid] = true; info.idle = true
+			info.idle = true
 			idle[#idle + 1] = info
 		end
 	end
@@ -2547,7 +2573,7 @@ function UI.comboThreats()
 		local u = "nameplate" .. i
 		if truthy(call(UnitExists, u)) and truthy(call(UnitIsPlayer, u)) and truthy(call(UnitIsFriend, "player", u)) then look(u .. "target") end
 	end
-	for _, info in ipairs(idle) do if #out < 11 then out[#out + 1] = info end end
+	for _, info in ipairs(idle) do if #out < 20 then out[#out + 1] = info end end
 	return out
 end
 -- what the PvP addon (Warlords Forever) has on record for this player: how often he killed you and you him
@@ -2766,8 +2792,38 @@ function UI.comboFor(threats, pet, me)
 		return { title = "Enemy pet in view", seq = onlyKnown({ "Fear", "Corruption", "Bane of Agony" }), note = pets[1].name .. " belongs to an enemy player. Its owner is close: look around.",
 			others = {}, players = {}, pets = pets }
 	end
-	local n = #threats
-	local res = { others = {}, players = {} }
+	-- In a group the pack belongs to the tank: only the target and what is on him or his demon decide the row, and the rest is
+	-- listed after those. Enemies with the same name fold into one row with a count, and the list stops at a few rows.
+	local grouped = (tonumber(me.group) or 0) > 0
+	do
+		local mine, theirs = { t }, {}
+		for i = 2, #threats do
+			local o = threats[i]
+			if o.onMe or o.onPet or not grouped then mine[#mine + 1] = o else theirs[#theirs + 1] = o end
+		end
+		table.sort(theirs, function(a, b) return (a.casting and 1 or 0) > (b.casting and 1 or 0) end)
+		local folded, byName, extra = { t }, {}, 0
+		local function fold(list, counts)
+			for i = (list == mine) and 2 or 1, #list do
+				local o = list[i]
+				local first = (not o.player) and byName[o.name]
+				if first then first.count = (first.count or 1) + 1; first.casting = first.casting or o.casting
+				else
+					if not o.player then byName[o.name] = o end
+					o.counts = counts
+					folded[#folded + 1] = o
+				end
+			end
+		end
+		fold(mine, true); byName = {}; fold(theirs, false)       -- one on him never hides inside the tank's pack
+		local cap = grouped and 4 or 6
+		threats = {}
+		for i, o in ipairs(folded) do if i <= cap or o.player then threats[#threats + 1] = o else extra = extra + (o.count or 1) end end
+		me.more = extra
+	end
+	local n = 1
+	for i = 2, #threats do if threats[i].counts then n = n + (threats[i].count or 1) end end
+	local res = { others = {}, players = {}, more = me.more, grouped = grouped }
 	local cc = (pet == "Succubus" and knows("Seduction")) and "Seduction" or "Fear"
 	local players = 0
 	for _, x in ipairs(threats) do if x.player then players = players + 1 end end
@@ -2821,6 +2877,12 @@ function UI.comboFor(threats, pet, me)
 		for _, nm in ipairs(res.seq) do if nm ~= "Fear" and nm ~= "Seduction" then kept[#kept + 1] = nm end end
 		res.seq = kept
 	end
+	if me.instance then
+		local kept = {}
+		for _, nm in ipairs(res.seq) do if nm ~= "Fear" then kept[#kept + 1] = nm end end
+		res.seq = kept
+		if n >= 2 then res.note = "Something is on you: stop casting on it and run to the tank. No Fear in a dungeon." end
+	end
 	if not quiet then                                          -- the row keeps its order; each icon shows whether it is up, cooling down or next
 		local st = UI.comboStates(res.seq, t.guid)
 		local open = false
@@ -2833,8 +2895,8 @@ function UI.comboFor(threats, pet, me)
 	end
 	if not t.player and me.shards == 0 and knows("Drain Soul") then res.seq[#res.seq + 1] = "Drain Soul"; res.note = res.note .. " Last hit with Drain Soul: you have no shard." end
 	-- what each other enemy gets: the first one is crowd controlled, the rest get Corruption
-	local ccUsed = false
-	for i = 2, n do
+	local ccUsed = me.instance and true or false                -- no Fear in a dungeon: a feared mob runs into the next pack
+	for i = 2, #threats do
 		local o = threats[i]
 		local act
 		if not ccUsed and not o.player and (cc ~= "Seduction" or o.humanoid) then act, ccUsed = cc, true
@@ -2847,7 +2909,7 @@ function UI.comboFor(threats, pet, me)
 		for _, x in ipairs(ost) do if x.state == "next" then x.state = "ready" end end      -- only the main row says what to press next
 		o.action, o.seq, o.states = act, oseq, ost
 		if not o.player then
-			res.others[#res.others + 1] = { name = o.name, action = act, seq = oseq, states = ost, unit = o.unit, onPet = o.onPet and not o.onMe, player = o.player,
+			res.others[#res.others + 1] = { name = o.name .. ((o.count or 1) > 1 and (" x" .. o.count) or ""), action = act, seq = oseq, states = ost, unit = o.unit, onMe = o.onMe, onPet = o.onPet and not o.onMe, player = o.player,
 				onParty = (not o.onMe and not o.onPet) and o.onParty or nil, partyOn = (not o.onMe and not o.onPet and not o.onParty) and o.partyOn or nil, casting = o.casting }
 		end
 	end
@@ -2896,7 +2958,9 @@ local function buildCombo()
 	pcall(function() shards = plainNum(((C_Item and C_Item.GetItemCount) or GetItemCount)(6265)) end)
 	local group = 0
 	pcall(function() if IsInGroup and IsInGroup() then group = max(0, (plainNum(GetNumGroupMembers()) or 1) - 1) end end)
-	local combo = UI.comboFor(threats, petFamily(), { level = plainNum(call(UnitLevel, "player")), shards = shards, group = group })
+	local inst = false
+	pcall(function() local a, kind = IsInInstance(); inst = (a == true or a == 1) and (kind == "party" or kind == "raid") end)
+	local combo = UI.comboFor(threats, petFamily(), { level = plainNum(call(UnitLevel, "player")), shards = shards, group = group, instance = inst })
 	local rem = (not combo) and UI.comboReminders() or {}
 	if not combo and #rem == 0 then return nil end
 	local kids = {}
@@ -2908,8 +2972,8 @@ local function buildCombo()
 		local function cellFor(name, st, size)
 			st = st or {}
 			local cell = { type = "icon", spell = SPELL_IDS[name], tip = name, iconSize = size }
-			if st.state == "up" then cell.dim = true; cell.badge = (st.est and "~" or "") .. tostring(floor(st.left + 0.5)); cell.badgeColor = "#5fd35f"; cell.tip = name .. ": on the target, do not recast"
-			elseif st.state == "cd" then cell.dim = true; cell.badge = (st.left >= 60) and (tostring(floor(st.left / 60 + 0.5)) .. "m") or tostring(floor(st.left + 0.5)); cell.badgeColor = "#ff5a36"; cell.tip = name .. ": on cooldown"
+			if st.state == "up" then cell.dim = true; cell.tick = true; cell.badge = (st.est and "~" or "") .. tostring(floor(st.left + 0.5)); cell.badgeColor = "#5fd35f"; cell.tip = name .. ": on the target, do not recast"
+			elseif st.state == "cd" then cell.dim = true; cell.tick = true; cell.badge = (st.left >= 60) and (tostring(floor(st.left / 60 + 0.5)) .. "m") or tostring(floor(st.left + 0.5)); cell.badgeColor = "#ff5a36"; cell.tip = name .. ": on cooldown"
 			elseif st.state == "casting" then cell.glow = "#ffffff"; cell.tip = name .. ": casting now"
 			elseif st.state == "next" then cell.glow = "#f5c518"; cell.tip = name .. ": press this next" end
 			return cell
@@ -2928,7 +2992,7 @@ local function buildCombo()
 		end
 		while #cells < 7 do cells[#cells + 1] = { type = "spacer", height = 1 } end
 		add({ type = "row", gap = 4, children = cells })
-		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] press next   [c=#5fd35f]green[/c] seconds left   [c=#ff5a36]red[/c] cooldown" }) end
+		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] next  [c=#5fd35f]green[/c] on him  [c=#ff5a36]red[/c] cooldown" }) end
 		if combo.predict then add({ type = "text", size = 10, muted = true, text = combo.predict.sure and ("About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. combo.predict.len .. " fight") or ("Length not known yet for this one (" .. combo.predict.from .. " " .. combo.predict.secs .. " sec)") }) end
 		add({ type = "text", size = 11, muted = true, text = combo.note })
 		-- every other enemy: picture, his own icons, then one line saying who he is and what he is doing
@@ -2940,7 +3004,7 @@ local function buildCombo()
 			add({ type = "text", size = 10, text = label })
 		end
 		for _, o in ipairs(combo.others) do
-			enemyRow(o, o.name .. (o.onPet and ", on your demon" or "") .. (o.onParty and (", on " .. o.onParty) or "") .. (o.partyOn and (", " .. o.partyOn .. " is on it") or "") .. (o.casting and (", casting " .. o.casting) or ""))
+			enemyRow(o, o.name .. (o.onMe and ", [c=#ff5a36]on you[/c]" or "") .. (o.onPet and ", on your demon" or "") .. (o.onParty and (", on " .. o.onParty) or "") .. (o.partyOn and (", " .. o.partyOn .. " is on it") or "") .. (o.casting and (", casting " .. o.casting) or ""))
 		end
 		for _, o in ipairs(combo.players or {}) do
 			local bits = { o.name }
@@ -2954,6 +3018,7 @@ local function buildCombo()
 			local col = (o.onMe or o.onPet or o.onParty) and "#ff5a36" or (o.idle and "#c8c8c8" or "#f5c518")
 			enemyRow(o, "[c=" .. col .. "]" .. table.concat(bits, ", ") .. "[/c]")
 		end
+		if (combo.more or 0) > 0 then add({ type = "text", size = 10, muted = true, text = "and " .. combo.more .. " more in the fight" }) end
 		if combo.pets and #combo.pets > 0 and #(combo.players or {}) == 0 then
 			add({ type = "icon", texture = "Ability_Hunter_BeastCall", iconSize = 20, targets = { combo.pets[1].name }, text = "[c=#f5c518]Enemy pet: " .. combo.pets[1].name .. "[/c]" })
 		end
@@ -2982,7 +3047,8 @@ comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 			elseif e == "UNIT_SPELLCAST_STOP" then S.myCasting = nil
 			elseif nm then
 				S.myCasting = nil
-				UI.comboCast(nm, plainStr((call(UnitGUID, "target"))))
+				local okn, tn = pcall(UnitName, "target")
+				UI.comboCast(nm, plainStr((call(UnitGUID, "target"))) or ((okn and plainStr(tn)) and ("n:" .. plainStr(tn)) or nil))
 			end
 		end)
 	end

@@ -125,6 +125,22 @@ KNOWN["Curse of Tongues"] = nil
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
 check(not seq(r):find("Tongues", 1, true), "a spell he does not know is left out")
 check(UI.comboFor({}, "Imp") == nil, "nothing engaged: no combo")
+-- in a group the pack is the tank's: only what is on him decides the row, same-named mobs fold, the list is short, no Fear in a dungeon
+do
+	local pack = { { name = "Naga", guid = "g0", isTarget = true, elite = true } }
+	for i = 1, 6 do pack[#pack + 1] = { name = (i <= 4) and "Naga" or "Priestess", guid = "g" .. i, unit = "nameplate" .. i, partyOn = "Tank", elite = true } end
+	local g = UI.comboFor(pack, "Imp", { level = 28, group = 4, instance = true })
+	check(g.title == "Elite" and not g.title:find("too many", 1, true), "six mobs on the tank are not 'too many on you': " .. g.title)
+	check(#g.others == 2 and g.others[1].name == "Naga x4" and g.others[2].name == "Priestess x2", "same-named mobs fold into one row: " .. #g.others .. " " .. tostring(g.others[1] and g.others[1].name))
+	check(not table.concat(g.seq, ">"):find("Fear", 1, true) and g.others[1].seq[1] ~= "Fear", "no Fear in a dungeon")
+	pack[3].onMe = true
+	g = UI.comboFor(pack, "Imp", { level = 28, group = 4, instance = true })
+	check(g.title == "2 enemies" and g.note:find("run to the tank", 1, true) and g.others[1].onMe, "one on him in a dungeon: go to the tank: " .. g.title)
+	local many = { mob }
+	for i = 1, 12 do many[#many + 1] = { name = "Mob" .. i, guid = "m" .. i, onMe = true } end
+	g = UI.comboFor(many, "Imp", { level = 28 })
+	check(#g.others == 5 and g.more == 7, "alone: the list stops at five more rows and counts the rest: " .. #g.others .. " " .. tostring(g.more))
+end
 -- every other enemy has his own small row and a picture; one a party member is hitting says so
 r = UI.comboFor({ mob, { name = "Add", guid = "ad", unit = "nameplate3", onMe = true }, { name = "Tanked", guid = "tk", unit = "party1target", partyOn = "Bob" } }, "Imp", { level = 28 })
 check(r.main and r.main.name == "Gnoll" and #r.others == 2, "main picture and two other rows")
