@@ -971,7 +971,14 @@ end
 do
 	local hf = CreateFrame("Frame")
 	for _, ev in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "PLAYER_TARGET_CHANGED" }) do pcall(hf.RegisterEvent, hf, ev) end
-	hf:SetScript("OnEvent", function(_, ev, unit) if ev == "PLAYER_TARGET_CHANGED" then UI.hpRefresh("target") elseif unit == "target" or unit == "player" then UI.hpRefresh(unit) end end)
+	hf:SetScript("OnEvent", function(_, ev, unit)
+		if ev == "PLAYER_TARGET_CHANGED" then UI.hpRefresh("target") elseif unit == "target" or unit == "player" then UI.hpRefresh(unit) end
+		if S.board and type(unit) == "string" and unit:sub(1, 9) == "nameplate" then
+			for _, row in ipairs(S.board.row) do
+				if row.hpUnit == unit then pcall(function() row.hp:SetMinMaxValues(0, UnitHealthMax(unit)); row.hp:SetValue(UnitHealth(unit)) end) end
+			end
+		end
+	end)
 end
 -- a thin health bar the game fills itself from the hidden number, with a mark at the threshold
 render.hpbar = function(P, c, x, w, y)
@@ -3256,7 +3263,7 @@ end
 -- Between fights each button is moved onto the row of its enemy, and the spare ones are spread over the free rows, so an enemy
 -- that appears mid-fight usually lands on a row whose button is already waiting. The pictures and spell icons are plain
 -- drawings laid over the rows and can change any time.
-local BOARD_ROWS, BOARD_H, BOARD_W = 5, 28, 150
+local BOARD_ROWS, BOARD_H, BOARD_W = 5, 34, 150
 -- the place inside the combo window where the enemy rows go: remembers where it is and keeps that much room
 render.board = function(P, c, x, w, y)
 	P.boardAt = { x = x, y = y, w = w }
@@ -3308,6 +3315,12 @@ function UI.boardBuild()
 			end
 			row.note = draw:CreateFontString(nil, "OVERLAY"); pcall(row.note.SetFont, row.note, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 8, "OUTLINE")
 			row.note:SetPoint("BOTTOMLEFT", row.face, "BOTTOMLEFT", 0, -1); row.note:SetWidth(40); row.note:SetJustifyH("LEFT"); row.note:SetWordWrap(false)
+			-- a thin health bar under the picture and icons, exactly their width. The game fills it from the hidden health number.
+			row.hp = CreateFrame("StatusBar", nil, draw)
+			row.hp:SetPoint("TOPLEFT", draw, "TOPLEFT", 1, y - 27); row.hp:SetSize(131, 4)
+			row.hp:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8"); row.hp:SetStatusBarColor(hex("#c0392b")); row.hp:EnableMouse(false)
+			row.hp.back = row.hp:CreateTexture(nil, "BACKGROUND"); row.hp.back:SetAllPoints(); row.hp.back:SetColorTexture(0, 0, 0, 0.65)
+			row.hp:Hide()
 			f.row[r] = row
 		end
 		S.board = f
@@ -3390,7 +3403,9 @@ function UI.boardTick()
 		local row, info = f.row[r], rows[r]
 		local show = info ~= nil
 		row.bg:SetShown(show); row.edge:SetShown(show); row.face:SetShown(show); row.note:SetShown(show)
+		row.hp:SetShown(show); row.hpUnit = show and info.plate or nil
 		if show then
+			pcall(function() row.hp:SetMinMaxValues(0, UnitHealthMax(info.plate)); row.hp:SetValue(UnitHealth(info.plate)) end)
 			local cls = info.class and CLASS_NAME[info.class]
 			if cls then row.face:SetTexture("Interface\\Icons\\ClassIcon_" .. cls) else pcall(SetPortraitTexture, row.face, info.plate) end
 			local clickable = true
