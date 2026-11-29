@@ -148,6 +148,21 @@ KNOWN["Curse of Tongues"] = nil
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
 check(not seq(r):find("Tongues", 1, true), "a spell he does not know is left out")
 check(UI.comboFor({}, "Imp") == nil, "nothing engaged: no combo")
+-- the enemy board: which row each enemy nameplate gets
+do
+	local slotOf = {}
+	local rows = UI.boardAssign(slotOf, { [3] = { name = "A" }, [17] = { name = "B" } }, true)
+	check(rows[1].name == "A" and rows[2].name == "B", "between fights enemies fill the rows from the top")
+	rows = UI.boardAssign(slotOf, { [3] = { name = "A" }, [17] = { name = "B" }, [25] = { name = "C" } }, false)
+	check(slotOf[3] == 1 and slotOf[17] == 2 and slotOf[25] == 5 and rows[5].name == "C", "a newcomer mid-fight takes the row where its button waits (25 -> row 5): " .. tostring(slotOf[25]))
+	rows = UI.boardAssign(slotOf, { [3] = { name = "A" }, [17] = { name = "B" }, [25] = { name = "C" }, [5] = { name = "D" } }, false)
+	check(slotOf[5] ~= 5 and slotOf[5] == 3, "its waiting row is taken: the first free row instead: " .. tostring(slotOf[5]))
+	local s2 = {}
+	UI.boardAssign(s2, { [8] = { name = "N" } }, false, { [8] = 4 })
+	check(s2[8] == 4, "the waiting row is wherever its button was last put: " .. tostring(s2[8]))
+	rows = UI.boardAssign(slotOf, { [17] = { name = "B" } }, false)
+	check(slotOf[3] == nil and slotOf[17] == 2 and rows[2].name == "B" and rows[1] == nil, "a dead enemy frees its row, the others stay where they are")
+end
 -- in a group the pack is the tank's: only what is on him decides the row, same-named mobs fold, the list is short, no Fear in a dungeon
 do
 	local pack = { { name = "Naga", guid = "g0", isTarget = true, elite = true } }

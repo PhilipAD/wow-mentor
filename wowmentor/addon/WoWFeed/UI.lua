@@ -3191,7 +3191,7 @@ local function buildCombo()
 			add({ type = "row", gap = 4, children = rc })
 			if label and label ~= "" and label ~= "Enemy" then add({ type = "text", size = 10, text = label }) end
 		end
-		for _, o in ipairs(combo.others) do
+		for _, o in ipairs(S.board and {} or combo.others) do      -- with the enemy board up, the other enemies live there (clickable)
 			enemyRow(o, o.name .. (o.onMe and ", [c=#ff5a36]on you[/c]" or "") .. (o.onPet and ", on your demon" or "") .. (o.onParty and (", on " .. o.onParty) or "") .. (o.partyOn and (", " .. o.partyOn .. " is on it") or "") .. (o.casting and (", casting " .. o.casting) or ""))
 		end
 		for _, o in ipairs(combo.players or {}) do
@@ -3247,6 +3247,146 @@ function UI.assistBuild()
 	return S.assist
 end
 -- pictures and names on the strip (allowed any time); its place beside the combo window only between fights
+-- The enemy board: one row per enemy in the fight, each a real click-to-target button that works in combat.
+-- The game forbids aiming, moving or creating such a button during a fight. So one button per nameplate unit ("nameplate1" ...
+-- "nameplate40") is made once and aimed at that unit for good; the game itself shows it only while that unit is an enemy alive.
+-- Between fights each button is moved onto the row of its enemy, and the spare ones are spread over the free rows, so an enemy
+-- that appears mid-fight usually lands on a row whose button is already waiting. The pictures and spell icons are plain
+-- drawings laid over the rows and can change any time.
+local BOARD_ROWS, BOARD_H, BOARD_W = 10, 28, 150
+function UI.boardBuild()
+	if S.board or DB.hideCombo or DB.noBoard or truthy(call(InCombatLockdown)) then return S.board end
+	if not RegisterStateDriver then return nil end
+	local ok, err = pcall(function()
+		local f = CreateFrame("Frame", "WoWFeedEnemies", UIParent)
+		f:SetSize(BOARD_W, BOARD_ROWS * BOARD_H); f:SetFrameStrata("MEDIUM"); f:SetPoint("CENTER", UIParent, "CENTER", 230, -200)
+		f.btn, f.row, f.slotOf = {}, {}, {}
+		for i = 1, 40 do
+			local b = CreateFrame("Button", nil, f, "SecureActionButtonTemplate")
+			b:SetSize(BOARD_W, BOARD_H - 2); b:RegisterForClicks("AnyUp", "AnyDown")
+			b:SetAttribute("type", "target"); b:SetAttribute("unit", "nameplate" .. i)
+			RegisterStateDriver(b, "visibility", "[@nameplate" .. i .. ",harm,nodead] show; hide")
+			b.slot = (i - 1) % BOARD_ROWS + 1
+			b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(b.slot - 1) * BOARD_H)
+			f.btn[i] = b
+		end
+		local draw = CreateFrame("Frame", nil, f); draw:SetAllPoints(); draw:EnableMouse(false)
+		for r = 1, BOARD_ROWS do
+			local row = { icons = {} }
+			local y = -(r - 1) * BOARD_H
+			row.bg = draw:CreateTexture(nil, "BACKGROUND"); row.bg:SetColorTexture(0, 0, 0, 0.5); row.bg:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.bg:SetSize(BOARD_W, BOARD_H - 2)
+			row.edge = draw:CreateTexture(nil, "BORDER"); row.edge:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.edge:SetSize(26, 26)
+			row.face = draw:CreateTexture(nil, "ARTWORK"); row.face:SetPoint("TOPLEFT", draw, "TOPLEFT", 1, y - 1); row.face:SetSize(24, 24)
+			for k = 1, 4 do
+				local ic = {}
+				ic.tex = draw:CreateTexture(nil, "ARTWORK"); ic.tex:SetSize(22, 22); ic.tex:SetPoint("TOPLEFT", draw, "TOPLEFT", 32 + (k - 1) * 26, y - 2); ic.tex:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+				ic.tick = draw:CreateTexture(nil, "OVERLAY"); ic.tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready"); ic.tick:SetSize(13, 13); ic.tick:SetPoint("BOTTOMRIGHT", ic.tex, "BOTTOMRIGHT", 4, -4)
+				ic.fs = draw:CreateFontString(nil, "OVERLAY"); pcall(ic.fs.SetFont, ic.fs, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "OUTLINE"); ic.fs:SetPoint("CENTER", ic.tex, "CENTER", 0, 0)
+				row.icons[k] = ic
+			end
+			row.note = draw:CreateFontString(nil, "OVERLAY"); pcall(row.note.SetFont, row.note, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 8, "OUTLINE")
+			row.note:SetPoint("BOTTOMLEFT", row.face, "BOTTOMLEFT", 0, -1); row.note:SetWidth(40); row.note:SetJustifyH("LEFT"); row.note:SetWordWrap(false)
+			f.row[r] = row
+		end
+		S.board = f
+	end)
+	if not ok then S.boardErr = tostring(err):sub(1, 140) end
+	return S.board
+end
+-- which row each enemy nameplate sits on. Returns { [row] = info }. Pure bookkeeping, so it can be tested.
+function UI.boardAssign(slotOf, enemies, canMove, homeOf)
+	local used, rows = {}, {}
+	for tok in pairs(slotOf) do if not enemies[tok] then slotOf[tok] = nil end end          -- gone: its row is free again
+	for tok, r in pairs(slotOf) do used[r] = tok end
+	local toks = {}
+	for tok in pairs(enemies) do toks[#toks + 1] = tok end
+	table.sort(toks)
+	for _, tok in ipairs(toks) do
+		if not slotOf[tok] then
+			local home = (homeOf and homeOf[tok]) or ((tok - 1) % BOARD_ROWS + 1)      -- the row where its button waits
+			local r
+			if canMove then for k = 1, BOARD_ROWS do if not used[k] then r = k; break end end     -- between fights: the top free row, the button follows
+			elseif not used[home] then r = home
+			else for k = 1, BOARD_ROWS do if not used[k] then r = k; break end end end
+			if r then slotOf[tok] = r; used[r] = tok end
+		end
+	end
+	for tok, r in pairs(slotOf) do rows[r] = enemies[tok] end
+	return rows
+end
+function UI.boardTick()
+	local f = S.board or UI.boardBuild()
+	if not f then return end
+	local inCombat = truthy(call(InCombatLockdown))
+	-- the enemies of this fight that have a nameplate, by nameplate number
+	local enemies, n = {}, 0
+	local okT, threats = pcall(UI.comboThreats)
+	local inst = false
+	pcall(function() local a, kind = IsInInstance(); inst = (a == true or a == 1) and (kind == "party" or kind == "raid") end)
+	for _, info in ipairs(okT and threats or {}) do
+		local unit = info.unit
+		if unit == "target" then                                   -- the target has a nameplate too: find its number
+			for i = 1, 40 do if truthy(call(UnitExists, "nameplate" .. i)) and truthy(call(UnitIsUnit, "nameplate" .. i, "target")) then unit = "nameplate" .. i; break end end
+		end
+		local tok = tonumber(tostring(unit):match("^nameplate(%d+)$"))
+		if tok and not info.playerPet then info.plate = "nameplate" .. tok; enemies[tok] = info; n = n + 1 end
+	end
+	local homeOf = {}
+	for i = 1, 40 do homeOf[i] = f.btn[i].slot end
+	local rows = UI.boardAssign(f.slotOf, enemies, not inCombat, homeOf)
+	if not inCombat then
+		-- move each enemy's button onto its row; spread the spare buttons over the rows nobody uses, ready for newcomers
+		local free, fi = {}, 0
+		local taken = {}
+		for _, r in pairs(f.slotOf) do taken[r] = true end
+		for r = 1, BOARD_ROWS do if not taken[r] then free[#free + 1] = r end end
+		for i = 1, 40 do
+			local r = f.slotOf[i]
+			if not r then fi = fi + 1; r = free[(fi - 1) % max(1, #free) + 1] or ((i - 1) % BOARD_ROWS + 1) end
+			local b = f.btn[i]
+			if b.slot ~= r then b.slot = r; b:ClearAllPoints(); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(r - 1) * BOARD_H) end
+		end
+		local P = S.panels["sys-combo"]
+		local pf = P and P.frame
+		if pf and pf:IsShown() and pf:GetRight() and pf:GetTop() then
+			local sc = (pf:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+			f:ClearAllPoints(); f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pf:GetRight() * sc + 8, pf:GetTop() * sc)
+		end
+	end
+	local seq = onlyKnown(inst and { "Corruption", "Bane of Agony", "Immolate" } or { "Fear", "Corruption", "Bane of Agony", "Immolate" })
+	for r = 1, BOARD_ROWS do
+		local row, info = f.row[r], rows[r]
+		local show = info ~= nil
+		row.bg:SetShown(show); row.edge:SetShown(show); row.face:SetShown(show); row.note:SetShown(show)
+		if show then
+			local cls = info.class and CLASS_NAME[info.class]
+			if cls then row.face:SetTexture("Interface\\Icons\\ClassIcon_" .. cls) else pcall(SetPortraitTexture, row.face, info.plate) end
+			-- can this row be clicked? only when the button waiting on it is this enemy's own
+			local tok = tonumber(info.plate:match("%d+"))
+			local clickable = f.btn[tok] and f.btn[tok].slot == r
+			if info.isTarget then row.edge:SetColorTexture(hex("#f5c518")) elseif info.onMe then row.edge:SetColorTexture(hex("#ff5a36")) else row.edge:SetColorTexture(0, 0, 0, 0.8) end
+			row.face:SetAlpha(clickable and 1 or 0.45)
+			row.note:SetText(info.onMe and "[on you]" or (info.casting and "cast" or ""))
+			local st = UI.comboStates(seq, info.guid, info.plate)
+			for k = 1, 4 do
+				local ic, name = row.icons[k], seq[k]
+				local x = name and st[k]
+				ic.tex:SetShown(name ~= nil)
+				if name then
+					ic.tex:SetTexture(spellTexture(SPELL_IDS[name]) or "Interface\\Icons\\INV_Misc_QuestionMark")
+					local up, cd = x.state == "up", x.state == "cd"
+					ic.tex:SetAlpha((up or cd) and 0.4 or 1); if ic.tex.SetDesaturated then ic.tex:SetDesaturated(up or cd) end
+					ic.tick:SetShown(up or cd)
+					ic.fs:SetText((up or cd) and (((up and x.est) and "~" or "") .. tostring(floor(x.left + 0.5))) or "")
+					ic.fs:SetTextColor(hex(cd and "#ff5a36" or "#5fd35f"))
+				else ic.tick:Hide(); ic.fs:SetText("") end
+			end
+		else
+			for k = 1, 4 do local ic = row.icons[k]; ic.tex:Hide(); ic.tick:Hide(); ic.fs:SetText("") end
+		end
+	end
+	S.boardDiag = ("rows %d, in combat %s"):format(n, inCombat and "yes" or "no")
+end
 function UI.assistTick()
 	local f = S.assist or UI.assistBuild()
 	if not f then return end
@@ -3301,6 +3441,7 @@ function UI.comboTick()
 	S.comboDue = t + ((truthy(call(UnitAffectingCombat, "player")) or truthy(call(UnitExists, "target"))) and 0.25 or 2.0)
 	pcall(UI.refreshBuiltin)
 	pcall(UI.assistTick)
+	do local okb, eb = pcall(UI.boardTick); if not okb then S.boardErr = tostring(eb):sub(1, 140) end end
 	if truthy(call(UnitAffectingCombat, "player")) and truthy(call(UnitExists, "party1")) and t - (S.comboDiagAt or 0) > 4 then
 		S.comboDiagAt = t
 		local okd, line = pcall(UI.comboDiag)
@@ -3561,6 +3702,7 @@ local function stateLines()
 	if S.comboDiagLine then L[#L + 1] = "combo, last group fight: " .. S.comboDiagLine end
 	L[#L + 1] = ("health reactions: curves %d, applied %d, failed %d%s"):format(S.hpDiag.made, S.hpDiag.applied, S.hpDiag.failed, S.hpDiag.err and (" (" .. S.hpDiag.err .. ")") or "")
 	if S.assistErr then L[#L + 1] = "assist strip: " .. S.assistErr end
+	if S.boardErr or S.boardDiag then L[#L + 1] = "enemy board: " .. tostring(S.boardErr or S.boardDiag) end
 	for _, spec in ipairs(BUILTINS) do
 		local bp = S.panels[spec.id]
 		L[#L + 1] = strfmt("builtin %s panel: %s", spec.key == "me" and "character" or spec.key, (bp and bp.data and not bp.removed) and ("on, shown=" .. tostring(bp.shown and true or false)) or "off")
