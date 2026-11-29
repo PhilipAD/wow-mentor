@@ -3270,32 +3270,28 @@ function UI.boardBuild()
 		-- HIGH: above the combo window it lies on, so the window can never swallow the click
 		f:SetSize(BOARD_W, BOARD_ROWS * BOARD_H); f:SetFrameStrata("HIGH"); f:SetPoint("CENTER", UIParent, "CENTER", 230, -200)
 		f.btn, f.row, f.slotOf = {}, {}, {}
-		for i = 1, 40 do
+		-- One button per row, made once and never moved. The game refuses an addon click that targets a nameplate (measured here,
+		-- and Blizzard's stated rule since 2017), so a row cannot be aimed at "the mob drawn on it" as such. What a row's click can
+		-- do: target its enemy BY NAME when the game shows the name (set between fights), and otherwise step to the next enemy
+		-- like Tab (right click: the previous one). The white frame shows where the target landed.
+		local draw = CreateFrame("Frame", nil, f); draw:SetAllPoints(); draw:EnableMouse(false)
+		for r = 1, BOARD_ROWS do
 			local b = CreateFrame("Button", nil, f, "SecureActionButtonTemplate")
-			b:SetSize(BOARD_W, BOARD_H - 2); b:RegisterForClicks("AnyUp", "AnyDown")
-			b:SetAttribute("type", "target"); b:SetAttribute("unit", "nameplate" .. i)
-			-- right click does the same through a macro line, in case this client refuses one of the two ways for nameplate units
-			b:SetAttribute("type2", "macro"); b:SetAttribute("macrotext2", "/target [@nameplate" .. i .. "]")
+			b:SetSize(BOARD_W, BOARD_H - 2); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(r - 1) * BOARD_H); b:RegisterForClicks("AnyUp", "AnyDown")
+			b:SetAttribute("type1", "macro"); b:SetAttribute("macrotext1", "/targetenemy")
+			b:SetAttribute("type2", "macro"); b:SetAttribute("macrotext2", "/targetenemy 1")
 			b:EnableMouse(true); if b.SetMouseClickEnabled then b:SetMouseClickEnabled(true) end
-			RegisterStateDriver(b, "visibility", "[@nameplate" .. i .. ",harm,nodead] show; hide")
-			-- what happened to a click, for the mentor: did it arrive, and did the target become this unit
-			b.np = "nameplate" .. i
+			RegisterStateDriver(b, "visibility", "[combat] show; [harm] show; hide")
+			pcall(b.SetFrameLevel, b, (draw:GetFrameLevel() or 1) + 5)
+			b.slot, b.wfAim = r, "next enemy"
 			b:HookScript("PostClick", function(self, button, down)
 				if down then return end
 				S.boardClicks = (S.boardClicks or 0) + 1
-				local hit = tri(call(UnitIsUnit, "target", self.np))
-				S.boardLast = ("%s %s row %s -> target is it: %s"):format(tostring(button), self.np, tostring(self.slot), (hit == nil) and "hidden" or (hit and "yes" or "no"))
-				S.comboDiagAt = 0
-				S.boardSendAt = 0                                    -- tell the mentor right away
+				S.boardLast = ("%s row %d (%s) -> has a target: %s"):format(tostring(button), self.slot, tostring(self.wfAim), truthy(call(UnitExists, "target")) and "yes" or "no")
+				S.boardSendAt = 0
 			end)
-			b:HookScript("OnEnter", function() S.boardHover = (S.boardHover or 0) + 1 end)
-			b.slot = (i - 1) % BOARD_ROWS + 1
-			b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(b.slot - 1) * BOARD_H)
-			f.btn[i] = b
+			f.btn[r] = b
 		end
-		local draw = CreateFrame("Frame", nil, f); draw:SetAllPoints(); draw:EnableMouse(false)
-		-- the drawings must never lie over the buttons: buttons are raised above the drawing layer
-		for i = 1, 40 do pcall(f.btn[i].SetFrameLevel, f.btn[i], (draw:GetFrameLevel() or 1) + 5) end
 		for r = 1, BOARD_ROWS do
 			local row = { icons = {} }
 			local y = -(r - 1) * BOARD_H
@@ -3363,37 +3359,14 @@ function UI.boardTick()
 		local tok = tonumber(tostring(unit):match("^nameplate(%d+)$"))
 		if tok and not info.playerPet then info.plate = "nameplate" .. tok; enemies[tok] = info; n = n + 1 end
 	end
-	local homeOf = {}
-	for i = 1, 40 do homeOf[i] = f.btn[i].slot end
-	local rows = UI.boardAssign(f.slotOf, enemies, not inCombat, homeOf)
+	local rows = UI.boardAssign(f.slotOf, enemies, true)         -- a newcomer takes the top free row; nobody already listed moves
 	if not inCombat then
-		-- Does the game's own show/hide rule work for nameplate units? An enemy in view whose button stays hidden says no; then
-		-- every button switches to the plain rule "shown while that unit exists".
-		if not S.boardWatch then
-			for i = 1, 40 do
-				local u = "nameplate" .. i
-				if truthy(call(UnitExists, u)) and truthy(call(UnitCanAttack, "player", u)) and not truthy(call(UnitIsDead, u)) and not f.btn[i]:IsShown() then S.boardWatch = true; break end
-			end
-			if S.boardWatch and RegisterUnitWatch and UnregisterStateDriver then
-				for i = 1, 40 do pcall(UnregisterStateDriver, f.btn[i], "visibility"); pcall(RegisterUnitWatch, f.btn[i]) end
-			end
-		end
-		-- Each enemy's button goes onto its row. A unit that is in view but has no row is parked off screen, so it can never lie
-		-- over somebody else's row. Buttons of nameplates not in use wait on the free rows, ready for whoever appears mid-fight.
-		local free, fi, taken = {}, 0, {}
-		for _, r in pairs(f.slotOf) do taken[r] = true end
-		for r = 1, BOARD_ROWS do if not taken[r] then free[#free + 1] = r end end
-		for i = 1, 40 do
-			local r = f.slotOf[i]
-			if not r then
-				if truthy(call(UnitExists, "nameplate" .. i)) or #free == 0 then r = 0
-				else fi = fi + 1; r = free[(fi - 1) % #free + 1] end
-			end
-			local b = f.btn[i]
-			if b.slot ~= r then
-				b.slot = r; b:ClearAllPoints()
-				if r == 0 then b:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -4000, 4000) else b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(r - 1) * BOARD_H) end
-			end
+		-- aim each row's click at its enemy by name, where the game shows the name
+		for r = 1, BOARD_ROWS do
+			local info, b = rows[r], f.btn[r]
+			local nm = info and info.name ~= "Enemy" and cleanName(info.name) or nil
+			local want = (nm and nm ~= "") and ("/targetexact " .. nm) or "/targetenemy"
+			if b.wfMacro ~= want then b.wfMacro = want; b.wfAim = nm or "next enemy"; pcall(b.SetAttribute, b, "macrotext1", want) end
 		end
 		local P = S.panels["sys-combo"]
 		local body, at = P and P.body, P and P.boardAt
@@ -3419,9 +3392,7 @@ function UI.boardTick()
 		if show then
 			local cls = info.class and CLASS_NAME[info.class]
 			if cls then row.face:SetTexture("Interface\\Icons\\ClassIcon_" .. cls) else pcall(SetPortraitTexture, row.face, info.plate) end
-			-- can this row be clicked? only when the button waiting on it is this enemy's own
-			local tok = tonumber(info.plate:match("%d+"))
-			local clickable = f.btn[tok] and f.btn[tok].slot == r
+			local clickable = true
 			-- his current target: a clear white frame round the picture and a light band across the whole row
 			local y0 = -(r - 1) * BOARD_H
 			row.edge:ClearAllPoints()
@@ -3453,15 +3424,9 @@ function UI.boardTick()
 			for k = 1, 4 do local ic = row.icons[k]; ic.tex:Hide(); ic.tick:Hide(); ic.fs:SetText("") end
 		end
 	end
-	local shownBtn = 0
-	for i = 1, 40 do if f.btn[i]:IsShown() then shownBtn = shownBtn + 1 end end
-	local rowsInfo = {}
-	for tok, r in pairs(f.slotOf) do
-		local b = f.btn[tok]
-		rowsInfo[#rowsInfo + 1] = ("np%d row%d btnrow%s shown=%s mouse=%s"):format(tok, r, tostring(b.slot), b:IsShown() and "y" or "n", (b.IsMouseEnabled and b:IsMouseEnabled()) and "y" or "n")
-	end
-	S.boardDiag = ("rows %d, buttons shown %d, rule %s, in combat %s, hovers %d, clicks %d, last click: %s | %s"):format(n, shownBtn, S.boardWatch and "unit exists" or "hostile and alive",
-		inCombat and "yes" or "no", S.boardHover or 0, S.boardClicks or 0, S.boardLast or "none", table.concat(rowsInfo, " ; "))
+	local aims = {}
+	for r = 1, BOARD_ROWS do if rows[r] then aims[#aims + 1] = ("row%d:%s"):format(r, (f.btn[r].wfAim == "next enemy") and "next" or "name") end end
+	S.boardDiag = ("rows %d, in combat %s, clicks %d, last click: %s | %s"):format(n, inCombat and "yes" or "no", S.boardClicks or 0, S.boardLast or "none", table.concat(aims, " "))
 	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
 	if n > 0 and now() - (S.boardSendAt or -100) > 20 and (S.boardSent or 0) < 40 then
 		S.boardSendAt = now(); S.boardSent = (S.boardSent or 0) + 1
