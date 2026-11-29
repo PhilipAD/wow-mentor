@@ -3281,7 +3281,8 @@ function UI.boardBuild()
 			b:SetAttribute("type1", "macro"); b:SetAttribute("macrotext1", "/targetenemy")
 			b:SetAttribute("type2", "macro"); b:SetAttribute("macrotext2", "/targetenemy 1")
 			b:EnableMouse(true); if b.SetMouseClickEnabled then b:SetMouseClickEnabled(true) end
-			RegisterStateDriver(b, "visibility", "[combat] show; [harm] show; hide")
+			-- always there: with a show/hide rule the button was hidden before the pull, exactly when he tried it (clicks 0 in the log)
+			b:Show()
 			pcall(b.SetFrameLevel, b, (draw:GetFrameLevel() or 1) + 5)
 			b.slot, b.wfAim = r, "next enemy"
 			b:HookScript("PostClick", function(self, button, down)
