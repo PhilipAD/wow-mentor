@@ -1516,6 +1516,7 @@ driver:SetScript("OnUpdate", function(_, dt)
 		S.gearTick = (S.gearTick or 0) + 1
 		if S.gear.state ~= before or S.gearTick % 10 == 0 then pcall(UI.refreshBuiltin) end
 	end
+	pcall(UI.gearTick)
 	if S.gear and S.gear.needNames and S.winOpen and S.winOpen.auction then          -- item names arrive a moment after they are asked for
 		S.gearTick = (S.gearTick or 0) + 1
 		if S.gearTick % 10 == 0 then pcall(UI.refreshBuiltin) end
@@ -2245,7 +2246,16 @@ function UI.gearScanStart()
 		end
 	end
 	if not items then S.gear = { state = "noscan", best = {} }; return false end
-	if S.gear.state == "done" and S.gear.scanT == newest and S.gear.doneAt and now() - S.gear.doneAt < 600 then return true end
+	if not S.gearForce and S.gear.state == "done" and S.gear.scanT == newest and S.gear.doneAt and now() - S.gear.doneAt < 600 then return true end
+	S.gearForce = nil
+	if not S.gearHooked then                                   -- once: the other addons tell us when their answers change
+		S.gearHooked = true
+		pcall(function() if FLB.OnChanged then FLB.OnChanged(function() UI.gearInvalidate("bis") end) end end)
+		pcall(function()
+			local v1 = Auctionator and Auctionator.API and Auctionator.API.v1
+			if v1 and v1.RegisterForDBUpdate then v1.RegisterForDBUpdate("WoWFeed", function() UI.gearInvalidate("prices") end) end
+		end)
+	end
 	local ids = {}
 	for id, r in pairs(items) do if type(id) == "number" and type(r) == "table" and plainNum(r.minUnit) then ids[#ids + 1] = id end end
 	S.gear = { state = "scanning", ids = ids, i = 0, total = #ids, prices = items, best = {}, pending = {}, scanT = newest, rated = 0 }
@@ -2284,6 +2294,37 @@ function UI.gearScanStep(n)
 			end
 		end
 	end
+end
+-- Something the ratings depend on changed (gear worn, spec or weights, a new scan, new prices): rate again, shortly, once.
+function UI.gearInvalidate(why)
+	S.gearDirtyAt, S.gearWhy = now(), why
+end
+local function newestScanTime()
+	local cj, newest = rawget(_G, "CraftersJournalDB"), 0
+	if type(cj) == "table" and type(cj.scans) == "table" then
+		for _, sc in pairs(cj.scans) do if type(sc) == "table" and (plainNum(sc.time) or 0) > newest then newest = plainNum(sc.time) end end
+	end
+	return newest
+end
+function UI.gearTick()
+	if not (S.winOpen and S.winOpen.auction) then return end
+	local G = S.gear
+	if G.state == "done" and not S.gearDirtyAt and newestScanTime() ~= (G.scanT or 0) then UI.gearInvalidate("scan") end
+	if S.gearDirtyAt and now() - S.gearDirtyAt >= 1.5 and G.state ~= "scanning" then
+		S.gearDirtyAt = nil
+		S.gearForce = true
+		pcall(UI.gearScanStart)
+		pcall(UI.refreshBuiltin)
+	end
+end
+local function livePrice(id, fallback)
+	local v1 = Auctionator and Auctionator.API and Auctionator.API.v1
+	if v1 and v1.GetAuctionPriceByItemID then
+		local ok, p = pcall(v1.GetAuctionPriceByItemID, "WoWFeed", id)
+		p = ok and plainNum(p) or nil
+		if p and p > 0 then return p end
+	end
+	return fallback
 end
 function UI.gearWindow(open)
 	if open then pcall(UI.gearScanStart) end
@@ -2335,6 +2376,7 @@ local function buildAhGear()
 		local buyN, buyCost, none = 0, 0, {}
 		for _, slot in ipairs(GEAR_ORDER) do
 			local b = G.best[slot]
+			if b then b.price = livePrice(b.id, b.price) end          -- Auctionator's newest price when it has one
 			if b and b.gain >= 1 then
 				local verdict, hex = UI.gearVerdict(b.gain, b.price, money)
 				local label = itemLabel(b.id)
@@ -2352,6 +2394,8 @@ local function buildAhGear()
 		else
 			add({ type = "text", size = 11, muted = true, text = "Nothing here is worth buying right now." })
 		end
+		local okT, clock = pcall(function() return date("%H:%M") end)
+		add({ type = "text", size = 10, muted = true, text = strfmt("Updated %s. It rates again by itself after a new scan, new prices, or when your gear, gold or spec changes.", okT and clock or "now") })
 		add({ type = "text", size = 10, muted = true, text = "BUY: clear gain for under a tenth of your gold. CHEAP WIN: small gain, pocket change. BIG, PRICEY: 10% or more but a quarter or more of your gold. TOO DEAR: over 60% of your gold. " ..
 			"Random-stat items (of the Owl and so on) are not rated." })
 	end
@@ -2361,8 +2405,11 @@ end
 UI.registerBuiltin({ id = "sys-ahgear", key = "ahgear", hide = "hideAhGear", build = buildAhGear })
 -- the game says when an item's record has arrived: redraw at once so a name replaces "loading..."
 local gearEv = CreateFrame("Frame")
-pcall(gearEv.RegisterEvent, gearEv, "GET_ITEM_INFO_RECEIVED")
-gearEv:SetScript("OnEvent", function() if S.gear and S.gear.needNames and S.winOpen and S.winOpen.auction then pcall(UI.refreshBuiltin) end end)
+for _, e in ipairs({ "GET_ITEM_INFO_RECEIVED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_MONEY" }) do pcall(gearEv.RegisterEvent, gearEv, e) end
+gearEv:SetScript("OnEvent", function(_, e)
+	if e == "PLAYER_EQUIPMENT_CHANGED" then UI.gearInvalidate("gear")         -- what counts as an upgrade changed (Forever Leveling BiS also calls back on its own changes)
+	elseif S.winOpen and S.winOpen.auction and (e == "PLAYER_MONEY" or (S.gear and S.gear.needNames)) then pcall(UI.refreshBuiltin) end   -- verdicts depend on his gold
+end)
 
 ---------------------------------------------------------------- applying a document
 local function applyDoc(doc)

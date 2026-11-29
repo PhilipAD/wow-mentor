@@ -65,6 +65,20 @@ check(body():find("Ring: loading...", 1, true) and asked3 >= 1 and not body():fi
 known = true
 W.fire("GET_ITEM_INFO_RECEIVED", 3, true)
 check(body():find("Item3", 1, true) and not body():find("loading", 1, true), "the name appears when the game delivers it")
+-- it rates again by itself: a new scan, a gear change, and gold changes the verdicts at once
+CraftersJournalDB.scans.newer = { time = 900, items = { [1] = { minUnit = 100 } } }
+for i = 1, 60 do W.advance(0.1); W.runDriver(0.1) end
+check(S.gear.scanT == 900 and S.gear.best.Head and S.gear.best.Head.id == 1 and S.gear.best.Ring == nil, "a newer scan is picked up and rated without reopening the window")
+local gains = { [1] = 9 }
+ForeverLevelingBiS_API.GetGain = function(link) return gains[tonumber(link:match("item:(%d+)"))] end
+gains[1] = 20
+W.fire("PLAYER_EQUIPMENT_CHANGED")
+for i = 1, 60 do W.advance(0.1); W.runDriver(0.1) end
+check(S.gear.best.Head.gain == 20, "a gear change rates again")
+check(body():find("BUY", 1, true), "cheap and good is BUY")
+GetMoney = function() return 120 end
+W.fire("PLAYER_MONEY")
+check(body():find("TOO DEAR", 1, true), "less gold: the verdict changes at once")
 W.fire("AUCTION_HOUSE_CLOSED")
 check(S.panels["sys-ahgear"].removed, "panel gone when the window closes")
 check(#S.errors == 0, "no errors: " .. table.concat(S.errors, " | "))
