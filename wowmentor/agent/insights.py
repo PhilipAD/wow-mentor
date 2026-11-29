@@ -90,15 +90,16 @@ def usage_audit(fights, known=None):
     return out
 
 
-def findings(fights, known=None):
-    """-> list of {"key", "text", "n", "strength"} ordered by usefulness."""
+def findings(fights, known=None, extra=None):
+    """-> list of {"key", "text", "n", "strength"} ordered by usefulness. `extra`: (key, text, minutes, weight) rows from progress.py."""
     out = []
     def add(key, text, n, strength=None, weight=50):
         out.append({"key": key, "text": text, "n": n, "strength": strength or _tag(n), "weight": weight})
     # only fights he actually fought: being hit while running past is not a fight
     mobs = [f for f in fights if f.get("kind", "").startswith("pack") and f.get("seconds", 0) >= 6 and f.get("damage", 0) > 0 and f.get("casts", 2) >= 2]
     if len(mobs) < MIN_N:
-        return [{"key": "more", "text": "Only %d fights stored. Findings start at %d." % (len(mobs), MIN_N), "n": len(mobs), "strength": "none", "weight": 0}]
+        rows = [{"key": k, "text": t, "n": m, "strength": "solid" if m >= 120 else "early signal", "weight": w} for k, t, m, w in (extra or [])]
+        return rows + [{"key": "more", "text": "Only %d fights stored. Findings start at %d." % (len(mobs), MIN_N), "n": len(mobs), "strength": "none", "weight": 0}]
     # 1. damage per mana and per second of casting, measured
     eff = spell_efficiency(fights)
     pm = sorted([e for e in eff if e["dmg_per_mana"]], key=lambda e: -e["dmg_per_mana"])
@@ -161,12 +162,14 @@ def findings(fights, known=None):
             len(withmana), None, 55)
     for u in usage_audit(fights, known):
         add(u["key"], "Under-used: " + u["text"], u["of"], _tag(u["of"]), 78)
+    for key, text, minutes, weight in (extra or []):
+        add(key, text, minutes, "solid" if minutes >= 120 else "early signal", weight)
     out.sort(key=lambda x: -x["weight"])
     return out
 
 
-def render(fights, limit=None, known=None):
-    fs = findings(fights, known)
+def render(fights, limit=None, known=None, extra=None):
+    fs = findings(fights, known, extra)
     L = ["# What your own fights show (%d fights)" % len(fights), "", "Measured from your combat logs. 'early signal' means few fights so far: treat it as a hint.", ""]
     for i, f in enumerate(fs[:limit] if limit else fs, 1):
         L.append("%d. %s [%s, n=%d]" % (i, f["text"], f["strength"], f["n"]))

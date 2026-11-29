@@ -947,6 +947,12 @@ def cmd_points(a):
         if a.watch:
             wait_for_local_game()
         feed = read_feed(a)
+        if a.watch:                                   # once a minute while playing: the XP and gold series for `wowui insights`
+            try:
+                from . import progress as PG
+                PG.record(PG.sample(lambda n: feed_section(feed, n)), os.path.join(home, "progress.jsonl"))
+            except Exception:
+                pass
         lines = PT.compose(feed_section(feed, "TALENTS_TRAITS"), feed_section(feed, "PROFESSIONS"), PT.load_legacy(lpath))
         if lines != last:
             if a.panel:
@@ -1549,13 +1555,22 @@ def insights_refresh(a, C, fights, panel=True):
         known = set(KT.spellbook(feed_section(read_feed(a), "SKILLS"))[0]) or None
     except (SystemExit, Exception):
         known = None
-    txt = INS.render(allf, known=known)
+    extra = []
+    try:
+        from . import progress as PG
+        feed = read_feed(a)
+        summ = feed_section(feed, "SUMMARY") or ""
+        mx = re.search(r"xp=(\d+) xpmax=(\d+)", summ)
+        extra = PG.findings(PG.load(os.path.join(combat_home(), "progress.jsonl")), feed_section(feed, "LEVELING") or "", None, (int(mx.group(2)) - int(mx.group(1))) if mx else None)
+    except (SystemExit, Exception):
+        extra = []
+    txt = INS.render(allf, known=known, extra=extra)
     try:
         with open(os.path.join(combat_home(), "insights.md"), "w", encoding="utf-8") as fh:
             fh.write(txt)
     except OSError:
         pass
-    top = [f for f in INS.findings(allf, known) if f["strength"] != "none"][:3]
+    top = [f for f in INS.findings(allf, known, extra) if f["strength"] != "none"][:3]
     if panel and top:
         body = "\n".join("%d. %s%s" % (i, f["text"], " (early: %d fights)" % f["n"] if f["strength"] == "early signal" else "") for i, f in enumerate(top, 1))
         try:
@@ -1575,7 +1590,8 @@ def cmd_insights(a):
     allf, txt = insights_refresh(a, C, fights, panel=a.panel)
     if a.json:
         from . import insights as INS
-        print(json.dumps({"ok": True, "fights": len(allf), "findings": INS.findings(allf), "spells": INS.spell_efficiency(allf)}))
+        from . import progress as PG
+        print(json.dumps({"ok": True, "fights": len(allf), "findings": INS.findings(allf), "spells": INS.spell_efficiency(allf), "rates": PG.rates(PG.load(os.path.join(combat_home(), "progress.jsonl")))}))
     else:
         sys.stdout.write(txt)
 
