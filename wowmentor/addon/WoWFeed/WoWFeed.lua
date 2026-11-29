@@ -887,7 +887,14 @@ local function captureTaxi()
 		local nm, ty = try(TaxiNodeName, i), try(TaxiNodeGetType, i)
 		if nm then nodes[#nodes+1] = { n = clean(nm), t = tostring(ty) } end
 	end
-	if #nodes > 0 and WoWFeedDB then WoWFeedDB.taxi = { t = time(), zone = clean(GetRealZoneText and GetRealZoneText() or ""), nodes = nodes } end
+	if #nodes > 0 and WoWFeedDB then
+		WoWFeedDB.taxi = { t = time(), zone = clean(GetRealZoneText and GetRealZoneText() or ""), nodes = nodes }
+		-- the map only shows one continent, so the points he really knows are remembered across maps (REACHABLE or CURRENT = known)
+		WoWFeedDB.taxiKnown = WoWFeedDB.taxiKnown or {}
+		for _, nd in ipairs(nodes) do
+			if nd.t == "REACHABLE" or nd.t == "CURRENT" then WoWFeedDB.taxiKnown[nd.n] = time() elseif nd.t == "DISTANT" then WoWFeedDB.taxiKnown[nd.n] = nil end
+		end
+	end
 end
 local recipes = {}
 local function captureTradeSkill()
@@ -1299,8 +1306,12 @@ local function sFlightPaths()
 	local L = {}
 	if UnitOnTaxi and tb(try(UnitOnTaxi, "player")) then L[#L+1] = "IN FLIGHT right now (destination is not exposed by the game)" end
 	if not T then L[#L+1] = "(no flight map seen yet: opens when the player talks to a flight master)"; return L end
-	L[#L+1] = strfmt("Nodes seen when the map was last opened (%dh ago, from %s). CURRENT = here, REACHABLE = known and flyable from here, DISTANT = known but needs another stop, NONE = not usable.", math.floor((time() - (T.t or 0)) / 3600), T.zone or "?")
+	L[#L+1] = strfmt("Nodes seen when the map was last opened (%dh ago, from %s). CURRENT = here, REACHABLE = known, he can fly there. DISTANT = NOT discovered yet (shown greyed on his map): never plan a flight to it. NONE = not usable.", math.floor((time() - (T.t or 0)) / 3600), T.zone or "?")
 	for _, nd in ipairs(T.nodes or {}) do L[#L+1] = strfmt("  %s [%s]", nd.n, nd.t) end
+	local known = {}
+	for n in pairs(WoWFeedDB.taxiKnown or {}) do known[#known + 1] = n end
+	table.sort(known)
+	L[#L+1] = "KNOWN flight points on every continent seen so far (plan only with these): " .. (#known > 0 and tconcat(known, "; ") or "none recorded yet")
 	return L
 end
 
