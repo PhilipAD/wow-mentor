@@ -3057,6 +3057,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "icons" then local m = arg:lower(); DB.noIcons = (m == "off") and true or nil; iconCache, iconCacheN = {}, 0; for _, P in pairs(S.panels) do if P.data then P.dirty = true end end; say("spell icons in text " .. (DB.noIcons and "off" or "on"))
 	elseif cmd == "combo" then local m = arg:lower(); DB.hideCombo = (m == "off") and true or nil; pcall(UI.refreshBuiltin); say("combo window " .. (DB.hideCombo and "off" or "on"))
 	elseif cmd == "mouse" then UI.mouseTest(arg:lower() ~= "off")
+	elseif cmd == "pinned" then DB.glPinned = (arg:lower() == "on") and true or nil; pcall(UI.guidelimeInline); say("Guidelime pinned block " .. (DB.glPinned and "left as you set it in Guidelime" or "off: every step is in the one list, in order") .. ". Type /reload")
 	elseif cmd == "unstack" then say(UI.unstackAll() .. " stacked window group(s) separated")
 	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
@@ -3074,8 +3075,18 @@ end
 local clock = 0
 local ticker = CreateFrame("Frame")
 ticker:RegisterEvent("PLAYER_LOGIN")
+-- Guidelime shows optional steps in a separate pinned block unless told otherwise. He wants one list in order, so the option
+-- "show ongoing steps: like any other step" is set for him (his own choice comes back with /wfui pinned on).
+function UI.guidelimeInline()
+	if DB.glPinned then return false end
+	local ok = pcall(function()
+		if type(GuidelimeDataChar) == "table" and GuidelimeDataChar.pinOngoingSteps ~= "DISABLED" then GuidelimeDataChar.pinOngoingSteps = "DISABLED" end
+	end)
+	return ok
+end
 ticker:SetScript("OnEvent", function()
 	bindDB()
+	pcall(UI.guidelimeInline)
 	C_Timer.After(2.5, function()
 		local ok, err = pcall(bootInbound)
 		if not ok then lerr("boot: " .. tostring(err)) end
