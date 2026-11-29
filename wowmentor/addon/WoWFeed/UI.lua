@@ -3295,10 +3295,14 @@ function UI.boardBuild()
 			b:Show()
 			pcall(b.SetFrameLevel, b, (draw:GetFrameLevel() or 1) + 5)
 			b.slot, b.wfAim = r, "next enemy"
+			b:HookScript("PreClick", function(self)                  -- is there a mouseover unit while the pointer is on this row?
+				local ex = tri(call(UnitExists, "mouseover"))
+				self.wfMo = (ex == nil) and "hidden" or (ex and "yes" or "no")
+			end)
 			b:HookScript("PostClick", function(self, button, down)
 				if down then return end
 				S.boardClicks = (S.boardClicks or 0) + 1
-				S.boardLast = ("%s row %d (%s) -> has a target: %s"):format(tostring(button), self.slot, tostring(self.wfAim), truthy(call(UnitExists, "target")) and "yes" or "no")
+				S.boardLast = ("%s row %d (%s, unit %s, mouseover %s) -> has a target: %s"):format(tostring(button), self.slot, tostring(self.wfAim), tostring(self.wfUnit), tostring(self.wfMo), truthy(call(UnitExists, "target")) and "yes" or "no")
 				S.boardClickRow, S.boardClickAt, S.boardWasRow = self.slot, now(), S.boardTargetRow
 				S.boardSendAt = 0
 			end)
@@ -3395,8 +3399,13 @@ function UI.boardTick()
 		for r = 1, BOARD_ROWS do
 			local info, b = rows[r], f.btn[r]
 			local nm = info and info.name ~= "Enemy" and cleanName(info.name) or nil
-			local want = (nm and nm ~= "") and ("/targetexact " .. nm) or "/targetenemy"
-			if b.wfMacro ~= want then b.wfMacro = want; b.wfAim = nm or "next enemy"; pcall(b.SetAttribute, b, "macrotext1", want) end
+			-- Name hidden (dungeons): try the exact enemy through the mouse. A button that carries a unit makes that unit the
+			-- "mouseover" while the pointer is on it, and targeting the mouseover is allowed where targeting a nameplate is not.
+			-- When there is no mouseover unit the click steps to the next enemy as before.
+			local want = (nm and nm ~= "") and ("/targetexact " .. nm) or "/target [@mouseover,harm,nodead]\n/targetenemy [@mouseover,noexists]"
+			if b.wfMacro ~= want then b.wfMacro = want; b.wfAim = nm or "mouseover, else next"; pcall(b.SetAttribute, b, "macrotext1", want) end
+			local unitWant = info and info.plate or "none"
+			if b.wfUnit ~= unitWant then b.wfUnit = unitWant; pcall(b.SetAttribute, b, "unit", unitWant) end
 		end
 		local P = S.panels["sys-combo"]
 		local body, at = P and P.body, P and P.boardAt
