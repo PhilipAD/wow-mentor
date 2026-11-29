@@ -717,8 +717,40 @@ def no_source(t):
     return re.sub(r"\s*\((?:Wowhead|wowfdb|wowcamp|Blizzard|Warcraft)[^\n]*\)$", "", t or "")
 
 
+def fight_fixes(C, f, rot=None):
+    """Up to three short fixes for one fight, most important first. Each is one short line."""
+    out = []
+    if f["deaths"]:
+        if f["kind"] == "pvp":
+            from . import combatknow as K
+            m = K.MATCHUPS.get(K.class_from_spells(f.get("enemy_spells", [])) or "")
+            out.append("You died. Next time: %s." % m[1] if m else "You died. Fear early and keep distance.")
+        else:
+            out.append("You died. Fear one mob early, use the Healthstone before half health.")
+    ticking = {x["spell"] for x in f["spells"] if x["ticks"]}
+    low = sorted(((v, k) for k, v in f["dot_uptime"].items() if k in ticking and v < 0.85 and not k.startswith(C.CHANNELS)), key=lambda x: x[0])
+    if low and f["seconds"] >= 12:
+        out.append("%s was up only %d%%. Recast it just before it ends." % (low[0][1], round(low[0][0] * 100)))
+    if f["active_pct"] < 85 and f["seconds"] >= 10:
+        out.append("Idle %.0fs. Queue the next spell sooner." % f["idle_s"])
+    n = {"pack1": 1, "pack2": 2, "pack3": 3, "pack4": 4}.get(f["kind"])
+    if rot and rot.get("ok") and n and f["casts"] >= 3 and f["dps"] >= 5:
+        near = min((sc for sc in rot["scenarios"] if sc["targets"] == n), key=lambda sc: abs(sc["seconds"] - f["seconds"]), default=None)
+        if near and 0.6 <= near["seconds"] / f["seconds"] <= 1.6 and near["best_dps"] > f["dps"] * 1.12:
+            how = {"filler": "Only your main damage spell", "dots1": "DoTs on one target, then Shadow Bolt", "dotsall": "DoTs on every target, then Shadow Bolt"}[near["best"]]
+            if near["best_dps"] <= f["dps"] * 2:          # a bigger gap is more likely the model being generous than a real gain: give the order, not a number
+                out.append("%s: about %.0f DPS (you did %.0f)." % (how, near["best_dps"], f["dps"]))
+            else:
+                out.append("Order to use: %s." % how[0].lower() + how[1:] if False else "Order to use: %s." % (how[0].lower() + how[1:]))
+    if n == 1 and f["seconds"] < 12 and any(x["spell"] in ("Bane of Agony", "Siphon Life") and x["casts"] for x in f["spells"]):
+        out.append("Short fight: skip Bane of Agony and Siphon Life.")
+    if n and n >= 3 and f["seconds"] <= 25 and not any(x["spell"] in ("Hellfire", "Rain of Fire") and x["casts"] for x in f["spells"]):
+        out.append("3 or more that die fast: Hellfire or Rain of Fire.")
+    return out[:3]
+
+
 def fight_page(C, f, rot=None):
-    """One page of the fight review: what happened and what to do better, in plain words."""
+    """One page of the fight review, laid out in short lines: numbers, damage, DoTs, then what to do better."""
     kind = f["kind"].replace("pack", "pack of ").replace("pvp", "PvP")
     foe = ""
     if f["kind"] == "pvp":
@@ -728,18 +760,22 @@ def fight_page(C, f, rot=None):
         foe = " vs %s" % (cls or (who.split("-")[0] if who else "a player"))
     elif f["targets"]:
         foe = " vs " + f["targets"][0]["name"]
-    title = "%s %s%s, %ds" % (time.strftime("%H:%M", time.localtime(f["start"])), kind, foe, f["seconds"])
-    top = ", ".join("%s %d%%" % (x["spell"], round(x["share"] * 100)) for x in f["spells"][:3] if x["damage"])
-    L = ["%d DPS%s. Casting %d%% of the time. Took %d damage.%s" % (f["dps"], (" (pet " + str(round(f["pet_damage"] / max(f["seconds"], 1))) + " more)") if f["pet_damage"] else "",
-                                                                  f["active_pct"], f["taken"], " You died." if f["deaths"] else "")]
-    if top:
-        L.append("Damage: " + top + ".")
-    up = ", ".join("%s %d%%" % (k, round(v * 100)) for k, v in f["dot_uptime"].items() if any(x["spell"] == k and x["ticks"] for x in f["spells"]))
+    title = "%s %s%s" % (time.strftime("%H:%M", time.localtime(f["start"])), kind, foe)
+    H = "[c=#f5c518]%s[/c]"
+    L = ["%d DPS   %ds   cast %d%%   took %d%s" % (f["dps"], f["seconds"], f["active_pct"], f["taken"], "   [c=#ff5a36]died[/c]" if f["deaths"] else "")]
+    dmg = [x for x in f["spells"] if x["damage"]][:4]
+    if dmg:
+        L.append(H % "Damage")
+        L += ["  %s %d%%" % (x["spell"].replace("Pet: ", "Pet "), round(x["share"] * 100)) for x in dmg]
+    ticking = {x["spell"] for x in f["spells"] if x["ticks"]}
+    up = [(k, v) for k, v in f["dot_uptime"].items() if k in ticking]
     if up:
-        L.append("DoT uptime: " + up + ".")
-    tips = [no_source(x) for x in C.advice([f], rot)]
-    L.append("Better: " + (" ".join(tips[:3]) if tips else "nothing to fix, clean fight."))
-    return {"title": title, "text": " ".join(L)[:690]}
+        L.append(H % "DoTs up")
+        L += ["  %s %d%%" % (k, round(v * 100)) for k, v in up[:4]]
+    fixes = fight_fixes(C, f, rot)
+    L.append(H % "Do better")
+    L += ["  %d. %s" % (i, x) for i, x in enumerate(fixes, 1)] if fixes else ["  Clean fight. Nothing to fix."]
+    return {"title": title, "text": "\n".join(L)[:690]}
 
 
 def combat_panel_ops(C, fights):

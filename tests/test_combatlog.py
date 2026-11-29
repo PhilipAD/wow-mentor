@@ -121,8 +121,11 @@ class CombatLogTests(unittest.TestCase):
         f = C.analyse(L, year=2026)["fights"][0]
         pg = W.fight_page(C, f)
         self.assertIn("pack of 1 vs Murloc", pg["title"])
-        self.assertIn("Better:", pg["text"])
-        self.assertIn("DoT uptime: Corruption", pg["text"])
+        lines = pg["text"].split("\n")
+        self.assertRegex(lines[0], r"^\d+ DPS   \d+s   cast \d+%   took \d+")
+        self.assertIn("[c=#f5c518]Do better[/c]", lines)
+        self.assertIn("[c=#f5c518]DoTs up[/c]", lines)
+        self.assertTrue(all(len(l) <= 80 for l in lines), "short lines only")
         ops = W.combat_panel_ops(C, [f])
         pager = [o for o in ops if o.get("component", {}).get("type") == "pager"][0]
         self.assertEqual(len(pager["component"]["pages"]), 1)
