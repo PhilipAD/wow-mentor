@@ -3158,6 +3158,7 @@ local function buildCombo()
 		-- nearly dead: a new DoT cannot pay any more. Under the threshold the DoTs not yet cast fade and the finishers light up.
 		local len = combo.predict and combo.predict.len or "normal"
 		local thr = (len == "long") and 0.12 or 0.25
+		S.comboThr = thr                                           -- the enemy rows put their notch at the same point
 		local live = combo.states ~= nil
 		for i, name in ipairs(combo.seq) do
 			if i > 6 then break end
@@ -3321,6 +3322,9 @@ function UI.boardBuild()
 			row.hp:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8"); row.hp:SetStatusBarColor(hex("#c0392b")); row.hp:EnableMouse(false)
 			row.hp.back = row.hp:CreateTexture(nil, "BACKGROUND"); row.hp.back:SetAllPoints(); row.hp.back:SetColorTexture(0, 0, 0, 0.65)
 			row.hp:Hide()
+			-- the same gold notch as on the main target's bar: under it, finish him and cast no new DoTs
+			row.notch = draw:CreateTexture(nil, "OVERLAY"); row.notch:SetColorTexture(hex("#f5c518")); row.notch:SetSize(2, 8); row.notch:Hide()
+			row.notchY = y - 25
 			f.row[r] = row
 		end
 		S.board = f
@@ -3404,7 +3408,10 @@ function UI.boardTick()
 		local show = info ~= nil
 		row.bg:SetShown(show); row.edge:SetShown(show); row.face:SetShown(show); row.note:SetShown(show)
 		row.hp:SetShown(show); row.hpUnit = show and info.plate or nil
+		row.notch:SetShown(show)
 		if show then
+			local thr = S.comboThr or 0.25
+			row.notch:ClearAllPoints(); row.notch:SetPoint("TOPLEFT", f, "TOPLEFT", 1 + floor(131 * thr), row.notchY)
 			pcall(function() row.hp:SetMinMaxValues(0, UnitHealthMax(info.plate)); row.hp:SetValue(UnitHealth(info.plate)) end)
 			local cls = info.class and CLASS_NAME[info.class]
 			if cls then row.face:SetTexture("Interface\\Icons\\ClassIcon_" .. cls) else pcall(SetPortraitTexture, row.face, info.plate) end
