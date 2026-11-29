@@ -1121,6 +1121,23 @@ function UI.stackActive(pid)
 	end
 	return act == pid
 end
+function UI.stackPicked(pid)
+	local _, st = findStack(pid)
+	return st ~= nil and st.active == pid
+end
+-- a window opened or closed: a stacked panel tied to that window comes to the front, and the earlier one returns afterwards
+function UI.stackWindow(win, open)
+	S.stackPrev = S.stackPrev or {}
+	for host, st in pairs(stacks()) do
+		for _, id in ipairs(st.ids) do
+			local Q = S.panels[id]
+			if Q and Q.data and Q.data.visibility and Q.data.visibility.window == win then
+				if open and st.active ~= id then S.stackPrev[host] = st.active; UI.stackShow(id)
+				elseif not open and st.active == id and S.stackPrev[host] then UI.stackShow(S.stackPrev[host]); S.stackPrev[host] = nil end
+			end
+		end
+	end
+end
 function UI.stackShow(pid)
 	local _, st = findStack(pid)
 	if st then st.active = pid; replaceStacked(st); S.stackSig = nil; S.dirtyState = true end
@@ -1304,7 +1321,7 @@ local function refreshStacks()
 			end
 			strip:SetScale(act.frame:GetScale() or 1)
 			strip:SetAlpha(max(0.6, act.alpha or 1))
-			if act.shown then strip:Show() else strip:Hide() end
+			if S.hidden then strip:Hide() else strip:Show() end      -- the icons stay even if the picked panel has nothing to show right now
 		end
 	end
 	for host, strip in pairs(S.strips) do if not used[host] then strip:Hide(); strip.sig = nil end end
@@ -1323,7 +1340,8 @@ local function computeTarget(P)
 	if v.hideWhenMounted and truthy(call(IsMounted)) then return 0 end
 	if v.hideInInstance and truthy(call(IsInInstance)) then return 0 end
 	if v.window then
-		if not (S.winOpen and S.winOpen[v.window]) then return 0 end
+		-- shown while its window is open; also when he picked it himself in a stack (a click must never make the stack vanish)
+		if not (S.winOpen and S.winOpen[v.window]) and not UI.stackPicked(P.id) then return 0 end
 		return max(0.95, (d.alpha or 1) * DB.alpha)                -- a window panel is meant to be seen: never dimmed or faded
 	end
 	if v.ctx then local cx, okc = UI.context(), false; for _, x in ipairs(v.ctx) do if x == cx then okc = true end end; if not okc then return 0 end end
@@ -1368,7 +1386,7 @@ local WIN_EVENTS = { AUCTION_HOUSE_SHOW = { "auction", true }, AUCTION_HOUSE_CLO
 for e in pairs(WIN_EVENTS) do pcall(winEv.RegisterEvent, winEv, e) end
 winEv:SetScript("OnEvent", function(_, e)
 	local w = WIN_EVENTS[e]
-	if w then S.winOpen[w[1]] = w[2]; for _, P in pairs(S.panels) do if P.data and P.data.visibility and P.data.visibility.window == w[1] then P.lastActivity = now() end end end
+	if w then S.winOpen[w[1]] = w[2]; pcall(UI.stackWindow, w[1], w[2]); for _, P in pairs(S.panels) do if P.data and P.data.visibility and P.data.visibility.window == w[1] then P.lastActivity = now() end end end
 end)
 
 local questEv = CreateFrame("Frame")

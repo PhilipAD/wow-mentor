@@ -52,5 +52,19 @@ f, l = UI.tabWindow({ 70, 80, 50, 50, 50, 90 }, 250, -5)
 check(f == 1, "scrolling left stops at the first tab")
 local used = 0; for i = f, l do used = used + ({ 70, 80, 50, 50, 50, 90 })[i] + 2 end
 check(used - 2 <= 250 - 32, "visible tabs fit inside the window beside the arrows")
+-- a panel tied to a window: picking it in a stack shows it; the window opening brings it forward and closing returns the earlier one
+S.panels.c.data.visibility = { window = "auction" }
+UI.stackJoin("b", "a"); UI.stackJoin("c", "a"); UI.stackShow("a")
+for i = 1, 5 do W.advance(0.1); W.runDriver(0.1) end
+check(S.panels.a.shown, "a shows")
+UI.stackShow("c")
+for i = 1, 8 do W.advance(0.1); W.runDriver(0.1) end
+check(S.panels.c.shown, "a window panel picked in a stack is shown, the stack does not vanish")
+UI.stackShow("a")
+UI.stackWindow("auction", true)
+check(UI.stackActive("c"), "opening the window brings its panel forward")
+UI.stackWindow("auction", false)
+check(UI.stackActive("a"), "closing the window returns the earlier panel")
+UI.unstackAll()
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("stack ok\n")
