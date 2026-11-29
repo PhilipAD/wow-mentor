@@ -136,6 +136,17 @@ do
 	pack[3].onMe = true
 	g = UI.comboFor(pack, "Imp", { level = 28, group = 4, instance = true })
 	check(g.title == "2 enemies" and g.note:find("run to the tank", 1, true) and g.others[1].onMe, "one on him in a dungeon: go to the tank: " .. g.title)
+	-- focus fire: the more party members on his target, the shorter the row, down to direct damage only
+	S.combos = { ttk = { names = { Naga = 20 }, default = 15 } }
+	local secs, len, from = UI.comboPredict({ name = "Naga", focus = 4 }, 1, { level = 28, group = 4 })
+	check(secs == 5 and len == "burst" and from:find("4 with you", 1, true), "four friends on a 20 sec mob: burst: " .. secs .. " " .. len)
+	g = UI.comboFor({ { name = "Naga", guid = "f1", isTarget = true, focus = 4 } }, "Imp", { level = 28, group = 4, instance = true })
+	check(g.seq[1] == "Shadow Bolt" and not table.concat(g.seq, ">"):find("Corruption", 1, true) and g.note:find("no DoTs", 1, true), "burst row is direct damage only: " .. table.concat(g.seq, ">"))
+	secs, len = UI.comboPredict({ name = "Naga", focus = 0 }, 1, { level = 28, group = 4 })
+	check(secs == 20 and len == "normal", "in a group but nobody else on it: his own kill time")
+	secs, len = UI.comboPredict({ name = "Naga", focus = 1 }, 1, { level = 28, group = 4 })
+	check(len == "normal" and secs == 11, "one friend on it: DoTs still pay: " .. secs)
+	S.combos = {}
 	local many = { mob }
 	for i = 1, 12 do many[#many + 1] = { name = "Mob" .. i, guid = "m" .. i, onMe = true } end
 	g = UI.comboFor(many, "Imp", { level = 28 })

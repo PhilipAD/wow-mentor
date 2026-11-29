@@ -2538,19 +2538,21 @@ function UI.comboThreats()
 		return nil
 	end
 	if t then local k = keyOf(t); t.key = k; if k then byKey[k] = t end end
-	local function look(u, by)                                  -- by: the party member who is attacking this unit
+	local function look(u, by, member)                          -- by: the party member attacking this unit; member: he himself, not his pet
 		local info = unitInfo(u)
 		if not info then return end
 		local k = keyOf(info)
 		if not k then
-			if t and truthy(call(UnitIsUnit, u, "target")) and by then t.partyOn = t.partyOn or by end
+			if t and truthy(call(UnitIsUnit, u, "target")) and by then t.partyOn = t.partyOn or by; if member then t.focus = (t.focus or 0) + 1 end end
 			return
 		end
 		local known = byKey[k]
 		if known then
 			if by and not known.partyOn then known.partyOn = by end
+			if member then known.focus = (known.focus or 0) + 1 end          -- how many party members are hitting this one
 			return
 		end
+		if member then info.focus = 1 end
 		byKey[k] = info; info.key = k
 		if (info.onMe or info.onPet or info.onParty or by) and truthy(call(UnitAffectingCombat, u)) then
 			info.partyOn = by
@@ -2566,8 +2568,10 @@ function UI.comboThreats()
 	for i = 1, 4 do
 		local okn, pn = pcall(UnitName, "party" .. i)
 		pn = (okn and plainStr(pn)) or "your party"
-		look("party" .. i .. "target", pn); look("partypet" .. i .. "target", pn)
+		look("party" .. i .. "target", pn, true); look("partypet" .. i .. "target", pn)
 	end
+	-- his target can be told apart from the others and somebody is in the party: nobody counted on it means nobody is on it
+	if t and t.key and truthy(call(UnitExists, "party1")) then t.focus = t.focus or 0 end
 	-- a friendly player in view who is fighting someone: his target is an enemy even when that enemy has no nameplate yet
 	for i = 1, 40 do
 		local u = "nameplate" .. i
@@ -2767,9 +2771,14 @@ function UI.comboPredict(t, n, me)
 	if t.player then base, from = max(base, 30), "player" end      -- players heal, run and have far more health than a mob
 	local secs = base * max(1, n or 1)
 	local friends = tonumber(me.group) or 0
-	if friends > 0 then secs = secs / (1 + friends * 0.8); from = "group of " .. (friends + 1) end
+	if friends > 0 then
+		-- how many of them are actually on this one, when that can be seen; otherwise assume the whole group
+		local on = tonumber(t.focus)
+		if on then friends = min(friends, on); from = "group, " .. friends .. " with you on it" else from = "group of " .. (friends + 1) end
+		secs = secs / (1 + friends * 0.8)
+	end
 	secs = floor(secs + 0.5)
-	return secs, (secs < 10) and "short" or ((secs > 25) and "long" or "normal"), from
+	return secs, (secs < 6 and friends > 0) and "burst" or ((secs < 10) and "short" or ((secs > 25) and "long" or "normal")), from
 end
 -- the decision table: situation -> title, icon sequence, and the action for every other enemy
 function UI.comboFor(threats, pet, me)
@@ -2863,7 +2872,10 @@ function UI.comboFor(threats, pet, me)
 	local sure = from == "your kills" or from:sub(1, 5) == "group"
 	res.predict.sure = sure
 	if sure and not t.player and not stronger and n <= 3 then
-		if len == "short" then
+		if len == "burst" then                                  -- several friends on it: it dies before a DoT pays, so only direct damage
+			res.seq, res.tuned = onlyKnown({ "Shadow Bolt", "Searing Pain", "Shoot" }), nil
+			res.note = "Everyone is on this one: it dies in seconds. Direct damage only, no DoTs."
+		elseif len == "short" then
 			res.seq, res.tuned = onlyKnown((n >= 2) and { "Corruption", "Fear", "Shadow Bolt", "Shoot" } or { "Corruption", "Shadow Bolt", "Shoot" }), nil
 			res.note = "Short fight: no Bane of Agony or Immolate, they would not finish. Corruption, then Shadow Bolt and wand."
 		elseif len == "long" and n == 1 and not t.elite and res.title == "One enemy" then
@@ -2993,7 +3005,7 @@ local function buildCombo()
 		while #cells < 7 do cells[#cells + 1] = { type = "spacer", height = 1 } end
 		add({ type = "row", gap = 4, children = cells })
 		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] next  [c=#5fd35f]green[/c] on him  [c=#ff5a36]red[/c] cooldown" }) end
-		if combo.predict then add({ type = "text", size = 10, muted = true, text = combo.predict.sure and ("About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. combo.predict.len .. " fight") or ("Length not known yet for this one (" .. combo.predict.from .. " " .. combo.predict.secs .. " sec)") }) end
+		if combo.predict then add({ type = "text", size = 10, muted = true, text = combo.predict.sure and ("About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. ((combo.predict.len == "burst") and "burst it" or (combo.predict.len .. " fight"))) or ("Length not known yet for this one (" .. combo.predict.from .. " " .. combo.predict.secs .. " sec)") }) end
 		add({ type = "text", size = 11, muted = true, text = combo.note })
 		-- every other enemy: picture, his own icons, then one line saying who he is and what he is doing
 		local function enemyRow(o, label)
