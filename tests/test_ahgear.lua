@@ -52,6 +52,19 @@ check(v(3, 200, 10000) == "CHEAP WIN", "CHEAP WIN: small gain for 3% or less")
 check(v(15, 4000, 10000) == "BIG, PRICEY", "BIG, PRICEY: 10+ gain for 25 to 60% of gold")
 check(v(43, 7000, 10000) == "TOO DEAR" and v(5, 20000, 10000) == "TOO DEAR", "TOO DEAR: over 60% of gold")
 check(v(4, 1500, 10000) == "SKIP" and v(1, 10, 10000) == "SKIP", "SKIP: small gain that is not cheap, or under 2")
+-- a name that is not cached yet shows "loading..." and is replaced as soon as the game delivers the item
+local known = false
+GetItemInfo = function(id) if id == 3 and not known then return nil end return "Item" .. id, nil, 2 end
+C_Item.GetItemInfo = GetItemInfo
+C_Item.GetItemNameByID = function() return nil end
+local asked3 = 0
+C_Item.RequestLoadItemDataByID = function(id) if id == 3 then asked3 = asked3 + 1 end end
+UI.refreshBuiltin()
+local function body() local t = ""; for _, c in ipairs(S.panels["sys-ahgear"].data.children) do t = t .. (c.text or "") .. "\n" end; return t end
+check(body():find("Ring: loading...", 1, true) and asked3 >= 1 and not body():find("item 3", 1, true), "no item numbers: loading until the name is known")
+known = true
+W.fire("GET_ITEM_INFO_RECEIVED", 3, true)
+check(body():find("Item3", 1, true) and not body():find("loading", 1, true), "the name appears when the game delivers it")
 W.fire("AUCTION_HOUSE_CLOSED")
 check(S.panels["sys-ahgear"].removed, "panel gone when the window closes")
 check(#S.errors == 0, "no errors: " .. table.concat(S.errors, " | "))

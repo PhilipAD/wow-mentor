@@ -2267,6 +2267,7 @@ function UI.gearScanStep(n)
 				return
 			end
 			G.state, G.doneAt = "done", now()
+			if C_Item and C_Item.RequestLoadItemDataByID then for _, b in pairs(G.best) do pcall(C_Item.RequestLoadItemDataByID, b.id) end end
 			return
 		end
 		local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
@@ -2307,6 +2308,10 @@ local QUALITY_HEX = { [0] = "#9d9d9d", [1] = "#ffffff", [2] = "#1eff00", [3] = "
 local function itemLabel(id)
 	local ok, name, _, quality = pcall((C_Item and C_Item.GetItemInfo) or GetItemInfo, id)
 	name = ok and plainStr(name) or nil
+	if not name and C_Item and C_Item.GetItemNameByID then            -- a second source: the name alone is often known before the full record
+		local ok2, n2 = pcall(C_Item.GetItemNameByID, id)
+		name = ok2 and plainStr(n2) or nil
+	end
 	if not name then
 		if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
 		return nil
@@ -2354,6 +2359,10 @@ local function buildAhGear()
 		visibility = { window = "auction" }, children = kids }
 end
 UI.registerBuiltin({ id = "sys-ahgear", key = "ahgear", hide = "hideAhGear", build = buildAhGear })
+-- the game says when an item's record has arrived: redraw at once so a name replaces "loading..."
+local gearEv = CreateFrame("Frame")
+pcall(gearEv.RegisterEvent, gearEv, "GET_ITEM_INFO_RECEIVED")
+gearEv:SetScript("OnEvent", function() if S.gear and S.gear.needNames and S.winOpen and S.winOpen.auction then pcall(UI.refreshBuiltin) end end)
 
 ---------------------------------------------------------------- applying a document
 local function applyDoc(doc)
