@@ -539,3 +539,27 @@ def report(paths, me=None, last=None, kind=None):
         fights = fights[-last:]
     rot = rotation(fights)
     return {"ok": True, "player": res["name"], "files": [os.path.basename(p) for p in paths], "fights": fights, "rotation": rot, "advice": advice(fights, rot)}
+
+
+def death_text(d, clock=None):
+    """One plain paragraph for a live death event (the addon reports it at once; the log file lags by minutes)."""
+    k = d.get("killer") or {}
+    n = int(d.get("attackers") or 1)
+    who = k.get("name") or "something unknown"
+    hits = ", ".join("%s %s for %s" % (h.get("source"), h.get("spell"), h.get("amount")) for h in (d.get("last_hits") or [])[:3])
+    names = []
+    for h in d.get("last_hits") or []:
+        if h.get("source") and h["source"] not in names:
+            names.append(h["source"])
+    n = max(n, len(names))
+    if n >= 3:
+        fix = "%d were on you. Pull one, Fear the second, and leave as soon as a third joins." % n
+    elif n == 2:
+        fix = "Two were on you. Fear one at once and kill the other with your demon."
+    elif k.get("elite"):
+        fix = "It was an elite. Skip it solo, or Fear and Drain Life from full health with a Healthstone ready."
+    else:
+        fix = "Use the Healthstone and Drain Life before half health, and Fear to get distance."
+    where = d.get("subzone") or d.get("zone") or ""
+    stamp = time.strftime("%H:%M", time.localtime(d.get("t") or (clock or time.time)()))
+    return "Died %s%s to %s. %s%s" % (stamp, (" at " + where) if where else "", who, ("Last hits: " + hits + ". ") if hits else "", fix)

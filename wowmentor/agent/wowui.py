@@ -759,7 +759,27 @@ def combat_watch(a, C):
     """Poll the newest log; after each finished fight say one line to the coach inbox (--coach) and print it."""
     seen, last_sig, last_file, again, first, first_panel = 0, None, None, False, True, True
     home = combat_home()
+    try:
+        ev_since = get_ok(a, "events?limit=1")["last_eid"]
+    except SystemExit:
+        ev_since = None
     while True:
+        # live deaths: the addon reports a death within seconds, the log file only minutes later
+        try:
+            if ev_since is not None:
+                res = get_ok(a, events_route(argparse.Namespace(types="death", limit=20, wait=None), ev_since))
+                ev_since = res.get("next", ev_since)
+                for e in res.get("events", []):
+                    txt = C.death_text(e.get("data") or {})
+                    print(txt, flush=True)
+                    ops = [{"op": "child", "panel": "fights", "component": {"id": "death", "type": "callout", "level": "bad", "title": "Last death", "text": txt}}]
+                    if a.coach:
+                        ops.append({"op": "coach", "text": txt[:390], "chat": True, "toast": False})
+                    send(base_url(a), ops, None, True)
+        except SystemExit:
+            pass
+        except Exception as e:
+            print(json.dumps({"death_watch_error": type(e).__name__}), flush=True)
         try:
             with open(os.path.join(home, "combat-heartbeat"), "w") as fh:
                 fh.write(str(int(time.time())))

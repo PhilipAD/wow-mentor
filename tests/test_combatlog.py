@@ -101,6 +101,17 @@ class CombatLogTests(unittest.TestCase):
         self.assertTrue(any(t.startswith("Mage: rated even") for t in tips), tips)
         self.assertTrue(any("Wowhead" in t or "wowfdb" in t for t in tips))
 
+    def test_death_text(self):
+        d = {"t": 1795914665, "killer": {"name": "Saltspittle Muckdweller", "elite": False}, "zone": "Ashenvale", "subzone": "Lake Falathim", "attackers": 2,
+             "last_hits": [{"amount": 37, "source": "Saltspittle Muckdweller", "spell": "Throw"}, {"amount": 25, "source": "Saltspittle Warrior", "spell": "Melee"},
+                           {"amount": 29, "source": "Saltspittle Puddlejumper", "spell": "Melee"}]}
+        t = C.death_text(d)
+        self.assertIn("at Lake Falathim to Saltspittle Muckdweller", t)
+        self.assertIn("3 were on you", t, "three different attackers in the last hits beat the reported count")
+        self.assertIn("Throw for 37", t)
+        self.assertIn("Two were on you", C.death_text({"killer": {"name": "X"}, "attackers": 2}))
+        self.assertIn("elite", C.death_text({"killer": {"name": "X", "elite": True}}))
+
     def test_bad_lines_are_ignored(self):
         r = C.analyse(["", "garbage", "11/28 99:99:99.000-5  X,1", "11/28 20:00:00.000-5  SPELL_DAMAGE,1"], year=2026)
         self.assertEqual(r["fights"], [])
