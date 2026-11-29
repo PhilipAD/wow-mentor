@@ -239,6 +239,7 @@ local function nextTex(P, layer)
 	local tx = P.tex[P.n.tex]
 	if not tx then tx = P.body:CreateTexture(nil, layer or "ARTWORK"); P.tex[P.n.tex] = tx end
 	tx:Show(); tx:ClearAllPoints(); tx:SetTexCoord(0, 1, 0, 1); tx:SetColorTexture(1, 1, 1, 1); tx:SetAlpha(1); tx:SetDrawLayer(layer or "ARTWORK")
+	if tx.SetDesaturated then tx:SetDesaturated(false) end
 	return tx
 end
 local function nextRow(P)
@@ -937,8 +938,9 @@ render.icon = function(P, c, x, w, y)
 	local hover = (c.item or c.spell or c.npc or c.targets) and true or false
 	local bd
 	if hover then
-		bd = nextTex(P, "ARTWORK"); bd:SetColorTexture(hex(P.t.accent)); bd:SetAlpha(0.7); bd:SetDrawLayer("ARTWORK", 0)
-		bd:SetSize(size + 2, size + 2); bd:SetPoint("TOPLEFT", P.body, "TOPLEFT", x - 1, -y + 1)
+		local edge = c.glow and 3 or 1                          -- glow: the one to press next gets a thick bright frame
+		bd = nextTex(P, "ARTWORK"); bd:SetColorTexture(hex(c.glow or P.t.accent)); bd:SetAlpha(c.glow and 1 or (c.dim and 0.2 or 0.7)); bd:SetDrawLayer("ARTWORK", 0)
+		bd:SetSize(size + 2 * edge, size + 2 * edge); bd:SetPoint("TOPLEFT", P.body, "TOPLEFT", x - edge, -y + edge)
 	end
 	local tex = nextTex(P, "ARTWORK")
 	local path
@@ -955,6 +957,12 @@ render.icon = function(P, c, x, w, y)
 		path = tonumber(tname) or (tname:find("\\") and tname or ("Interface\\Icons\\" .. tname))
 	end
 	tex:SetTexture(path or "Interface\\Icons\\INV_Misc_QuestionMark")
+	if c.dim then tex:SetAlpha(0.35); if tex.SetDesaturated then tex:SetDesaturated(true) end end
+	if c.badge then                                            -- a short mark on the icon itself: seconds left, or a tick
+		local bf = nextFS(P); pcall(bf.SetFont, bf, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", max(9, floor(size * 0.48)), "OUTLINE")
+		bf:SetWordWrap(false); bf:SetJustifyH("CENTER"); bf:SetJustifyV("MIDDLE"); bf:SetTextColor(hex(c.badgeColor or "#ffffff"))
+		bf:SetPoint("CENTER", tex, "CENTER", 0, 0); bf:SetText(tostring(c.badge))
+	end
 	if hover then tex:SetTexCoord(0.07, 0.93, 0.07, 0.93); tex:SetDrawLayer("ARTWORK", 2) end
 	tex:SetSize(size, size); tex:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y)
 	local secRow
@@ -2579,6 +2587,74 @@ function UI.comboUp(name)
 	if res ~= nil and issecretvalue and issecretvalue(res) then return nil end
 	return res ~= nil
 end
+-- His own casts, remembered per enemy, because the game hides auras and cooldowns from addons in combat. When the game does show
+-- them they win; otherwise the time of his last cast and the spell's length are used (so a resisted cast looks applied: marked "~").
+local DUR = { ["Bane of Agony"] = 24, ["Corruption"] = 18, ["Immolate"] = 15, ["Fear"] = 10, ["Curse of Weakness"] = 120, ["Curse of Tongues"] = 30, ["Curse of Recklessness"] = 120,
+	["Curse of the Elements"] = 300, ["Siphon Life"] = 30, ["Seduction"] = 15 }
+local COOLDOWN = { ["Amplify Curse"] = 180, ["Death Coil"] = 120, ["Howl of Terror"] = 40, ["Shadowburn"] = 15, ["Curse of Doom"] = 60 }
+local CURSES = { ["Curse of Weakness"] = true, ["Curse of Tongues"] = true, ["Curse of Recklessness"] = true, ["Curse of the Elements"] = true, ["Curse of Doom"] = true }
+S.myDots, S.myCds = {}, {}
+function UI.comboCast(name, guid, t)                         -- he finished casting `name` (on `guid`, when it is a lasting spell)
+	t = t or now()
+	if COOLDOWN[name] then S.myCds[name] = t end
+	if DUR[name] and guid then
+		local g = S.myDots[guid]; if not g then g = {}; S.myDots[guid] = g end
+		if CURSES[name] then for k in pairs(g) do if CURSES[k] then g[k] = nil end end end   -- one curse per target: the new one replaces the old
+		g[name] = t
+	end
+	local n = 0
+	for gid, g in pairs(S.myDots) do                           -- forget enemies with nothing left on them
+		n = n + 1
+		local live = false
+		for k, at in pairs(g) do if t - at < (DUR[k] or 0) then live = true else g[k] = nil end end
+		if not live and gid ~= guid then S.myDots[gid] = nil end
+	end
+end
+-- seconds left of his own `name` on the target: number, 0 when not up, nil when unknown. Second value true when it is an estimate.
+function UI.comboLeft(name, guid)
+	if not DUR[name] then return 0 end
+	local left
+	pcall(function()
+		if not (AuraUtil and AuraUtil.FindAuraByName) then return end
+		local r = { AuraUtil.FindAuraByName(name, "target", "HARMFUL|PLAYER") }
+		if r[1] == nil then left = 0; return end
+		if issecretvalue and (issecretvalue(r[1]) or issecretvalue(r[6])) then return end
+		left = (type(r[6]) == "number" and r[6] > 0) and max(0, r[6] - now()) or DUR[name]
+	end)
+	local at = guid and S.myDots[guid] and S.myDots[guid][name]
+	local est = at and max(0, DUR[name] - (now() - at)) or 0
+	if left ~= nil and not (left == 0 and est > 0 and (now() - at) < 1.5) then return left, false end   -- the aura takes a moment to show after the cast
+	return est, true
+end
+function UI.comboCooldown(name)
+	local left
+	pcall(function()
+		local cd = C_Spell and C_Spell.GetSpellCooldown and C_Spell.GetSpellCooldown(name)
+		if type(cd) == "table" and not (issecretvalue and (issecretvalue(cd.startTime) or issecretvalue(cd.duration))) and type(cd.duration) == "number" then
+			left = (cd.duration > 1.6) and max(0, cd.startTime + cd.duration - now()) or 0      -- 1.5 sec is only the global cooldown
+		end
+	end)
+	if left ~= nil then return left end
+	local at = S.myCds[name]
+	return at and max(0, COOLDOWN[name] - (now() - at)) or 0
+end
+-- what each icon of the row looks like right now: up (seconds left), cd (seconds), casting, next (the one to press), or ready
+function UI.comboStates(seq, guid)
+	local out, nextSet = {}, false
+	local casting = S.myCasting
+	for i, name in ipairs(seq) do
+		local st = { state = "ready" }
+		local cd = UI.comboCooldown(name)
+		local left, est = UI.comboLeft(name, guid)
+		local castTime = (name == "Immolate" or name == "Fear" or name == "Seduction") and 2 or 0.5
+		if casting == name then st = { state = "casting" }
+		elseif cd > 0.5 then st = { state = "cd", left = cd }
+		elseif left and left > castTime + 1.5 then st = { state = "up", left = left, est = est } end
+		if st.state == "ready" and not nextSet and casting == nil then st.state = "next"; nextSet = true end
+		out[i] = st
+	end
+	return out
+end
 local function stillToDo(seq, filler)
 	local out = {}
 	for _, n in ipairs(seq) do if UI.comboUp(n) ~= true then out[#out + 1] = n end end
@@ -2694,7 +2770,16 @@ function UI.comboFor(threats, pet, me)
 		for _, nm in ipairs(res.seq) do if nm ~= "Fear" and nm ~= "Seduction" then kept[#kept + 1] = nm end end
 		res.seq = kept
 	end
-	if not quiet then res.seq = stillToDo(res.seq, filler) end  -- what is already on the target drops out of the row
+	if not quiet then                                          -- the row keeps its order; each icon shows whether it is up, cooling down or next
+		local st = UI.comboStates(res.seq, t.guid)
+		local open = false
+		for _, x in ipairs(st) do if x.state == "next" or x.state == "ready" or x.state == "casting" then open = true end end
+		if not open then                                         -- everything is up: add what to press meanwhile
+			local f = onlyKnown(filler)[1]
+			if f then res.seq[#res.seq + 1] = f; st = UI.comboStates(res.seq, t.guid) end
+		end
+		res.states = st
+	end
 	if not t.player and me.shards == 0 and knows("Drain Soul") then res.seq[#res.seq + 1] = "Drain Soul"; res.note = res.note .. " Last hit with Drain Soul: you have no shard." end
 	-- what each other enemy gets: the first one is crowd controlled, the rest get Corruption
 	local ccUsed = false
@@ -2761,10 +2846,17 @@ local function buildCombo()
 		local cells = {}
 		for i, name in ipairs(combo.seq) do
 			if i > 6 then break end
-			cells[#cells + 1] = { type = "icon", spell = SPELL_IDS[name], tip = name, iconSize = 30 }
+			local st = combo.states and combo.states[i] or {}
+			local cell = { type = "icon", spell = SPELL_IDS[name], tip = name, iconSize = 30 }
+			if st.state == "up" then cell.dim = true; cell.badge = (st.est and "~" or "") .. tostring(floor(st.left + 0.5)); cell.badgeColor = "#5fd35f"; cell.tip = name .. ": on the target, do not recast"
+			elseif st.state == "cd" then cell.dim = true; cell.badge = (st.left >= 60) and (tostring(floor(st.left / 60 + 0.5)) .. "m") or tostring(floor(st.left + 0.5)); cell.badgeColor = "#ff5a36"; cell.tip = name .. ": on cooldown"
+			elseif st.state == "casting" then cell.glow = "#ffffff"; cell.tip = name .. ": casting now"
+			elseif st.state == "next" then cell.glow = "#f5c518"; cell.tip = name .. ": press this next" end
+			cells[#cells + 1] = cell
 		end
 		while #cells < 6 do cells[#cells + 1] = { type = "spacer", height = 1 } end
 		add({ type = "row", gap = 4, children = cells })
+		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] press next   [c=#5fd35f]green[/c] seconds left   [c=#ff5a36]red[/c] cooldown" }) end
 		add({ type = "text", size = 11, muted = true, text = combo.note })
 		for _, o in ipairs(combo.others) do
 			add({ type = "icon", spell = o.action and SPELL_IDS[o.action] or nil, texture = (not o.action) and "Ability_DualWield" or nil, iconSize = 20,
@@ -2798,7 +2890,25 @@ UI.registerBuiltin({ id = "sys-combo", key = "combo", hide = "hideCombo", build 
 local comboEv = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
 	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
-comboEv:SetScript("OnEvent", function(_, e) if e == "PLAYER_REGEN_ENABLED" then pcall(UI.radarRange) end; S.comboDue = min(S.comboDue or 0, now() + 0.1) end)       -- anything changed: redraw within a tenth of a second (many events collapse into one redraw)
+comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
+	if e == "PLAYER_REGEN_ENABLED" then pcall(UI.radarRange) end
+	if unit == "player" and (e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" or e == "UNIT_SPELLCAST_STOP" or e == "UNIT_SPELLCAST_SUCCEEDED") then
+		pcall(function()
+			local nm
+			if spellID and not (issecretvalue and issecretvalue(spellID)) then
+				local info = (C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(spellID)) or (GetSpellInfo and GetSpellInfo(spellID))
+				nm = type(info) == "table" and info.name or info
+			end
+			nm = plainStr(nm)
+			if e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" then S.myCasting = nm
+			elseif e == "UNIT_SPELLCAST_STOP" then S.myCasting = nil
+			elseif nm then
+				S.myCasting = nil
+				UI.comboCast(nm, plainStr((call(UnitGUID, "target"))))
+			end
+		end)
+	end
+	S.comboDue = min(S.comboDue or 0, now() + 0.1) end)       -- anything changed: redraw within a tenth of a second (many events collapse into one redraw)
 function UI.comboTick()
 	if DB.hideCombo then return end
 	local t = now()

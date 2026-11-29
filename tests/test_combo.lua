@@ -75,13 +75,31 @@ r = UI.comboFor({ { name = "Wolf", guid = "lv", level = 31 } }, "Imp", { level =
 check(r.title == "Strong enemy", "a mob 3 above him gets the long-fight row")
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 0 })
 check(r.seq[#r.seq] == "Drain Soul", "no shard: finish with Drain Soul")
--- what is already on the target drops out; when everything is up the fillers show
-AuraUtil = { FindAuraByName = function(name) if name == "Bane of Agony" or name == "Corruption" then return name end end }
+-- the row keeps its order; each icon says whether it is up, cooling down, being cast or the one to press next
+AuraUtil = { FindAuraByName = function(name) if name == "Bane of Agony" or name == "Corruption" then return name, nil, nil, nil, 24, GetTime() + 12 end end }
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
-check(seq(r) == "Immolate>Shadow Bolt", "applied DoTs leave the row: " .. seq(r))
-AuraUtil = { FindAuraByName = function(name) return name end }
+check(seq(r) == "Bane of Agony>Corruption>Immolate>Shadow Bolt", "the row keeps its order: " .. seq(r))
+check(r.states[1].state == "up" and math.abs(r.states[1].left - 12) < 0.5 and r.states[2].state == "up" and r.states[3].state == "next" and r.states[4].state == "ready", "applied DoTs are marked up with seconds left, the next one is marked: " .. r.states[1].state .. "," .. r.states[3].state)
+AuraUtil = { FindAuraByName = function(name) return name, nil, nil, nil, 24, GetTime() + 2 end }
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
-check(r.seq[1] == "Shadow Bolt" or r.seq[1] == "Drain Life", "everything up: fillers: " .. seq(r))
+check(r.states[1].state == "next", "a DoT about to end is the next press again: " .. r.states[1].state)
+AuraUtil = nil
+-- auras hidden (as in combat here): his own casts are remembered per enemy
+S.myDots, S.myCds = {}, {}
+UI.comboCast("Corruption", "a")
+UI.comboCast("Curse of Weakness", "a"); UI.comboCast("Curse of Tongues", "a")
+UI.comboCast("Amplify Curse", "a")
+r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
+check(r.states[2].state == "up" and r.states[2].est == true and r.states[1].state == "next", "remembered cast marks Corruption up (estimate), Bane is next")
+check(UI.comboLeft("Curse of Weakness", "a") == 0 and UI.comboLeft("Curse of Tongues", "a") > 25, "a new curse replaces the old one")
+check(UI.comboLeft("Corruption", "other") == 0, "another enemy has nothing on him")
+check(UI.comboCooldown("Amplify Curse") > 170 and UI.comboCooldown("Corruption") == 0, "cooldown remembered from his cast")
+r = UI.comboFor({ { name = "Ogre", elite = true, guid = "a" } }, "Imp", { level = 28 })
+check(r.states[1].state == "cd" and r.states[2].state == "next", "Amplify Curse on cooldown is skipped: " .. r.states[1].state)
+S.myCasting = "Immolate"
+r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
+check(r.states[3].state == "casting" and r.states[1].state == "ready", "while casting, that icon is lit and nothing else says press")
+S.myCasting = nil; S.myDots, S.myCds = {}, {}
 AuraUtil = nil
 -- reacting to the enemy: casting -> Fear now; an immunity -> the warning, and Fear leaves the row
 r = UI.comboFor({ { name = "Shaman", guid = "c1", casting = "Healing Wave" } }, "Imp", { level = 28, shards = 3 })
