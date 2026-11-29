@@ -56,6 +56,8 @@ def pressed(f, limit=6):
 def should_have(f, key, row, known=None):
     """Up to four short lines: what the combo asked for that he did not do, and what the enemy did that had an answer."""
     out, cast, did = [], cast_names(f), pressed(f)
+    if not cast and f.get("deaths"):
+        return ["You were killed before you could act (%d sec). Nothing in the combo would have changed it: watch the list of players in view." % f.get("seconds", 0)]
     secs, pvp, died = f.get("seconds", 0), key.startswith("pvp:"), bool(f.get("deaths"))
     core = [s for s in row if s not in FILLERS and (known is None or s in known)]
     if not pvp and key in ("one", "two") and secs < 10:
@@ -97,7 +99,7 @@ def page(f, class_of=None, rows=None, known=None):
     seq, label = ROWS[key]
     tuned = (rows or {}).get(key)
     mark = ""
-    if tuned and tuned.get("seq"):
+    if tuned and tuned.get("seq") and f["start"] >= (tuned.get("since") or 0):   # a row only counts for fights after it went up
         seq, mark = tuned["seq"], " (trial)" if str(tuned.get("note", "")).startswith("Trial") else " (tuned)"
     seq = [s for s in seq if known is None or s in known]
     foe = ""
@@ -118,7 +120,7 @@ def page(f, class_of=None, rows=None, known=None):
     return {"title": title, "text": "\n".join(L)[:690], "start": f["start"], "key": key, "clean": not fixes}
 
 
-def pages(fights, class_of=None, rows=None, known=None, limit=80, max_bytes=22000):
+def pages(fights, class_of=None, rows=None, known=None, limit=40, max_bytes=10000):
     out, size = [], 0
     for f in sorted(fights, key=lambda x: -x["start"]):
         if f.get("damage", 0) <= 0 and not f.get("deaths"):

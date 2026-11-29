@@ -780,7 +780,7 @@ def fight_page(C, f, rot=None):
     return {"title": title, "text": "\n".join(L)[:690]}
 
 
-PAGER_MAX, PAGER_BYTES = 80, 22000      # the overlay document has a size limit, so the panel holds the newest fights that fit; the file keeps all
+PAGER_MAX, PAGER_BYTES = 80, 12000      # the overlay document has a size limit, so the panel holds the newest fights that fit; the file keeps all
 
 
 def fight_pages_store(C, fights, rot=None, path=None):
@@ -1714,7 +1714,10 @@ def review_refresh(a, fights, known=None, panel=True):
     rows = {}
     try:
         with open(os.path.join(combat_home(), "combo-evolution.json"), encoding="utf-8") as fh:
-            rows = json.load(fh).get("rows") or {}
+            st = json.load(fh)
+        rows = {k: dict(v) for k, v in (st.get("rows") or {}).items()}
+        for k, r in rows.items():                         # when the row went up: the newest history line about it
+            r["since"] = max((h.get("t", 0) for h in st.get("history", []) if str(h.get("change", "")).startswith(k + ":")), default=time.time())
     except (OSError, ValueError):
         pass
     pgs = RV.pages(fights, K.class_from_spells, rows, known)
@@ -1731,7 +1734,10 @@ def review_refresh(a, fights, known=None, panel=True):
         if pgs:
             ops.append({"op": "child", "panel": "review", "component": {"id": "pages", "type": "pager", "pages": [{"title": p["title"], "text": p["text"]} for p in pgs]}})
         try:
-            send(base_url(a), ops, None, True)
+            res = send(base_url(a), ops, None, True)
+            res = res[1] if isinstance(res, tuple) else res
+            if isinstance(res, dict) and (res.get("rejected") or not res.get("ok", True)):
+                print(json.dumps({"review_rejected": res.get("rejected") or res})[:900], flush=True)
         except SystemExit:
             pass
     return pgs
