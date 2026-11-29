@@ -468,8 +468,9 @@ def advice(fights, rot=None, mana=None):
             if not n or f["seconds"] < 8:
                 continue
             near = min((sc for sc in rot["scenarios"] if sc["targets"] == n), key=lambda sc: abs(sc["seconds"] - f["seconds"]), default=None)
-            if near and 0.6 <= near["seconds"] / f["seconds"] <= 1.6 and near["best_dps"] > f["dps"] * 1.12:
-                tips.append("%d-target %ds fight: you did %.0f DPS, the model says %s reaches %.0f (+%d%%)." % (n, f["seconds"], f["dps"], near["best"], near["best_dps"], round(100 * (near["best_dps"] / max(f["dps"], 1) - 1))))
+            if near and 0.6 <= near["seconds"] / f["seconds"] <= 1.6 and near["best_dps"] > f["dps"] * 1.12 and f["casts"] >= 3 and f["dps"] >= 5:
+                how = {"filler": "casting only your main damage spell", "dots1": "DoTs on one target, then your main damage spell", "dotsall": "DoTs on every target, then your main damage spell"}[near["best"]]
+                tips.append("You did %.0f DPS; %s would reach about %.0f with your own numbers." % (f["dps"], how, near["best_dps"]))
     try:
         from . import combatknow as K
         for f in fights[-3:]:
