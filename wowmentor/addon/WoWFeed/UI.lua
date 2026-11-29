@@ -3274,12 +3274,27 @@ function UI.boardBuild()
 			local b = CreateFrame("Button", nil, f, "SecureActionButtonTemplate")
 			b:SetSize(BOARD_W, BOARD_H - 2); b:RegisterForClicks("AnyUp", "AnyDown")
 			b:SetAttribute("type", "target"); b:SetAttribute("unit", "nameplate" .. i)
+			-- right click does the same through a macro line, in case this client refuses one of the two ways for nameplate units
+			b:SetAttribute("type2", "macro"); b:SetAttribute("macrotext2", "/target [@nameplate" .. i .. "]")
+			b:EnableMouse(true); if b.SetMouseClickEnabled then b:SetMouseClickEnabled(true) end
 			RegisterStateDriver(b, "visibility", "[@nameplate" .. i .. ",harm,nodead] show; hide")
+			-- what happened to a click, for the mentor: did it arrive, and did the target become this unit
+			b.np = "nameplate" .. i
+			b:HookScript("PostClick", function(self, button, down)
+				if down then return end
+				S.boardClicks = (S.boardClicks or 0) + 1
+				local hit = tri(call(UnitIsUnit, "target", self.np))
+				S.boardLast = ("%s %s row %s -> target is it: %s"):format(tostring(button), self.np, tostring(self.slot), (hit == nil) and "hidden" or (hit and "yes" or "no"))
+				S.comboDiagAt = 0
+			end)
+			b:HookScript("OnEnter", function() S.boardHover = (S.boardHover or 0) + 1 end)
 			b.slot = (i - 1) % BOARD_ROWS + 1
 			b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(b.slot - 1) * BOARD_H)
 			f.btn[i] = b
 		end
 		local draw = CreateFrame("Frame", nil, f); draw:SetAllPoints(); draw:EnableMouse(false)
+		-- the drawings must never lie over the buttons: buttons are raised above the drawing layer
+		for i = 1, 40 do pcall(f.btn[i].SetFrameLevel, f.btn[i], (draw:GetFrameLevel() or 1) + 5) end
 		for r = 1, BOARD_ROWS do
 			local row = { icons = {} }
 			local y = -(r - 1) * BOARD_H
@@ -3423,7 +3438,13 @@ function UI.boardTick()
 	end
 	local shownBtn = 0
 	for i = 1, 40 do if f.btn[i]:IsShown() then shownBtn = shownBtn + 1 end end
-	S.boardDiag = ("rows %d, buttons shown %d, rule %s, in combat %s"):format(n, shownBtn, S.boardWatch and "unit exists" or "hostile and alive", inCombat and "yes" or "no")
+	local rowsInfo = {}
+	for tok, r in pairs(f.slotOf) do
+		local b = f.btn[tok]
+		rowsInfo[#rowsInfo + 1] = ("np%d row%d btnrow%s shown=%s mouse=%s"):format(tok, r, tostring(b.slot), b:IsShown() and "y" or "n", (b.IsMouseEnabled and b:IsMouseEnabled()) and "y" or "n")
+	end
+	S.boardDiag = ("rows %d, buttons shown %d, rule %s, in combat %s, hovers %d, clicks %d, last click: %s | %s"):format(n, shownBtn, S.boardWatch and "unit exists" or "hostile and alive",
+		inCombat and "yes" or "no", S.boardHover or 0, S.boardClicks or 0, S.boardLast or "none", table.concat(rowsInfo, " ; "))
 end
 function UI.assistTick()
 	local f = S.assist or UI.assistBuild()
@@ -3485,7 +3506,7 @@ function UI.comboTick()
 		local okd, line = pcall(UI.comboDiag)
 		if okd and line and (not S.comboDiagLine or line:match("plates=(%d+)") ~= "0") then
 			S.comboDiagLine = line
-			pcall(function() WoWFeed_API.push("combo_diag", { line, ("health reactions: curves %d, applied %d, failed %d%s"):format(S.hpDiag.made, S.hpDiag.applied, S.hpDiag.failed, S.hpDiag.err and (" (" .. S.hpDiag.err .. ")") or "") }, 30) end)
+			pcall(function() WoWFeed_API.push("combo_diag", { line, "enemy board: " .. tostring(S.boardErr or S.boardDiag or "not built") .. (S.assistErr and (" | assist: " .. S.assistErr) or ""), ("health reactions: curves %d, applied %d, failed %d%s"):format(S.hpDiag.made, S.hpDiag.applied, S.hpDiag.failed, S.hpDiag.err and (" (" .. S.hpDiag.err .. ")") or "") }, 30) end)
 		end
 	end
 end
