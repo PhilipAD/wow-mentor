@@ -575,3 +575,74 @@ def death_text(d, clock=None):
     where = d.get("subzone") or d.get("zone") or ""
     stamp = time.strftime("%H:%M", time.localtime(d.get("t") or (clock or time.time)()))
     return "Died %s%s to %s. %s%s" % (stamp, (" at " + where) if where else "", who, ("Last hits: " + hits + ". ") if hits else "", fix)
+
+
+def patterns(fights, limit=5):
+    """What repeats across many fights (not one fight's mistake): each line is a short sentence backed by counts.
+    Ordered by how much it costs. Needs at least 5 fights."""
+    n = len(fights)
+    if n < 5:
+        return []
+    out = []                       # (weight, text)
+    # 1. deaths: where they happen
+    dead = [f for f in fights if f["deaths"]]
+    if dead:
+        big = [f for f in dead if f["kind"] in ("pack3", "pack4")]
+        pvpd = [f for f in dead if f["kind"] == "pvp"]
+        if len(big) * 2 >= len(dead) and big:
+            out.append((100, "%d of your %d deaths came with 3 or more mobs. Pull fewer, Fear the extra one." % (len(big), len(dead))))
+        elif len(pvpd) * 2 >= len(dead) and pvpd:
+            out.append((100, "%d of your %d deaths were to players. Fear first, Death Coil when they reach you." % (len(pvpd), len(dead))))
+        else:
+            out.append((90, "You died in %d of %d fights." % (len(dead), n)))
+    # 2. a DoT that is low again and again
+    up = {}
+    for f in fights:
+        if f["seconds"] < 12:
+            continue
+        ticking = {x["spell"] for x in f["spells"] if x["ticks"]}
+        for sp, u in f["dot_uptime"].items():
+            if sp in ticking and not sp.startswith(CHANNELS):
+                up.setdefault(sp, []).append(u)
+    worst = sorted(((sum(v) / len(v), sp, len(v), len([x for x in v if x < 0.8])) for sp, v in up.items() if len(v) >= 4), key=lambda x: x[0])
+    if worst and worst[0][0] < 0.8:
+        a, sp, cnt, low = worst[0]
+        out.append((80 + (0.8 - a) * 50, "%s is up only %d%% on average (low in %d of %d longer fights). It falls off before you recast it." % (sp, round(a * 100), low, cnt)))
+    # 3. short single fights where slow DoTs are wasted
+    short = [f for f in fights if f["kind"] == "pack1" and f["seconds"] < 12]
+    wasted = [f for f in short if any(x["spell"] in ("Bane of Agony", "Siphon Life") and x["casts"] for x in f["spells"])]
+    if len(short) >= 4 and len(wasted) * 2 >= len(short):
+        out.append((60, "In %d of %d short single fights you cast Bane of Agony or Siphon Life. They barely tick: skip them there." % (len(wasted), len(short))))
+    # 4. packs of 3+ without an area spell
+    packs = [f for f in fights if f["kind"] in ("pack3", "pack4")]
+    noaoe = [f for f in packs if not any(x["spell"] in ("Hellfire", "Rain of Fire") and x["casts"] for x in f["spells"])]
+    if len(packs) >= 3 and len(noaoe) * 2 >= len(packs):
+        out.append((55, "In %d of %d fights with 3 or more mobs you used no area spell. Rain of Fire or Hellfire when they are together." % (len(noaoe), len(packs))))
+    # 5. idle time
+    idle = [f for f in fights if f["seconds"] >= 10 and f["active_pct"] < 85]
+    if len(idle) * 3 >= n:
+        out.append((50, "In %d of %d fights you were idle for a while. Queue the next spell before the current one ends." % (len(idle), n)))
+    # 6. wand share
+    tot = sum(f["damage"] for f in fights) or 1
+    wand = sum(x["damage"] for f in fights for x in f["spells"] if x["spell"] == "Shoot")
+    if wand / tot > 0.25:
+        out.append((40, "Your wand does %d%% of your damage. Use it to finish, not as the main attack while you have mana." % round(100 * wand / tot)))
+    # 7. trend
+    solo = [f for f in fights if f["kind"] in ("pack1", "pack2") and f["seconds"] >= 10]
+    if len(solo) >= 10:
+        h = len(solo) // 2
+        a, b = sum(f["dps"] for f in solo[:h]) / h, sum(f["dps"] for f in solo[h:]) / (len(solo) - h)
+        if a > 0 and abs(b - a) / a >= 0.15:
+            out.append((30, "Your damage per second is %s %d%% compared with your earlier fights (%.0f then, %.0f now)." % ("up" if b > a else "down", round(abs(b - a) / a * 100), a, b)))
+    # 8. pvp record
+    pv = [f for f in fights if f["kind"] == "pvp"]
+    if len(pv) >= 2:
+        w, l = len([f for f in pv if f["kills"] and not f["deaths"]]), len([f for f in pv if f["deaths"]])
+        out.append((35, "PvP so far: %d won, %d lost, %d with no kill either way." % (w, l, len(pv) - w - l)))
+    # 9. what goes well
+    if up:
+        best = max(((sum(v) / len(v), sp, len(v)) for sp, v in up.items() if len(v) >= 4), default=None)
+        if best and best[0] >= 0.9:
+            out.append((10, "Good: %s is up %d%% of the time." % (best[1], round(best[0] * 100))))
+    out.sort(key=lambda x: -x[0])
+    return [t for _w, t in out[:limit]]

@@ -834,6 +834,10 @@ def combat_panel_ops(C, fights):
         ops.append({"op": "child", "panel": "fights", "component": {"id": "last", "type": "pager", "pages": pages}})
     else:
         ops.append({"op": "child", "panel": "fights", "component": {"id": "last", "type": "text", "text": "No fights logged yet. Fight something with /combatlog on."}})
+    pats = C.patterns(fights)
+    if pats:
+        ops.append({"op": "child", "panel": "fights", "component": {"id": "patterns", "type": "callout", "level": "tip", "title": "Patterns over %d fights" % len(fights),
+                                                                  "text": "\n".join("%d. %s" % (i, p) for i, p in enumerate(pats, 1))}})
     ops.append({"op": "remove", "panel": "fights", "child": "tip"})
     ops.append({"op": "remove", "panel": "fights", "child": "ref"})
     return ops

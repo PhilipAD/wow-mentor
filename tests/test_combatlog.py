@@ -139,6 +139,20 @@ class CombatLogTests(unittest.TestCase):
         pager = [o for o in ops if o.get("component", {}).get("type") == "pager"][0]
         self.assertEqual(len(pager["component"]["pages"]), 1)
 
+    def test_patterns_across_fights(self):
+        def f(kind="pack1", seconds=30, dps=20, deaths=0, up=0.6, spells=None, active=100, kills=1):
+            sp = spells or [{"spell": "Immolate", "ticks": 5, "casts": 2, "damage": 100}, {"spell": "Shadow Bolt", "ticks": 0, "casts": 4, "damage": 300}]
+            return {"kind": kind, "seconds": seconds, "dps": dps, "deaths": deaths, "dot_uptime": {"Immolate": up, "Fear": 0.1}, "spells": sp, "active_pct": active, "damage": 400, "kills": kills}
+        self.assertEqual(C.patterns([f()] * 3), [], "too few fights: no patterns")
+        fights = [f() for _ in range(6)] + [f("pack4", deaths=1), f("pack3", deaths=1), f("pack4")]
+        p = C.patterns(fights)
+        self.assertTrue(p[0].startswith("2 of your 2 deaths came with 3 or more mobs"), p)
+        self.assertTrue(any("Immolate is up only 60% on average" in x for x in p), p)
+        self.assertTrue(any("3 of 3 fights with 3 or more mobs you used no area spell" in x for x in p), p)
+        self.assertFalse(any("Fear is up" in x for x in p), "Fear is not a damage over time spell")
+        short = [f(seconds=8, spells=[{"spell": "Bane of Agony", "ticks": 2, "casts": 1, "damage": 10}]) for _ in range(5)]
+        self.assertTrue(any("5 of 5 short single fights" in x for x in C.patterns(short)))
+
     def test_bad_lines_are_ignored(self):
         r = C.analyse(["", "garbage", "11/28 99:99:99.000-5  X,1", "11/28 20:00:00.000-5  SPELL_DAMAGE,1"], year=2026)
         self.assertEqual(r["fights"], [])
