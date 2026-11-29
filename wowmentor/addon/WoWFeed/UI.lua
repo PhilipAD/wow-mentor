@@ -1027,8 +1027,9 @@ local function stopMove(P)
 	if P.moving then
 		P.moving = false
 		local point, _, rel, px, py = P.frame:GetPoint()
-		userFor(P.id).pos = { point, rel, px, py }
+		userFor(UI.stackHost(P.id)).pos = { point, rel, px, py }
 		P.auto = nil; P.lastActivity = now(); S.dirtyState = true
+		pcall(UI.stackDrop, P)
 	end
 end
 
@@ -1071,7 +1072,9 @@ local function placePanel(P)
 	local d = P.data
 	local f = P.frame
 	f:SetScale(max(0.3, (d.scale or 1) * DB.scale))
-	local u = DB.user[P.id]
+	local hostId = UI.stackHost(P.id)
+	local u = DB.user[hostId]
+	if hostId ~= P.id and S.panels[hostId] and S.panels[hostId].data then d = S.panels[hostId].data end
 	P.auto = nil
 	f:ClearAllPoints()
 	if u and u.pos then
@@ -1096,9 +1099,166 @@ local function autoStack()
 	end
 end
 
+---------------------------------------------------------------- stacked panels (tabs)
+-- Drop a panel on another panel's title and the two become one window with tabs. Click a tab to show that panel; drag a tab away
+-- to pull its panel out again. DB.stacks[host] = { ids = { host, ... }, active = id }; every member sits where the host sits.
+local function stacks() DB.stacks = DB.stacks or {}; return DB.stacks end
+local function findStack(pid)
+	for host, st in pairs(stacks()) do
+		for i, id in ipairs(st.ids) do if id == pid then return host, st, i end end
+	end
+end
+function UI.stackHost(pid) local h = findStack(pid); return h or pid end
+local function replaceStacked(st)
+	for _, id in ipairs(st.ids) do local Q = S.panels[id]; if Q and Q.data then placePanel(Q); Q.dirty = true; Q.lastActivity = now() end end
+end
+function UI.stackActive(pid)
+	local _, st = findStack(pid)
+	if not st then return true end
+	local act = st.active
+	if not (S.panels[act] and S.panels[act].data and not S.panels[act].removed) then
+		for _, id in ipairs(st.ids) do if S.panels[id] and S.panels[id].data and not S.panels[id].removed then act = id; break end end
+	end
+	return act == pid
+end
+function UI.stackShow(pid)
+	local _, st = findStack(pid)
+	if st then st.active = pid; replaceStacked(st); S.stackSig = nil; S.dirtyState = true end
+end
+function UI.stackLeave(pid)
+	local host, st, i = findStack(pid)
+	if not st then return false end
+	local hostPos = DB.user[host] and DB.user[host].pos
+	table.remove(st.ids, i)
+	stacks()[host] = nil
+	if pid == host and st.ids[1] then
+		host = st.ids[1]
+		if hostPos then userFor(host).pos = { hostPos[1], hostPos[2], hostPos[3], hostPos[4] } end
+	end
+	if #st.ids >= 2 then
+		if st.active == pid then st.active = st.ids[1] end
+		stacks()[host] = st
+	end
+	if pid ~= host and hostPos then userFor(pid).pos = { hostPos[1], hostPos[2], hostPos[3] + 30, hostPos[4] - 30 } end
+	replaceStacked(st)
+	local P = S.panels[pid]; if P and P.data then placePanel(P); P.dirty = true; P.lastActivity = now() end
+	S.stackSig = nil; S.dirtyState = true
+	return true
+end
+function UI.stackJoin(pid, targetId)
+	if pid == targetId or not (S.panels[pid] and S.panels[targetId]) then return false end
+	local h1 = findStack(pid)
+	local host, st = findStack(targetId)
+	if h1 and h1 == host then return false end
+	if h1 then UI.stackLeave(pid) end
+	host, st = findStack(targetId)
+	if not st then host = targetId; st = { ids = { targetId }, active = targetId }; stacks()[host] = st end
+	st.ids[#st.ids + 1] = pid
+	st.active = pid
+	replaceStacked(st)
+	S.stackSig = nil; S.dirtyState = true
+	return true
+end
+function UI.unstackAll()
+	local n = 0
+	for host, st in pairs(stacks()) do n = n + 1; stacks()[host] = nil; replaceStacked(st) end
+	S.stackSig = nil
+	return n
+end
+local function cursorOnTitle(Q)
+	local f = Q.frame
+	if not (GetCursorPosition and f.GetLeft and f.GetEffectiveScale) then return false end
+	local cx, cy = GetCursorPosition()
+	local es = f:GetEffectiveScale()
+	local l, r, t = f:GetLeft(), f:GetRight(), f:GetTop()
+	if type(cx) ~= "number" or type(l) ~= "number" or type(r) ~= "number" or type(t) ~= "number" or type(es) ~= "number" or es <= 0 then return false end
+	cx, cy = cx / es, cy / es
+	return cx >= l and cx <= r and cy <= t + 22 and cy >= t - 28
+end
+-- called when a drag ends: a single panel released over another panel's title joins that panel's stack
+function UI.stackDrop(P)
+	if findStack(P.id) then return false end
+	for id, Q in pairs(S.panels) do
+		if Q ~= P and Q.data and Q.shown and not Q.removed and UI.stackActive(id) and cursorOnTitle(Q) then return UI.stackJoin(P.id, id) end
+	end
+	return false
+end
+local function shortTitle(Q)
+	local t = (Q.data and Q.data.title and expand(Q.data.title)) or Q.id
+	t = tostring(t):gsub(":.*$", "")
+	if #t > 14 then t = t:sub(1, 13) .. "." end
+	return t
+end
+local function tabButton(strip, i)
+	local b = strip.tabs[i]
+	if b then return b end
+	b = CreateFrame("Button", nil, strip)
+	b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints()
+	b.txt = b:CreateFontString(nil, "OVERLAY"); b.txt:SetPoint("CENTER")
+	pcall(b.txt.SetFont, b.txt, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "")
+	b:RegisterForDrag("LeftButton")
+	b:SetScript("OnClick", function(self) if self.pid then UI.stackShow(self.pid) end end)
+	b:SetScript("OnDragStart", function(self)
+		local pid = self.pid
+		if not pid or DB.locked then return end
+		UI.stackLeave(pid)
+		local P = S.panels[pid]
+		if P and P.data then P.frame:Show(); P.frame:StartMoving(); P.moving = true; S.tabDrag = P end
+	end)
+	b:SetScript("OnDragStop", function()
+		local P = S.tabDrag; S.tabDrag = nil
+		if P then stopMove(P) end
+	end)
+	strip.tabs[i] = b
+	return b
+end
+local function refreshStacks()
+	S.strips = S.strips or {}
+	local used = {}
+	for host, st in pairs(stacks()) do
+		local act
+		for _, id in ipairs(st.ids) do if UI.stackActive(id) then act = S.panels[id] end end
+		if act and act.data then
+			used[host] = true
+			local strip = S.strips[host]
+			if not strip then strip = CreateFrame("Frame", nil, UIParent); strip.tabs = {}; strip:SetFrameStrata("MEDIUM"); S.strips[host] = strip end
+			local sig = act.id
+			for _, id in ipairs(st.ids) do sig = sig .. "|" .. id .. (S.panels[id] and S.panels[id].data and shortTitle(S.panels[id]) or "") end
+			if strip.sig ~= sig then
+				strip.sig = sig
+				strip:ClearAllPoints(); strip:SetPoint("BOTTOMLEFT", act.frame, "TOPLEFT", 0, 1)
+				local x, n = 0, 0
+				for _, id in ipairs(st.ids) do
+					local Q = S.panels[id]
+					if Q and Q.data and not Q.removed then
+						n = n + 1
+						local b = tabButton(strip, n)
+						b.pid = id
+						local label = shortTitle(Q)
+						b.txt:SetText(label)
+						local w = max(40, #label * 6 + 12)
+						b:ClearAllPoints(); b:SetPoint("BOTTOMLEFT", strip, "BOTTOMLEFT", x, 0); b:SetSize(w, 16)
+						if id == act.id then b.bg:SetColorTexture(0.96, 0.77, 0.09, 0.85); b.txt:SetTextColor(0, 0, 0) else b.bg:SetColorTexture(0, 0, 0, 0.6); b.txt:SetTextColor(0.85, 0.85, 0.85) end
+						b:Show()
+						x = x + w + 2
+					end
+				end
+				for i = n + 1, #strip.tabs do strip.tabs[i]:Hide() end
+				strip:SetSize(max(1, x), 16)
+			end
+			strip:SetScale(act.frame:GetScale() or 1)
+			strip:SetAlpha(act.alpha or 1)
+			if act.shown then strip:Show() else strip:Hide() end
+		end
+	end
+	for host, strip in pairs(S.strips) do if not used[host] then strip:Hide(); strip.sig = nil end end
+end
+UI.refreshStacks = refreshStacks
+
 ---------------------------------------------------------------- visibility driver
 local function computeTarget(P)
 	if S.hidden or P.removed then return 0 end
+	if not UI.stackActive(P.id) then return 0 end
 	local d = P.data
 	if editMode or manualEdit or P.moving then return max(0.9, (d.alpha or 1) * DB.alpha) end
 	local v = d.visibility or {}
@@ -1182,6 +1342,7 @@ driver:SetScript("OnUpdate", function(_, dt)
 			if show ~= P.shown then P.shown = show; if show then P.frame:Show() else P.frame:Hide() end; autoStack() end
 		end
 	end
+	if DB.stacks and next(DB.stacks) then local okS, errS = pcall(refreshStacks); if not okS then lerr("stacks: " .. tostring(errS)) end end
 end)
 
 ---------------------------------------------------------------- toasts
@@ -2171,6 +2332,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "unlock" then DB.locked = false; say("unlocked: drag a panel by its title, or hold Shift and drag anywhere on it")
 	elseif cmd == "me" then DB.hideMe = not DB.hideMe; pcall(refreshBuiltin); say(DB.hideMe and "character panel hidden" or "character panel shown")
 	elseif cmd == "inbox" then DB.hideInbox = not DB.hideInbox; pcall(refreshBuiltin); say(DB.hideInbox and "coach inbox hidden" or "coach inbox shown")
+	elseif cmd == "unstack" then say(UI.unstackAll() .. " stacked window group(s) separated")
 	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
 	elseif cmd == "edit" then manualEdit = not manualEdit; say(manualEdit and "edit mode on: drag any panel, /wfui edit again to finish" or "edit mode off")
@@ -2179,7 +2341,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "reset" then DB.user = {}; for _, P in pairs(S.panels) do if P.data then P.dirty = true; placePanel(P) end end; say("positions, collapsed panels and ticks reset")
 	elseif cmd == "demo" then S.boot = true; pcall(applyDoc, DEMO); say("demo shown; the mentor replaces it on the next update")
 	elseif cmd == "dump" then for _, l in ipairs(stateLines()) do print(l) end
-	else say("/wfui show|hide|toggle|lock|unlock|edit|me|inbox|mentortab on|off|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
+	else say("/wfui show|hide|toggle|lock|unlock|edit|unstack|me|inbox|mentortab on|off|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
 	S.dirtyState = true
 end
 

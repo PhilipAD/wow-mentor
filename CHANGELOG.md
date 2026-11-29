@@ -1,5 +1,7 @@
 # Changelog
 
+- Stacked overlay panels: drop a panel on another panel's title and they become one window with tabs; click a tab to show that panel, drag a tab away to separate it. `/wfui unstack` separates everything.
+
 - `wowui context --watch` (launchd service): when the zone, the quest log or the level changes (and every 10 minutes) it rebuilds the `here` panel (title, kill list from the database, hand-ins, rares), the playbook Now line and the skill numbers in `crafts`, refreshes unit marks, and logs a zone_entered incident so the mentor re-researches the zone next session.
 
 - Error guard: the addon reports Lua errors and Guidelime guide parse errors as `addon_error` events; `wowui guard --watch` (a launchd service) records them as incidents (`wowui incidents`), undoes a guide edit that made a guide fail to parse, and restarts dead services. The tug linter now rejects a wrong zone name in `[G x,y Zone]`.
