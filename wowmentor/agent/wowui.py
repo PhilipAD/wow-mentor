@@ -1491,7 +1491,7 @@ def sync_status():
     return st
 
 
-def cmd_sync(a):
+def cmd_macsync(a):
     """Two-Mac sync: when it last ran here and whether it worked (it runs by itself every 5 minutes)."""
     st = sync_status()
     st["how"] = "newest file wins both ways: mentor code, notes, guide pack, WoWFeed addon, WTF/Account. Saved data is never written into a Mac while WoW runs there."
@@ -2615,7 +2615,7 @@ def main():
     p = add("selftest", cmd_selftest, "end-to-end test of every trigger and watcher (injects harmless test events and times each reaction)")
     p = add("master", cmd_master, "one page with everything known right now: character, points, route, professions and costs, every addon, fight patterns, problems")
     p = add("facts", cmd_facts, "hard facts for planning: flight points he really knows, hearthstone, riding, gold; and how to read every data source")
-    p = add("sync", cmd_sync, "two-Mac sync status (it runs by itself every 5 minutes)")
+    p = add("macsync", cmd_macsync, "two-Mac sync status (it runs by itself every 5 minutes)")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")
