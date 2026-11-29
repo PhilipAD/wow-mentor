@@ -166,6 +166,25 @@ class CombatLogTests(unittest.TestCase):
         self.assertTrue(any("No curse cast" in x for x in W.fight_fixes(C, f(False))))
         self.assertFalse(any("No curse cast" in x for x in W.fight_fixes(C, f(True))))
 
+    def test_enemy_activity_is_captured(self):
+        E = "Player-9-ZZZ"
+        L = ["11/28 20:00:00.000-5  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1"] + fight(E, "Mage", 10)
+        hf = "0x548"
+        L.insert(4, line(11, 500, 'SPELL_CAST_START,%s,"Mage-R",%s,0x0,0000,nil,0x80000000,0x80000000,133,"Fireball",0x4' % (E, hf)))
+        L.insert(5, line(12, 0, 'SPELL_CAST_SUCCESS,%s,"Mage-R",%s,0x0,%s,%s,%s,0x0,2139,"Counterspell",0x40,%s' % (E, hf, ME, MN, MF, adv(E))))
+        L.insert(6, line(12, 100, 'SPELL_AURA_APPLIED,%s,"Mage-R",%s,0x0,%s,%s,%s,0x0,118,"Polymorph",0x40,DEBUFF' % (E, hf, ME, MN, MF)))
+        L.insert(7, line(12, 200, 'SPELL_AURA_APPLIED,%s,"Mage-R",%s,0x0,%s,"Mage-R",%s,0x0,11426,"Ice Barrier",0x10,BUFF' % (E, hf, E, hf)))
+        f = C.analyse(L, year=2026)["fights"][0]
+        self.assertEqual(f["enemy_casts"].get("Counterspell"), 1)
+        self.assertEqual(f["enemy_casts"].get("Fireball"), 1)
+        self.assertEqual(f["debuffs_on_me"], {"Polymorph": 1})
+        self.assertEqual(f["enemy_buffs"], {"Ice Barrier": 1})
+        self.assertIn("Counterspell", f["enemy_spells"])
+        self.assertEqual(f["opener"][:2], ["Shadow Bolt", "Corruption"])
+        from wowmentor.agent import insights as I
+        rows = {r["key"]: r["text"] for r in I.findings([dict(f, kind="pvp")] * 1 + [])}
+        self.assertTrue(any(k.startswith("enemy:Mage") and "Counterspell" in v and "Polymorph" in v and "Ice Barrier" in v for k, v in rows.items()), rows)
+
     def test_bad_lines_are_ignored(self):
         r = C.analyse(["", "garbage", "11/28 99:99:99.000-5  X,1", "11/28 20:00:00.000-5  SPELL_DAMAGE,1"], year=2026)
         self.assertEqual(r["fights"], [])

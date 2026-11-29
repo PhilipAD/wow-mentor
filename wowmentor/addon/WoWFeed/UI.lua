@@ -2471,22 +2471,42 @@ local function unitInfo(u)
 		casting = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u))), onParty = UI.partyTargetOf(u),
 		onMe = truthy(call(UnitIsUnit, u .. "target", "player")), onPet = truthy(call(UnitIsUnit, u .. "target", "pet")) }
 end
--- enemies fighting him or his demon, the current target first
+-- enemies fighting him or his demon, the current target first; then every enemy player in view (nameplate, focus, mouseover) even
+-- when nobody is fighting yet (idle = true), so the matchup is on screen before the first spell
 function UI.comboThreats()
 	local out, seen = {}, {}
 	local t = unitInfo("target")
 	if t then t.isTarget = true; out[1] = t; seen[t.guid] = true end
-	for i = 1, 40 do
-		local u = "nameplate" .. i
+	local idle = {}
+	local function look(u)
 		local info = unitInfo(u)
-		if info and not seen[info.guid] and (info.onMe or info.onPet or info.onParty) and truthy(call(UnitAffectingCombat, u)) then
+		if not info or seen[info.guid] then return end
+		if (info.onMe or info.onPet or info.onParty) and truthy(call(UnitAffectingCombat, u)) then
 			seen[info.guid] = true
-			out[#out + 1] = info
-			if #out >= 6 then break end
+			if #out < 6 then out[#out + 1] = info end
+		elseif info.player then
+			seen[info.guid] = true; info.idle = true
+			idle[#idle + 1] = info
 		end
 	end
+	for i = 1, 40 do look("nameplate" .. i) end
+	look("focus"); look("mouseover")
+	for _, info in ipairs(idle) do if #out < 9 then out[#out + 1] = info end end
 	return out
 end
+-- what the PvP addon (Warlords Forever) has on record for this player: how often he killed you and you him
+function UI.pvpHistory(name)
+	local res
+	pcall(function()
+		local db = WarlordsForeverCharDB
+		if type(db) ~= "table" or type(db.players) ~= "table" or not name then return end
+		for _, p in pairs(db.players) do
+			if type(p) == "table" and p.name == name then res = { deaths = tonumber(p.deaths) or 0, kills = tonumber(p.kills) or 0 }; return end
+		end
+	end)
+	return res
+end
+local CLASS_NAME = { MAGE = "Mage", PRIEST = "Priest", WARLOCK = "Warlock", SHAMAN = "Shaman", DRUID = "Druid", HUNTER = "Hunter", ROGUE = "Rogue", WARRIOR = "Warrior", PALADIN = "Paladin" }
 -- Player matchups for the spells he has now (no Death Coil, Howl of Terror, Exhaustion or Spell Lock yet). Rules behind every row:
 -- instants first; never hard-cast Shadow Bolt into a class with an interrupt (a Kick, Counterspell, Pummel or Earth Shock on a
 -- Shadow spell locks Fear, curses and DoTs too, Fire stays open, so bait with Searing Pain); a bane and a curse sit together;
@@ -2556,11 +2576,17 @@ local function rowFor(key, seq, note)
 end
 -- the decision table: situation -> title, icon sequence, and the action for every other enemy
 function UI.comboFor(threats, pet, me)
-	local t = threats[1]
-	if not t then return nil end
+	if not threats[1] then return nil end
 	me = me or {}
+	-- engaged: the target and whoever is fighting him, his demon or his party. watching: enemy players in view who have not started
+	local all, watching = threats, {}
+	threats = {}
+	for _, x in ipairs(all) do if x.idle then watching[#watching + 1] = x else threats[#threats + 1] = x end end
+	local quiet = #threats == 0
+	if quiet then threats[1] = watching[1] end
+	local t = threats[1]
 	local n = #threats
-	local res = { others = {} }
+	local res = { others = {}, players = {} }
 	local cc = (pet == "Succubus" and knows("Seduction")) and "Seduction" or "Fear"
 	local players = 0
 	for _, x in ipairs(threats) do if x.player then players = players + 1 end end
@@ -2574,7 +2600,7 @@ function UI.comboFor(threats, pet, me)
 		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Bane of Agony", "Drain Life" }), "Fear the nearest, Corruption on each, move toward guards or leave."
 	elseif t.player then
 		local c = PVP_COMBO[t.class or ""] or { { "Corruption", "Bane of Agony", "Fear", "Drain Life" }, "DoT, Fear, drain." }
-		res.title = "Player" .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
+		res.title = (quiet and "Player nearby" or "Player") .. (t.class and CLASS_NAME[t.class] and (": " .. CLASS_NAME[t.class]) or "") .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
 		res.seq, res.note, res.tuned = rowFor("pvp:" .. (t.class or "?"), c[1], c[2])
 	elseif n >= 4 then
 		res.title = n .. " on you: too many"
@@ -2592,13 +2618,14 @@ function UI.comboFor(threats, pet, me)
 		res.title = "One enemy"
 		res.seq, res.note, res.tuned = rowFor("one", { "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }, "Demon in first. Wand to finish.")
 	end
-	res.now = UI.comboNow(t)
+	if quiet and #watching >= 2 and not stronger then res.title = #watching .. " players nearby"; res.note = "Row is for the first one. Click a face to target. " .. res.note end
+	res.now = (not quiet) and UI.comboNow(t) or nil
 	if res.now and res.now.immune then                         -- he cannot be Feared right now: take Fear out of the row
 		local kept = {}
 		for _, nm in ipairs(res.seq) do if nm ~= "Fear" and nm ~= "Seduction" then kept[#kept + 1] = nm end end
 		res.seq = kept
 	end
-	res.seq = stillToDo(res.seq, filler)                       -- what is already on the target drops out of the row
+	if not quiet then res.seq = stillToDo(res.seq, filler) end  -- what is already on the target drops out of the row
 	if not t.player and me.shards == 0 and knows("Drain Soul") then res.seq[#res.seq + 1] = "Drain Soul"; res.note = res.note .. " Last hit with Drain Soul: you have no shard." end
 	-- what each other enemy gets: the first one is crowd controlled, the rest get Corruption
 	local ccUsed = false
@@ -2608,8 +2635,16 @@ function UI.comboFor(threats, pet, me)
 		if not ccUsed and not o.player and (cc ~= "Seduction" or o.humanoid) then act, ccUsed = cc, true
 		elseif not ccUsed and o.player and knows("Fear") then act, ccUsed = "Fear", true
 		else act = knows("Corruption") and "Corruption" or nil end
-		res.others[#res.others + 1] = { name = o.name, action = act, onPet = o.onPet and not o.onMe, player = o.player, onParty = (not o.onMe and not o.onPet) and o.onParty or nil, casting = o.casting }
+		if o.player then o.action = act
+		else res.others[#res.others + 1] = { name = o.name, action = act, onPet = o.onPet and not o.onMe, player = o.player, onParty = (not o.onMe and not o.onPet) and o.onParty or nil, casting = o.casting } end
 	end
+	-- every enemy player in view gets a face he can click to target: engaged ones first, then the ones only watching
+	local function face(o)
+		res.players[#res.players + 1] = { name = o.name, class = o.class, level = o.level, action = o.action, isTarget = o.isTarget, idle = o.idle, onMe = o.onMe,
+			onPet = o.onPet and not o.onMe, onParty = (not o.onMe and not o.onPet) and o.onParty or nil, casting = o.casting, history = UI.pvpHistory(o.name) }
+	end
+	for _, o in ipairs(threats) do if o.player then face(o) end end
+	for _, o in ipairs(watching) do if o ~= t then face(o) end end
 	return res
 end
 function UI.comboReminders()
@@ -2664,6 +2699,20 @@ local function buildCombo()
 		for _, o in ipairs(combo.others) do
 			add({ type = "icon", spell = o.action and SPELL_IDS[o.action] or nil, texture = (not o.action) and "Ability_DualWield" or nil, iconSize = 20,
 				text = (o.action or "Attack") .. ": " .. o.name .. (o.onPet and " (on your demon)" or "") .. (o.onParty and (" (on " .. o.onParty .. ")") or "") .. (o.casting and (" casting " .. o.casting) or "") })
+		end
+		for _, o in ipairs(combo.players or {}) do
+			local bits = { o.name }
+			local cls = o.class and CLASS_NAME[o.class]
+			if cls then bits[#bits + 1] = cls .. ((o.level and o.level > 0) and (" " .. o.level) or (o.level and " ??" or "")) end
+			local st = {}
+			if o.isTarget then st[#st + 1] = "your target" end
+			if o.onMe then st[#st + 1] = "on you" elseif o.onPet then st[#st + 1] = "on your demon" elseif o.onParty then st[#st + 1] = "on " .. o.onParty end
+			if o.casting then st[#st + 1] = "casting " .. o.casting end
+			if o.history and o.history.deaths > 0 then st[#st + 1] = "killed you " .. o.history.deaths .. "x" end
+			if o.history and o.history.kills > 0 then st[#st + 1] = "you killed " .. o.history.kills .. "x" end
+			local col = (o.onMe or o.onPet or o.onParty) and "#ff5a36" or (o.idle and "#c8c8c8" or "#f5c518")
+			add({ type = "icon", texture = o.class and CLASS_NAME[o.class] and ("ClassIcon_" .. CLASS_NAME[o.class]) or "Achievement_PVP_H_01", iconSize = 24, targets = { o.name },
+				text = "[c=" .. col .. "]" .. (o.action and (o.action .. ": ") or "") .. table.concat(bits, ", ") .. "[/c]" .. (#st > 0 and ("\n" .. table.concat(st, ", ")) or "") })
 		end
 	else
 		for _, r in ipairs(rem) do add({ type = "icon", spell = SPELL_IDS[r.spell], iconSize = 22, text = r.text }) end

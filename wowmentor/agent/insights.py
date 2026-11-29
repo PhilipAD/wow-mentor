@@ -97,9 +97,39 @@ def findings(fights, known=None, extra=None):
         out.append({"key": key, "text": text, "n": n, "strength": strength or _tag(n), "weight": weight})
     # only fights he actually fought: being hit while running past is not a fight
     mobs = [f for f in fights if f.get("kind", "").startswith("pack") and f.get("seconds", 0) >= 6 and f.get("damage", 0) > 0 and f.get("casts", 2) >= 2]
+    # what enemy players actually did to him, by class (from every cast, buff and debuff in the log)
+    try:
+        from . import combatknow as K
+        byc = {}
+        for f in fights:
+            if f.get("kind") != "pvp":
+                continue
+            cls = K.class_from_spells(f.get("enemy_spells", []))
+            if cls:
+                d = byc.setdefault(cls, {"n": 0, "lost": 0, "won": 0, "casts": {}, "debuffs": {}, "buffs": {}})
+                d["n"] += 1; d["lost"] += 1 if f.get("deaths") else 0; d["won"] += 1 if f.get("kills") and not f.get("deaths") else 0
+                for k, v in (f.get("enemy_casts") or {}).items():
+                    d["casts"][k] = d["casts"].get(k, 0) + v
+                for k, v in (f.get("debuffs_on_me") or {}).items():
+                    d["debuffs"][k] = d["debuffs"].get(k, 0) + v
+                for k, v in (f.get("enemy_buffs") or {}).items():
+                    d["buffs"][k] = d["buffs"].get(k, 0) + v
+        for cls, d in sorted(byc.items(), key=lambda kv: -kv[1]["n"]):
+            top = lambda m, n=4: ", ".join("%s x%d" % (k, v) for k, v in sorted(m.items(), key=lambda kv: -kv[1])[:n])
+            bits = []
+            if d["casts"]:
+                bits.append("cast " + top(d["casts"]))
+            if d["debuffs"]:
+                bits.append("put on you " + top(d["debuffs"], 3))
+            if d["buffs"]:
+                bits.append("used " + top(d["buffs"], 3))
+            if bits:
+                add("enemy:" + cls, "%s (%d fight%s, won %d, lost %d): %s." % (cls, d["n"], "" if d["n"] == 1 else "s", d["won"], d["lost"], "; ".join(bits)), d["n"], "early signal" if d["n"] < 5 else "solid", 58)
+    except Exception:
+        pass
     if len(mobs) < MIN_N:
         rows = [{"key": k, "text": t, "n": m, "strength": "solid" if m >= 120 else "early signal", "weight": w} for k, t, m, w in (extra or [])]
-        return rows + [{"key": "more", "text": "Only %d fights stored. Findings start at %d." % (len(mobs), MIN_N), "n": len(mobs), "strength": "none", "weight": 0}]
+        return out + rows + [{"key": "more", "text": "Only %d fights stored. Findings start at %d." % (len(mobs), MIN_N), "n": len(mobs), "strength": "none", "weight": 0}]
     # 1. damage per mana and per second of casting, measured
     eff = spell_efficiency(fights)
     pm = sorted([e for e in eff if e["dmg_per_mana"]], key=lambda e: -e["dmg_per_mana"])
@@ -160,6 +190,14 @@ def findings(fights, known=None, extra=None):
         low = [f for f in withmana if f["mana_end"] < 0.2 * f["max_mana"]]
         add("oom", "You ended %d of %d longer fights under 20%% mana.%s" % (len(low), len(withmana), " Mana is not what limits you: you can afford the curse and every DoT." if len(low) * 5 < len(withmana) else " Mana is limiting you: lean on the best damage per mana above."),
             len(withmana), None, 55)
+    deb = {}
+    for f in mobs:
+        for k, v in (f.get("debuffs_on_me") or {}).items():
+            deb[k] = deb.get(k, 0) + 1
+    if deb:
+        common = sorted(deb.items(), key=lambda kv: -kv[1])[:4]
+        if common[0][1] >= 3:
+            add("debuffs", "Debuffs mobs put on you most: " + ", ".join("%s (%d fights)" % kv for kv in common) + ".", sum(v for _k, v in common), None, 35)
     for u in usage_audit(fights, known):
         add(u["key"], "Under-used: " + u["text"], u["of"], _tag(u["of"]), 78)
     for key, text, minutes, weight in (extra or []):

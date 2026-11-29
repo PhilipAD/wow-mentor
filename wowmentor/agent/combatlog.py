@@ -102,7 +102,7 @@ def hostile_npc(g):
 
 def new_fight(t):
     return {"start": t, "end": t, "targets": {}, "spells": {}, "pet": 0.0, "taken": 0.0, "taken_by": {}, "casts": [], "auras": {},
-            "open": {}, "enemy_spells": set(), "deaths": 0, "kills": 0, "kill_names": [], "encounter": None, "mana0": None, "mana1": None, "maxmana": None, "heal": 0.0}
+            "open": {}, "enemy_spells": set(), "enemy_casts": {}, "debuffs_on_me": {}, "enemy_buffs": {}, "deaths": 0, "kills": 0, "kill_names": [], "encounter": None, "mana0": None, "mana1": None, "maxmana": None, "heal": 0.0}
 
 
 def spell_row(fight, name, sid):
@@ -150,6 +150,19 @@ def analyse(lines, me=None, year=None):
             continue
         mine_src = d["sg"] == myguid or (d["sf"] & MINE and d["sf"] & PETISH)
         mine_dst = d["dg"] == myguid
+        # what the enemies in this fight do, whoever they do it to: casts, the buffs they put up, the debuffs they put on him
+        if cur and t - cur["end"] <= GAP and d.get("spell") and not mine_src and (d["sf"] & HOSTILE or d["sg"] in cur["targets"]):
+            involved = d["sg"] in cur["targets"] or mine_dst or (d["df"] & MINE and d["df"] & PETISH)
+            if involved:
+                who = "player" if d["sg"].startswith("Player-") else "npc"
+                if ev in ("SPELL_CAST_SUCCESS", "SPELL_CAST_START"):
+                    key = d["spell"]
+                    c = cur["enemy_casts"].setdefault(key, {"n": 0, "by": who, "started": 0})
+                    c["n" if ev == "SPELL_CAST_SUCCESS" else "started"] += 1
+                elif ev == "SPELL_AURA_APPLIED" and mine_dst and d.get("aura") == "DEBUFF":
+                    cur["debuffs_on_me"][d["spell"]] = cur["debuffs_on_me"].get(d["spell"], 0) + 1
+                elif ev == "SPELL_AURA_APPLIED" and d["dg"] == d["sg"] and d.get("aura") == "BUFF":
+                    cur["enemy_buffs"][d["spell"]] = cur["enemy_buffs"].get(d["spell"], 0) + 1
         if not (mine_src or mine_dst):
             continue
         if ev == "SPELL_CAST_START" and d["sg"] == myguid:
@@ -294,7 +307,10 @@ def summary(fg):
             "spells": spells, "dot_uptime": uptime, "casts": ncast, "cpm": round(ncast / dur * 60, 1), "idle_s": round(idle, 1),
             "active_pct": round(100 * max(0.0, 1 - idle / dur)), "mana_spent": round(cost), "mana_start": fg["mana0"], "mana_end": fg["mana1"],
             "max_mana": fg["maxmana"], "taken": round(fg["taken"]), "taken_by": {k: round(v) for k, v in sorted(fg["taken_by"].items(), key=lambda kv: -kv[1])[:4]},
-            "enemy_spells": sorted(fg["enemy_spells"])[:30], "opener": [c[1] for c in casts if c[1] not in ("Shoot", "Auto Shot")][:5], "deaths": fg["deaths"], "kills": fg["kills"], "kill_names": fg["kill_names"][:6], "encounter": fg["encounter"]}
+            "enemy_spells": sorted(set(fg["enemy_spells"]) | {k for k, v in fg["enemy_casts"].items() if v["by"] == "player"})[:40],
+            "enemy_casts": {k: v["n"] + v["started"] for k, v in sorted(fg["enemy_casts"].items(), key=lambda kv: -(kv[1]["n"] + kv[1]["started"]))[:25]},
+            "debuffs_on_me": dict(sorted(fg["debuffs_on_me"].items(), key=lambda kv: -kv[1])[:15]), "enemy_buffs": dict(sorted(fg["enemy_buffs"].items(), key=lambda kv: -kv[1])[:15]),
+            "opener": [c[1] for c in casts if c[1] not in ("Shoot", "Auto Shot")][:5], "deaths": fg["deaths"], "kills": fg["kills"], "kill_names": fg["kill_names"][:6], "encounter": fg["encounter"]}
 
 
 # ---------------------------------------------------------------- the rotation model

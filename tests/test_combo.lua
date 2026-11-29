@@ -31,7 +31,7 @@ check(r.title:find("too many", 1, true), "four: says too many")
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
 KNOWN["Searing Pain"] = 1
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
-check(r.title == "Player" and seq(r) == "Bane of Agony>Corruption>Curse of Tongues>Searing Pain>Fear" and r.note:find("Counterspell", 1, true), "mage: instants, bait, then Fear: " .. seq(r))
+check(r.title == "Player: Mage" and seq(r) == "Bane of Agony>Corruption>Curse of Tongues>Searing Pain>Fear" and r.note:find("Counterspell", 1, true), "mage: instants, bait, then Fear: " .. seq(r))
 check(not seq(r):find("Shadow Bolt", 1, true), "never Shadow Bolt into a class with an interrupt")
 KNOWN["Will to Survive"] = 1
 r = UI.comboFor({ { name = "Tax", player = true, class = "ROGUE", guid = "q" } }, "Imp")
@@ -44,7 +44,18 @@ end
 r = UI.comboFor({ { name = "Big", player = true, class = "MAGE", guid = "s", level = 35 } }, "Imp", { level = 28 })
 check(r.title:find("Stronger player", 1, true) and r.seq[1] == "Fear", "a player 5 or more above him: escape")
 r = UI.comboFor({ { name = "A", player = true, class = "MAGE", guid = "s1" }, { name = "B", player = true, class = "ROGUE", guid = "s2" } }, "Imp", { level = 28 })
-check(r.title == "2 players" and r.others[1].action == "Fear", "two players: Fear one")
+check(r.title == "2 players" and #r.others == 0 and r.players[2].action == "Fear" and r.players[2].name == "B", "two players: Fear one, both have a face")
+-- enemy players in view who have not started anything: the matchup row is up already and every one has a face to click
+r = UI.comboFor({ { name = "Idle Mage", player = true, class = "MAGE", guid = "i1", idle = true, level = 28 } }, "Imp", { level = 28 })
+check(r and r.title == "Player nearby: Mage" and seq(r):find("Fear", 1, true) and #r.players == 1 and r.players[1].idle and r.now == nil, "a player in view with no target: row ready")
+r = UI.comboFor({ { name = "I1", player = true, class = "MAGE", guid = "i1", idle = true }, { name = "I2", player = true, class = "ROGUE", guid = "i2", idle = true } }, "Imp", { level = 28 })
+check(r.title == "2 players nearby" and #r.players == 2, "two watching players: " .. r.title)
+r = UI.comboFor({ { name = "Gnoll", guid = "a", isTarget = true }, { name = "Lurker", player = true, class = "ROGUE", guid = "i3", idle = true } }, "Imp", { level = 28 })
+check(r.title == "One enemy" and #r.others == 0 and #r.players == 1 and r.players[1].name == "Lurker", "a watching player does not change the mob row but is listed: " .. r.title)
+WarlordsForeverCharDB = { players = { x = { name = "Lurker", deaths = 2, kills = 1 } } }
+r = UI.comboFor({ { name = "Lurker", player = true, class = "ROGUE", guid = "i3", idle = true } }, "Imp", { level = 28 })
+check(r.players[1].history and r.players[1].history.deaths == 2 and r.players[1].history.kills == 1, "history from the PvP addon")
+WarlordsForeverCharDB = nil
 r = UI.comboFor({ { name = "Wolf", guid = "lv", level = 31 } }, "Imp", { level = 28 })
 check(r.title == "Strong enemy", "a mob 3 above him gets the long-fight row")
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 0 })
