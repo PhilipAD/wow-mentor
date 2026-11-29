@@ -553,6 +553,16 @@ def death_text(d, clock=None):
         if h.get("source") and h["source"] not in names:
             names.append(h["source"])
     n = max(n, len(names))
+    cls = None
+    try:
+        from . import combatknow as K
+        cls = K.class_from_spells([h.get("spell") for h in d.get("last_hits") or []])
+    except Exception:
+        pass
+    if cls and K.MATCHUPS.get(cls) and n <= 2:
+        m = K.MATCHUPS[cls]
+        return "Died %s%s to %s (%s). %sNext time: %s. %s" % (time.strftime("%H:%M", time.localtime(d.get("t") or (clock or time.time)())), (" at " + (d.get("subzone") or d.get("zone"))) if (d.get("subzone") or d.get("zone")) else "",
+                                                             who, cls, ("Last hits: " + hits + ". ") if hits else "", m[1], m[2])
     if n >= 3:
         fix = "%d were on you. Pull one, Fear the second, and leave as soon as a third joins." % n
     elif n == 2:

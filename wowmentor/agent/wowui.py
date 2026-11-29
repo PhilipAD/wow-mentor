@@ -717,31 +717,46 @@ def no_source(t):
     return re.sub(r"\s*\((?:Wowhead|wowfdb|wowcamp|Blizzard|Warcraft)[^\n]*\)$", "", t or "")
 
 
+def fight_page(C, f, rot=None):
+    """One page of the fight review: what happened and what to do better, in plain words."""
+    kind = f["kind"].replace("pack", "pack of ").replace("pvp", "PvP")
+    foe = ""
+    if f["kind"] == "pvp":
+        from . import combatknow as K
+        cls = K.class_from_spells(f.get("enemy_spells", []))
+        who = next((x["name"] for x in f["targets"] if x.get("player")), None)
+        foe = " vs %s" % (cls or (who.split("-")[0] if who else "a player"))
+    elif f["targets"]:
+        foe = " vs " + f["targets"][0]["name"]
+    title = "%s %s%s, %ds" % (time.strftime("%H:%M", time.localtime(f["start"])), kind, foe, f["seconds"])
+    top = ", ".join("%s %d%%" % (x["spell"], round(x["share"] * 100)) for x in f["spells"][:3] if x["damage"])
+    L = ["%d DPS%s. Casting %d%% of the time. Took %d damage.%s" % (f["dps"], (" (pet " + str(round(f["pet_damage"] / max(f["seconds"], 1))) + " more)") if f["pet_damage"] else "",
+                                                                  f["active_pct"], f["taken"], " You died." if f["deaths"] else "")]
+    if top:
+        L.append("Damage: " + top + ".")
+    up = ", ".join("%s %d%%" % (k, round(v * 100)) for k, v in f["dot_uptime"].items() if any(x["spell"] == k and x["ticks"] for x in f["spells"]))
+    if up:
+        L.append("DoT uptime: " + up + ".")
+    tips = [no_source(x) for x in C.advice([f], rot)]
+    L.append("Better: " + (" ".join(tips[:3]) if tips else "nothing to fix, clean fight."))
+    return {"title": title, "text": " ".join(L)[:690]}
+
+
 def combat_panel_ops(C, fights):
-    """Text-only updates for the `fights` panel (created once, then only its text changes, so wherever the player puts it stays)."""
-    def line(f):
-        return "%s, %ds, %d DPS%s" % (f["kind"].replace("pack", "pack of ").replace("pvp", "PvP"), f["seconds"], f["dps"], ", you died" if f["deaths"] else "")
+    """Text-only updates for the `fights` panel (created once, then only its content changes, so wherever the player puts it stays)."""
     rot = C.rotation(fights[-30:]) if fights else {"ok": False}
-    tips = C.advice(fights[-6:], rot) if fights else []
-    last = fights[-3:][::-1]
     by = {}
     for f in fights[-30:]:
         by.setdefault(f["kind"], []).append(f["dps"])
     avg = ", ".join("%s %d" % (k.replace("pack", "pack "), round(sum(v) / len(v))) for k, v in sorted(by.items())) or "none yet"
-    ops = [{"op": "child", "panel": "fights", "component": {"id": "last", "type": "text", "text": ("Last: " + " | ".join(line(f) for f in last[:2])) if last else "No fights logged yet. Fight something with /combatlog on."}},
-           {"op": "child", "panel": "fights", "component": {"id": "avg", "type": "text", "muted": True, "text": "Average DPS: " + avg}},
-           {"op": "child", "panel": "fights", "component": {"id": "tip", "type": "text", "text": ("Fix: " + no_source(tips[0])) if tips else "Clean so far. Keep DoTs up and queue the next spell early."}}]
-    from . import combatknow as K
-    refs = [t for t in tips[1:] if t.endswith(")") and any(v in t for v in K.SOURCES.values())]
-    if not refs and fights:
-        mt = K.matchup_tip(K.class_from_spells(fights[-1].get("enemy_spells", []))) if fights[-1]["kind"] == "pvp" else None
-        kt = K.BY_KIND.get(fights[-1]["kind"])
-        refs = [mt] if mt else ["%s (%s)" % (kt[0][0], K.SOURCES[kt[0][1]])] if kt else []
-    if refs:
-        txt = no_source(refs[0])      # the panel gives the advice, not where it came from
-        ops.append({"op": "child", "panel": "fights", "component": {"id": "ref", "type": "text", "muted": True, "text": txt}})
+    ops = [{"op": "child", "panel": "fights", "component": {"id": "avg", "type": "text", "muted": True, "text": "Average DPS: " + avg}}]
+    if fights:
+        pages = [fight_page(C, f, rot) for f in fights[-10:][::-1]]
+        ops.append({"op": "child", "panel": "fights", "component": {"id": "last", "type": "pager", "pages": pages}})
     else:
-        ops.append({"op": "remove", "panel": "fights", "child": "ref"})
+        ops.append({"op": "child", "panel": "fights", "component": {"id": "last", "type": "text", "text": "No fights logged yet. Fight something with /combatlog on."}})
+    ops.append({"op": "remove", "panel": "fights", "child": "tip"})
+    ops.append({"op": "remove", "panel": "fights", "child": "ref"})
     return ops
 
 

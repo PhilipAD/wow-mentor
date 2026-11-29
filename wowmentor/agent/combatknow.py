@@ -31,7 +31,7 @@ MATCHUPS = {
 # a spell seen from an enemy player tells us the class
 CLASS_OF = {
     "Rogue": ("Sinister Strike", "Backstab", "Eviscerate", "Kick", "Cheap Shot", "Kidney Shot", "Gouge", "Garrote", "Ambush", "Sap", "Shank", "Blind"),
-    "Mage": ("Frostbolt", "Fireball", "Polymorph", "Counterspell", "Frost Nova", "Blink", "Arcane Missiles", "Pyroblast", "Fire Blast", "Cone of Cold"),
+    "Mage": ("Frostbolt", "Fireball", "Polymorph", "Counterspell", "Frost Nova", "Blink", "Arcane Missiles", "Pyroblast", "Fire Blast", "Cone of Cold", "Scorch", "Ignite", "Arcane Explosion", "Frostfire Bolt"),
     "Paladin": ("Judgement", "Holy Light", "Divine Shield", "Hammer of Justice", "Seal of Command", "Crusader Strike", "Consecration", "Lay on Hands", "Exorcism"),
     "Priest": ("Power Word: Shield", "Smite", "Mind Blast", "Shadow Word: Pain", "Mind Flay", "Psychic Scream", "Flash Heal", "Renew", "Holy Fire"),
     "Druid": ("Moonfire", "Wrath", "Rejuvenation", "Entangling Roots", "Starfire", "Rake", "Rip", "Maul", "Swipe", "Bash", "Regrowth"),

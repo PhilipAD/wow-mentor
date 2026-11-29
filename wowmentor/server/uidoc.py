@@ -38,7 +38,7 @@ COLOR_NAMES = {
 }
 HEX = re.compile(r"^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 ID = re.compile(r"^[A-Za-z0-9_.:-]{1,40}$")
-COMPONENT_TYPES = ("heading", "text", "checklist", "progress", "kv", "callout", "timer", "icon", "divider", "spacer", "row")
+COMPONENT_TYPES = ("heading", "text", "checklist", "progress", "kv", "callout", "timer", "icon", "divider", "spacer", "row", "pager")
 
 
 class OpError(ValueError):
@@ -186,6 +186,7 @@ COMPONENT_FIELDS = {
     "kv": {"keyColor": _color},
     "checklist": {"title": _str, "numbered": _bool},
     "row": {"gap": _num(0, 24)},
+    "pager": {"title": _str},        # pages: [{title, text}] the player flips through with < and > (newest first); the page is kept in the game
 }
 AUTO_TYPES = {
     "quest_done": {"quest": (_int(1, 10_000_000), True)},
@@ -266,9 +267,20 @@ def normalize_component(c, errs, path, depth=0):
         return None
     spec = dict(COMPONENT_COMMON)
     spec.update(COMPONENT_FIELDS[t])
-    out = _apply_fields(spec, c, errs, path, allow_extra=("type", "items", "rows", "children"))
+    out = _apply_fields(spec, c, errs, path, allow_extra=("type", "items", "rows", "children", "pages"))
     out["type"] = t
-    if t == "checklist":
+    if t == "pager":
+        pages = c.get("pages")
+        if not isinstance(pages, list) or not pages:
+            errs.append("%s.pages: pager needs a non-empty list of {title, text}" % path)
+        else:
+            out["pages"] = []
+            for i, pg in enumerate(pages[:20]):
+                if not isinstance(pg, dict) or not isinstance(pg.get("text"), str):
+                    errs.append("%s.pages[%d]: must be {title, text}" % (path, i))
+                    continue
+                out["pages"].append({"title": str(pg.get("title", ""))[:80], "text": pg["text"][:700]})
+    elif t == "checklist":
         items = c.get("items")
         if not isinstance(items, list) or not items:
             errs.append("%s.items: checklist needs a non-empty list of items" % path)

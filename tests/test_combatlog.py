@@ -111,6 +111,21 @@ class CombatLogTests(unittest.TestCase):
         self.assertIn("Throw for 37", t)
         self.assertIn("Two were on you", C.death_text({"killer": {"name": "X"}, "attackers": 2}))
         self.assertIn("elite", C.death_text({"killer": {"name": "X", "elite": True}}))
+        pv = C.death_text({"killer": {"name": "Xakras"}, "attackers": 1, "last_hits": [{"amount": 60, "source": "Xakras", "spell": "Scorch"}, {"amount": 24, "source": "Xakras", "spell": "Ignite"}]})
+        self.assertIn("(Mage)", pv)
+        self.assertIn("DoTs before Counterspell", pv)
+
+    def test_fight_pages(self):
+        from wowmentor.agent import wowui as W
+        L = ["11/28 20:00:00.000-5  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1"] + fight("Creature-0-1-2-3-100-0001", "Murloc", 10)
+        f = C.analyse(L, year=2026)["fights"][0]
+        pg = W.fight_page(C, f)
+        self.assertIn("pack of 1 vs Murloc", pg["title"])
+        self.assertIn("Better:", pg["text"])
+        self.assertIn("DoT uptime: Corruption", pg["text"])
+        ops = W.combat_panel_ops(C, [f])
+        pager = [o for o in ops if o.get("component", {}).get("type") == "pager"][0]
+        self.assertEqual(len(pager["component"]["pages"]), 1)
 
     def test_bad_lines_are_ignored(self):
         r = C.analyse(["", "garbage", "11/28 99:99:99.000-5  X,1", "11/28 20:00:00.000-5  SPELL_DAMAGE,1"], year=2026)

@@ -515,6 +515,37 @@ render.kv = function(P, c, x, w, y)
 end
 
 local LEVEL_COLOR = { info = "accent", tip = "accent", good = "good", warn = "warn", bad = "bad" }
+-- pager: pages of {title, text} with < and > to flip through them (page 1 is the newest). The page is remembered per panel in the game.
+render.pager = function(P, c, x, w, y)
+	local size = c.size or P.t.size
+	local pages = type(c.pages) == "table" and c.pages or {}
+	local n = #pages
+	if n == 0 then return 0 end
+	P.page = P.page or {}
+	local key = c.id or "pager"
+	local idx = max(1, min(n, P.page[key] or 1))
+	local pg = pages[idx]
+	local r, g, b = hex(P.t.accent)
+	local function arrow(label, ax, delta, on)
+		local row = nextRow(P)
+		row:SetPoint("TOPLEFT", P.body, "TOPLEFT", ax, -y); row:SetSize(18, size + 4)
+		local fs = nextFS(P); setFont(fs, P, size + 1); fs:SetPoint("TOPLEFT", P.body, "TOPLEFT", ax + 4, -y)
+		fs:SetText(label); if on then fs:SetTextColor(r, g, b, 1) else fs:SetTextColor(0.4, 0.4, 0.4, 1) end
+		if on then
+			row:EnableMouse(true)
+			row:SetScript("OnClick", function() P.page[key] = idx + delta; P.dirty = true; P.lastActivity = now() end)
+		end
+	end
+	arrow("<", x, -1, idx > 1)
+	arrow(">", x + w - 18, 1, idx < n)
+	local head = nextFS(P); setFont(head, P, size); head:SetTextColor(r, g, b, 1)
+	head:SetPoint("TOPLEFT", P.body, "TOPLEFT", x + 22, -y)
+	local hh = measure(head, w - 44, strfmt("%s  (%d of %d)", expand(pg.title or c.title or ""), idx, n), size)
+	local body = nextFS(P); setFont(body, P, size); body:SetTextColor(hex(c.color or P.t.text))
+	body:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -(y + hh + 3))
+	local th = measure(body, w, addIcons(expand(pg.text or "")), size)
+	return hh + 3 + th
+end
 render.callout = function(P, c, x, w, y)
 	local size = c.size or P.t.size
 	local key = LEVEL_COLOR[c.level or "info"] or "accent"
@@ -529,7 +560,7 @@ render.callout = function(P, c, x, w, y)
 	end
 	local fs = nextFS(P); setFont(fs, P, size)
 	fs:SetTextColor(hex(c.color or P.t.text)); fs:SetPoint("TOPLEFT", P.body, "TOPLEFT", x + pad + 4, -cur)
-	local txt = expand(c.text)
+	local txt = addIcons(expand(c.text))
 	local th = measure(fs, w - pad * 2 - 4, txt, size)
 	if hasVars(c.text) then dyn(P, { kind = "text", fs = fs, src = c.text, w = w - pad * 2 - 4, size = size, h = th, last = txt }) end
 	cur = cur + th + pad
