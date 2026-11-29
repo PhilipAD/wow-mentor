@@ -1090,6 +1090,21 @@ function C.hookErrors()
 			end)
 		end
 	end)
+	-- "X has been blocked from an action only available to the Blizzard UI": report which addon and which function, and switch the
+	-- game's taint log on so Logs/taint.log names the code path (the mentor reads it to fix the cause)
+	pcall(function()
+		local bf = CreateFrame("Frame")
+		pcall(bf.RegisterEvent, bf, "ADDON_ACTION_BLOCKED")
+		pcall(bf.RegisterEvent, bf, "ADDON_ACTION_FORBIDDEN")
+		bf:SetScript("OnEvent", function(_, e, addon, func)
+			pcall(function()
+				local stack = ""
+				pcall(function() if debugstack then stack = " | " .. tostring(debugstack(2, 6, 0)):gsub("\n", " < "):sub(1, 180) end end)
+				C.reportError("blocked", (U.str(e) or "?") .. ": " .. (U.str(addon) or "?") .. " -> " .. (U.str(func) or "?") .. stack)
+			end)
+		end)
+		if SetCVar and GetCVar and tostring(GetCVar("taintLog")) ~= "1" then pcall(SetCVar, "taintLog", "1") end
+	end)
 	local frames = { ChatFrame1, ChatFrame2, ChatFrame3, ChatFrame4, ChatFrame5, ChatFrame6, ChatFrame7 }
 	for i = 1, 7 do
 		local f = frames[i]

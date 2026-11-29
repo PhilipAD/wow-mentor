@@ -26,6 +26,10 @@ C.hookErrors()
 handler("Interface/AddOns/Other/Core.lua:5: boom")
 check(passed == "Interface/AddOns/Other/Core.lua:5: boom", "the original handler still runs")
 check(#seen == 1 and seen[1].d.source == "lua" and seen[1].d.text:find("boom", 1, true), "the error became an addon_error event")
+-- a blocked action is reported with the addon and the function
+seen = {}
+W.fire("ADDON_ACTION_BLOCKED", "WoWFeed", "TargetUnit()")
+check(#seen == 1 and seen[1].d.source == "blocked" and seen[1].d.text:find("WoWFeed -> TargetUnit()", 1, true), "blocked action reported: " .. tostring(seen[1] and seen[1].d.text))
 -- opening the auction house raises window_open auction
 seen = {}
 W.fire("AUCTION_HOUSE_SHOW")
