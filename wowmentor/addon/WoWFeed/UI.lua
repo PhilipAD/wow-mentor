@@ -3352,7 +3352,13 @@ function UI.boardTick()
 	for _, info in ipairs(okT and threats or {}) do
 		local unit = info.unit
 		if unit == "target" then                                   -- the target has a nameplate too: find its number
-			for i = 1, 40 do if truthy(call(UnitExists, "nameplate" .. i)) and truthy(call(UnitIsUnit, "nameplate" .. i, "target")) then unit = "nameplate" .. i; break end end
+			-- by identity (id, or the nameplate frame both resolve to), because in a dungeon the game will not say outright
+			-- that "nameplate 3" and "target" are the same unit
+			local tkey = UI.unitKey("target")
+			for i = 1, 40 do
+				local np = "nameplate" .. i
+				if truthy(call(UnitExists, np)) and (truthy(call(UnitIsUnit, np, "target")) or (type(tkey) ~= "string" or tkey:sub(1, 2) ~= "n:") and UI.unitKey(np) == tkey) then unit = np; break end
+			end
 		end
 		local tok = tonumber(tostring(unit):match("^nameplate(%d+)$"))
 		if tok and not info.playerPet then info.plate = "nameplate" .. tok; enemies[tok] = info; n = n + 1 end
