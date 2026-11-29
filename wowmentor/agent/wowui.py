@@ -1005,6 +1005,10 @@ def guard_once(a, G, state):
             action = "recorded"
         out.append(G.incident("addon_error", text, action, {"source": d.get("source"), "eid": e.get("eid")}))
     # services
+    st = sync_status()
+    if st.get("age_s") is not None and (st["age_s"] > 1800 or not st.get("ok")) and time.time() - state.get("sync_said", 0) > 3600:
+        state["sync_said"] = time.time()
+        out.append(G.incident("sync_problem", "two-Mac sync: %s (last run %s min ago)" % (st.get("note"), st["age_s"] // 60), "recorded; it retries every 5 minutes"))
     if sys.platform == "darwin":
         import subprocess
         txt = subprocess.run(["launchctl", "list"], capture_output=True, text=True).stdout
@@ -1474,6 +1478,24 @@ def wait_for_local_game(every=20):
         waited = True
         time.sleep(every)
     return waited
+
+
+def sync_status():
+    p = os.path.join(os.path.expanduser("~"), ".wowmentor", "sync-status.json")
+    try:
+        with open(p, encoding="utf-8") as fh:
+            st = json.load(fh)
+    except (OSError, ValueError):
+        return {"ok": False, "note": "no sync has run on this computer yet", "age_s": None}
+    st["age_s"] = int(time.time() - st.get("t", 0))
+    return st
+
+
+def cmd_sync(a):
+    """Two-Mac sync: when it last ran here and whether it worked (it runs by itself every 5 minutes)."""
+    st = sync_status()
+    st["how"] = "newest file wins both ways: mentor code, notes, guide pack, WoWFeed addon, WTF/Account. Saved data is never written into a Mac while WoW runs there."
+    print(json.dumps(st))
 
 
 def cmd_verdict(a):
@@ -2593,6 +2615,7 @@ def main():
     p = add("selftest", cmd_selftest, "end-to-end test of every trigger and watcher (injects harmless test events and times each reaction)")
     p = add("master", cmd_master, "one page with everything known right now: character, points, route, professions and costs, every addon, fight patterns, problems")
     p = add("facts", cmd_facts, "hard facts for planning: flight points he really knows, hearthstone, riding, gold; and how to read every data source")
+    p = add("sync", cmd_sync, "two-Mac sync status (it runs by itself every 5 minutes)")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")
