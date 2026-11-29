@@ -3302,6 +3302,24 @@ function UI.boardBuild()
 				ic.fs = draw:CreateFontString(nil, "OVERLAY"); pcall(ic.fs.SetFont, ic.fs, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "OUTLINE"); ic.fs:SetPoint("CENTER", ic.tex, "CENTER", 0, 0)
 				row.icons[k] = ic
 			end
+			-- Layers for "this row's enemy is THAT enemy". In a dungeon the game will not tell the addon whether a party member's target
+			-- is the same mob as his target or as a nameplate; it only lets the answer drive a drawing. So for up to three known
+			-- enemies (his target, and two more he has DoTs on) each row carries that enemy's ticks and timers as a hidden layer, and
+			-- the game itself makes the matching layer visible.
+			row.gold = draw:CreateTexture(nil, "BORDER", nil, 2); row.gold:SetColorTexture(hex("#f5c518")); row.gold:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.gold:SetSize(26, 26); row.gold:SetAlpha(0)
+			row.layer = {}
+			for c = 1, 3 do
+				local L = {}
+				for k = 1, 4 do
+					local o = {}
+					o.cover = draw:CreateTexture(nil, "ARTWORK", nil, 3); o.cover:SetColorTexture(0, 0, 0, 0.62); o.cover:SetAllPoints(row.icons[k].tex)
+					o.tick = draw:CreateTexture(nil, "OVERLAY", nil, 2); o.tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready"); o.tick:SetSize(13, 13); o.tick:SetPoint("BOTTOMRIGHT", row.icons[k].tex, "BOTTOMRIGHT", 4, -4)
+					o.fs = draw:CreateFontString(nil, "OVERLAY"); pcall(o.fs.SetFont, o.fs, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "OUTLINE"); o.fs:SetPoint("CENTER", row.icons[k].tex, "CENTER", 0, 0)
+					o.cover:SetAlpha(0); o.tick:SetAlpha(0); o.fs:SetAlpha(0)
+					L[k] = o
+				end
+				row.layer[c] = L
+			end
 			row.note = draw:CreateFontString(nil, "OVERLAY"); pcall(row.note.SetFont, row.note, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
 			row.note:SetPoint("LEFT", row.icons[4].tex, "RIGHT", 8, 0); row.note:SetWidth(96); row.note:SetJustifyH("LEFT"); row.note:SetWordWrap(false)
 			f.row[r] = row
@@ -3334,36 +3352,77 @@ function UI.boardTick()
 	local inst = false
 	pcall(function() local a, kind = IsInInstance(); inst = (a == true or a == 1) and (kind == "party" or kind == "raid") end)
 	local seq = onlyKnown(inst and { "Corruption", "Bane of Agony", "Immolate" } or { "Fear", "Corruption", "Bane of Agony", "Immolate" })
-	local seenKey, n = {}, 0
+	-- the enemies whose state is known: his target first, then up to two more he has something ticking on
+	local cands = {}
+	if truthy(call(UnitExists, "target")) then cands[1] = { unit = "target", key = (UI.unitKey("target")) } end
+	for i = 1, 40 do
+		if #cands >= 3 then break end
+		local u = "nameplate" .. i
+		if truthy(call(UnitExists, u)) then
+			local k = UI.unitKey(u)
+			if S.myDots[k] and next(S.myDots[k]) ~= nil and not (cands[1] and cands[1].key == k) then cands[#cands + 1] = { unit = u, key = k } end
+		end
+	end
+	for _, c in ipairs(cands) do c.st = UI.comboStates(seq, c.key, c.unit) end
+	local function setFromBool(region, flag)                     -- the game shows the region when `flag` is true; flag may be hidden from the addon
+		local ok = pcall(region.SetAlphaFromBoolean, region, flag, 1, 0)
+		if not ok then S.boardLayerErr = "SetAlphaFromBoolean refused"; region:SetAlpha(0) end
+		return ok
+	end
+	local n = 0
 	for r, tk in ipairs(BOARD_UNITS) do
 		local row = f.row[r]
 		local info = unitInfo(tk[1])
 		local show = info ~= nil
 		row.edge:SetShown(show); row.face:SetShown(show); row.note:SetShown(show)
+		row.gold:SetAlpha(0)
+		for c = 1, 3 do for k = 1, 4 do local o = row.layer[c][k]; o.cover:SetAlpha(0); o.tick:SetAlpha(0); o.fs:SetAlpha(0) end end
 		if show then
 			n = n + 1
 			local cls = info.class and CLASS_NAME[info.class]
 			if cls then row.face:SetTexture("Interface\\Icons\\ClassIcon_" .. cls) else pcall(SetPortraitTexture, row.face, tk[1]) end
-			local isTarget = truthy(call(UnitIsUnit, tk[1], "target"))
-			if isTarget then row.edge:SetColorTexture(hex("#f5c518")) elseif info.onMe then row.edge:SetColorTexture(hex("#ff5a36")) else row.edge:SetColorTexture(0, 0, 0, 0.8) end
+			if info.onMe then row.edge:SetColorTexture(hex("#ff5a36")) else row.edge:SetColorTexture(0, 0, 0, 0.8) end
 			local owner = tk[2]
 			if owner ~= "pet" then local okn, nm = pcall(UnitName, owner); owner = (okn and plainStr(nm)) or owner end
-			local same = seenKey[info.guid] ~= nil
-			seenKey[info.guid] = true
-			row.note:SetText(UI.boardLabel(owner, same, info.onMe))
-			local st = UI.comboStates(seq, info.guid, tk[1])
+			row.note:SetText(UI.boardLabel(owner, false, info.onMe))
+			-- which known enemy is this row's enemy? A plain answer is used directly; a hidden one drives the layers.
+			local known, hidden = nil, false
+			for ci, c in ipairs(cands) do
+				local okm, same = pcall(UnitIsUnit, tk[1], c.unit)
+				local t3 = okm and tri(same)
+				if t3 == true then known = c; break elseif t3 == nil and okm then hidden = true; c.flag = same else c.flag = nil end
+			end
+			local st = known and known.st or nil
+			if known and known.unit == "target" then row.gold:SetAlpha(1) end
 			for k = 1, 4 do
 				local ic, name = row.icons[k], seq[k]
-				local x = name and st[k]
 				ic.tex:SetShown(name ~= nil)
+				ic.tick:Hide(); ic.fs:SetText("")
 				if name then
 					ic.tex:SetTexture(spellTexture(SPELL_IDS[name]) or "Interface\\Icons\\INV_Misc_QuestionMark")
-					local up, cd = x.state == "up", x.state == "cd"
-					ic.tex:SetAlpha((up or cd) and 0.4 or 1); if ic.tex.SetDesaturated then ic.tex:SetDesaturated(up or cd) end
-					ic.tick:SetShown(up or cd)
-					ic.fs:SetText((up or cd) and (((up and x.est) and "~" or "") .. tostring(floor(x.left + 0.5))) or "")
-					ic.fs:SetTextColor(hex(cd and "#ff5a36" or "#5fd35f"))
-				else ic.tick:Hide(); ic.fs:SetText("") end
+					ic.tex:SetAlpha(1); if ic.tex.SetDesaturated then ic.tex:SetDesaturated(false) end
+					local x = st and st[k]
+					if x and (x.state == "up" or x.state == "cd") then
+						ic.tex:SetAlpha(0.4); if ic.tex.SetDesaturated then ic.tex:SetDesaturated(true) end
+						ic.tick:Show()
+						ic.fs:SetText(((x.state == "up" and x.est) and "~" or "") .. tostring(floor(x.left + 0.5))); ic.fs:SetTextColor(hex(x.state == "cd" and "#ff5a36" or "#5fd35f"))
+					end
+				end
+			end
+			if not known and hidden then
+				for ci, c in ipairs(cands) do
+					if c.flag ~= nil then
+						if c.unit == "target" then setFromBool(row.gold, c.flag) end
+						for k = 1, 4 do
+							local x, o = seq[k] and c.st[k], row.layer[ci][k]
+							if x and (x.state == "up" or x.state == "cd") then
+								o.fs:SetText(((x.state == "up" and x.est) and "~" or "") .. tostring(floor(x.left + 0.5))); o.fs:SetTextColor(hex(x.state == "cd" and "#ff5a36" or "#5fd35f"))
+								setFromBool(o.cover, c.flag); setFromBool(o.tick, c.flag); setFromBool(o.fs, c.flag)
+							end
+						end
+					end
+				end
+				S.boardLayered = true
 			end
 		else
 			for k = 1, 4 do local ic = row.icons[k]; ic.tex:Hide(); ic.tick:Hide(); ic.fs:SetText("") end
@@ -3374,7 +3433,8 @@ function UI.boardTick()
 	if top ~= (S.boardMax or 0) then S.boardMax = top; S.comboDue = 0 end
 	local shownBtn = 0
 	for r = 1, BOARD_ROWS do if f.btn[r]:IsShown() then shownBtn = shownBtn + 1 end end
-	S.boardDiag = ("party rows %d, buttons shown %d, in combat %s, clicks %d, last click: %s"):format(n, shownBtn, inCombat and "yes" or "no", S.boardClicks or 0, S.boardLast or "none")
+	S.boardDiag = ("party rows %d, buttons shown %d, in combat %s, clicks %d, last click: %s, known enemies %d, layers %s%s"):format(n, shownBtn, inCombat and "yes" or "no", S.boardClicks or 0, S.boardLast or "none",
+		#cands, S.boardLayered and "used" or "not needed", S.boardLayerErr and (" (" .. S.boardLayerErr .. ")") or "")
 	if n > 0 and now() - (S.boardSendAt or -100) > 30 and (S.boardSent or 0) < 30 then
 		S.boardSendAt = now(); S.boardSent = (S.boardSent or 0) + 1
 		pcall(function() WoWFeedCoach.event("board_diag", { text = S.boardDiag:sub(1, 400), err = S.boardErr }) end)
