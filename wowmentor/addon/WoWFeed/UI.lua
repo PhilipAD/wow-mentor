@@ -3130,9 +3130,6 @@ local function buildCombo()
 	if not combo and #rem == 0 then return nil end
 	local kids = {}
 	local function add(c) kids[#kids + 1] = c end
-	if combo and combo.now then
-		add({ type = "icon", spell = combo.now.spell and SPELL_IDS[combo.now.spell] or nil, texture = combo.now.texture, iconSize = 30, text = "[c=#ff5a36]" .. combo.now.text .. "[/c]" })
-	end
 	if combo then
 		local function cellFor(name, st, size)
 			st = st or {}
@@ -3154,7 +3151,7 @@ local function buildCombo()
 		-- nearly dead: a new DoT cannot pay any more. Under the threshold the DoTs not yet cast fade and the finishers light up.
 		local len = combo.predict and combo.predict.len or "normal"
 		local thr = (len == "long") and 0.12 or 0.25
-		local live = combo.states ~= nil and len ~= "burst"
+		local live = combo.states ~= nil
 		for i, name in ipairs(combo.seq) do
 			if i > 6 then break end
 			local cell, state = cellFor(name, combo.states and combo.states[i], 30)
@@ -3179,6 +3176,12 @@ local function buildCombo()
 				strip[#strip + 1] = ok and { type = "icon", spell = SPELL_IDS[sv[1]], iconSize = 22, glow = "#ff5a36", tip = sv[1] .. ": your health is low", hp = { unit = "player", mode = "below", thr = sv[2], fallback = 0 } } or { type = "spacer", height = 1 }
 			end
 			add({ type = "row", gap = 4, children = strip })
+		end
+		-- The other enemies, one row each, inside this window. Everything above this point has a fixed height on purpose: the rows
+		-- carry click-to-target buttons, and the game does not let those move during a fight.
+		add({ type = "board", rows = S.boardMax or 0 })
+		if combo.now then
+			add({ type = "icon", spell = combo.now.spell and SPELL_IDS[combo.now.spell] or nil, texture = combo.now.texture, iconSize = 26, text = "[c=#ff5a36]" .. combo.now.text .. "[/c]" })
 		end
 		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] next  [c=#5fd35f]green[/c] on him  [c=#ff5a36]red[/c] cooldown" }) end
 		if combo.predict then add({ type = "text", size = 10, muted = true, text = combo.predict.sure and ("About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. ((combo.predict.len == "burst") and "burst it" or (combo.predict.len .. " fight"))) or ("Length not known yet for this one (" .. combo.predict.from .. " " .. combo.predict.secs .. " sec)") }) end
@@ -3254,6 +3257,11 @@ end
 -- that appears mid-fight usually lands on a row whose button is already waiting. The pictures and spell icons are plain
 -- drawings laid over the rows and can change any time.
 local BOARD_ROWS, BOARD_H, BOARD_W = 10, 28, 150
+-- the place inside the combo window where the enemy rows go: remembers where it is and keeps that much room
+render.board = function(P, c, x, w, y)
+	P.boardAt = { x = x, y = y, w = w }
+	return (c.rows or 0) * BOARD_H
+end
 function UI.boardBuild()
 	if S.board or DB.hideCombo or DB.noBoard or truthy(call(InCombatLockdown)) then return S.board end
 	if not RegisterStateDriver then return nil end
@@ -3274,7 +3282,7 @@ function UI.boardBuild()
 		for r = 1, BOARD_ROWS do
 			local row = { icons = {} }
 			local y = -(r - 1) * BOARD_H
-			row.bg = draw:CreateTexture(nil, "BACKGROUND"); row.bg:SetColorTexture(0, 0, 0, 0.5); row.bg:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.bg:SetSize(BOARD_W, BOARD_H - 2)
+			row.bg = draw:CreateTexture(nil, "BACKGROUND"); row.bg:SetColorTexture(0, 0, 0, 0); row.bg:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.bg:SetSize(BOARD_W, BOARD_H - 2)
 			row.edge = draw:CreateTexture(nil, "BORDER"); row.edge:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.edge:SetSize(26, 26)
 			row.face = draw:CreateTexture(nil, "ARTWORK"); row.face:SetPoint("TOPLEFT", draw, "TOPLEFT", 1, y - 1); row.face:SetSize(24, 24)
 			for k = 1, 4 do
@@ -3347,12 +3355,19 @@ function UI.boardTick()
 			if b.slot ~= r then b.slot = r; b:ClearAllPoints(); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(r - 1) * BOARD_H) end
 		end
 		local P = S.panels["sys-combo"]
-		local pf = P and P.frame
-		if pf and pf:IsShown() and pf:GetRight() and pf:GetTop() then
-			local sc = (pf:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
-			f:ClearAllPoints(); f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pf:GetRight() * sc + 8, pf:GetTop() * sc)
+		local body, at = P and P.body, P and P.boardAt
+		if body and at and P.frame:IsShown() and body:GetLeft() and body:GetTop() then
+			-- same scale as the window, so the window's own measurements can be used as they are
+			local sc = (body:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+			f:SetScale(sc)
+			f:ClearAllPoints(); f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", body:GetLeft() + at.x, body:GetTop() - at.y)
+			S.boardPlaced = { y = at.y, x = at.x }
 		end
 	end
+	-- how many rows the window has to keep room for
+	local top = 0
+	for _, r in pairs(f.slotOf) do if r > top then top = r end end
+	if top ~= (S.boardMax or 0) then S.boardMax = top; S.comboDue = 0 end
 	local seq = onlyKnown(inst and { "Corruption", "Bane of Agony", "Immolate" } or { "Fear", "Corruption", "Bane of Agony", "Immolate" })
 	for r = 1, BOARD_ROWS do
 		local row, info = f.row[r], rows[r]
