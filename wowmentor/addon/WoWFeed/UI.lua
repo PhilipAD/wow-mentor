@@ -553,7 +553,7 @@ render.callout = function(P, c, x, w, y)
 	local bgt = nextTex(P, "BACKGROUND"); local r, g, b = hex(P.t[key]); bgt:SetColorTexture(r, g, b, 0.12)
 	local bar = nextTex(P, "ARTWORK"); bar:SetColorTexture(r, g, b, 0.9)
 	local cur = y + pad
-	if c.title then
+	if c.title and c.title ~= "" then                     -- an empty title must not leave a blank line
 		local fs = nextFS(P); setFont(fs, P, size); fs:SetTextColor(r, g, b, 1)
 		fs:SetPoint("TOPLEFT", P.body, "TOPLEFT", x + pad + 4, -cur)
 		cur = cur + measure(fs, w - pad * 2 - 4, expand(c.title), size) + 1
