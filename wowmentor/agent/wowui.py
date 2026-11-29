@@ -1574,6 +1574,10 @@ def insights_refresh(a, C, fights, panel=True):
         combo_evolve(a, allf)
     except (SystemExit, Exception) as e:
         print(json.dumps({"evolve_error": type(e).__name__}), flush=True)
+    try:
+        review_refresh(a, allf, known, panel)
+    except Exception as e:
+        print(json.dumps({"review_error": type(e).__name__}), flush=True)
     top = [f for f in INS.findings(allf, known, extra) if f["strength"] != "none"][:3]
     if panel and top:
         body = "\n".join("%d. %s%s" % (i, f["text"], " (early: %d fights)" % f["n"] if f["strength"] == "early signal" else "") for i, f in enumerate(top, 1))
@@ -1702,6 +1706,51 @@ def combo_evolve(a, fights):
     except OSError:
         pass
     return {"rows": rows, "evidence": evidence, "coverage": cov, "changed": changed, "trials": trials}
+
+
+def review_refresh(a, fights, known=None, panel=True):
+    """Rebuild the Combo review pages from every stored fight and put them on the `review` panel (created once, then only its text changes)."""
+    from . import review as RV, combatknow as K
+    rows = {}
+    try:
+        with open(os.path.join(combat_home(), "combo-evolution.json"), encoding="utf-8") as fh:
+            rows = json.load(fh).get("rows") or {}
+    except (OSError, ValueError):
+        pass
+    pgs = RV.pages(fights, K.class_from_spells, rows, known)
+    if panel:
+        ops = []
+        try:
+            code, res = get_json(base_url(a), "state")
+            have = [p["id"] for p in res["doc"]["panels"]] if code == 200 else []
+        except Exception:
+            have = ["review"]
+        if "review" not in have:
+            ops.append({"op": "panel", "id": "review", "title": "Combo review", "anchor": "RIGHT", "x": -24, "y": 0, "w": 300, "children": []})
+        ops.append({"op": "child", "panel": "review", "component": {"id": "sum", "type": "text", "muted": True, "text": RV.summary(pgs)}})
+        if pgs:
+            ops.append({"op": "child", "panel": "review", "component": {"id": "pages", "type": "pager", "pages": [{"title": p["title"], "text": p["text"]} for p in pgs]}})
+        try:
+            send(base_url(a), ops, None, True)
+        except SystemExit:
+            pass
+    return pgs
+
+
+def cmd_review(a):
+    """Combo review: per past fight, the combo shown, what he pressed and what to change."""
+    from . import combatlog as C, review as RV, kit as KT
+    try:
+        known = set(KT.spellbook(feed_section(read_feed(a), "SKILLS"))[0]) or None
+    except (SystemExit, Exception):
+        known = None
+    pgs = review_refresh(a, fight_store(C), known, panel=a.panel)
+    if a.json:
+        print(json.dumps({"ok": True, "summary": RV.summary(pgs), "pages": pgs}))
+    else:
+        print(RV.summary(pgs))
+        for p in pgs[: a.limit]:
+            print("\n== " + p["title"] + "\n" + p["text"])
 
 
 def cmd_combos(a):
@@ -2836,6 +2885,7 @@ def main():
     p = add("macsync", cmd_macsync, "two-Mac sync status (it runs by itself every 5 minutes)")
     p = add("insights", cmd_insights, "findings measured from his own stored fights: demon, curses, Fear, pull size, damage per mana"); p.add_argument("--backfill", action="store_true", help="read every combat log file into the store first"); p.add_argument("--panel", action="store_true"); p.add_argument("--json", action="store_true")
     p = add("kit", cmd_kit, "class kit check: spells not trained, demon grimoires not bought, spells never used (runs by itself at every new level)"); p.add_argument("--announce", action="store_true")
+    p = add("review", cmd_review, "combo review: for each past fight the combo shown, what he pressed, what to change"); p.add_argument("--panel", action="store_true"); p.add_argument("--json", action="store_true"); p.add_argument("--limit", type=int, default=5)
     p = add("combos", cmd_combos, "the combo rows tuned from his own fights: current rows, the evidence, how much data each situation has, change history")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")

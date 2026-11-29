@@ -98,6 +98,31 @@ class InsightsTests(unittest.TestCase):
         self.assertEqual(rows["one"]["seq"][:2], ["Corruption", "Bane of Agony"], "and the faster opening becomes the row")
         self.assertEqual(EV.experiments(same[:5]), {})
 
+    def test_combo_review_pages(self):
+        from wowmentor.agent import review as RV
+        base = {"start": 1795970000.0, "damage": 600, "seconds": 24, "kills": 1, "taken": 100, "targets": [{"name": "Gnoll"}]}
+        good = dict(base, kind="pack1", opener=["Bane of Agony", "Corruption", "Immolate", "Shadow Bolt"],
+                    spells=[{"spell": s, "casts": 1} for s in ("Bane of Agony", "Corruption", "Immolate", "Shadow Bolt")])
+        p = RV.page(good)
+        self.assertIn("One enemy: Gnoll", p["title"])
+        self.assertIn("Followed the combo", p["text"])
+        two = dict(base, kind="pack2", start=1795970100.0, opener=["Shadow Bolt", "Shadow Bolt"], spells=[{"spell": "Shadow Bolt", "casts": 4}])
+        p = RV.page(two)
+        self.assertIn("Fear the second enemy", p["text"])
+        self.assertIn("Never cast: Bane of Agony, Corruption, Immolate", p["text"])
+        pvp = dict(base, kind="pvp", start=1795970200.0, deaths=1, kills=0, enemy_spells=["Counterspell", "Fireball"], opener=["Shadow Bolt", "Corruption"],
+                   spells=[{"spell": "Shadow Bolt", "casts": 2}, {"spell": "Corruption", "casts": 1}], enemy_casts={"Fireball": 3}, debuffs_on_me={"Polymorph": 1})
+        from wowmentor.agent import combatknow as K
+        p = RV.page(pvp, K.class_from_spells)
+        self.assertIn("Player: Mage", p["title"]); self.assertIn("died", p["title"])
+        self.assertIn("Counterspell", p["text"]); self.assertIn("Fireball x3", p["text"])
+        p = RV.page(good, rows={"one": {"seq": ["Corruption", "Bane of Agony", "Immolate"], "note": "Trial 1 of 6"}})
+        self.assertIn("Combo shown (trial)", p["text"]); self.assertIn("Order: open Corruption, then Bane of Agony", p["text"])
+        pgs = RV.pages([good, two, pvp], K.class_from_spells)
+        self.assertEqual(len(pgs), 3)
+        self.assertIn("Followed the combo in 1 of 3 fights", RV.summary(pgs))
+        self.assertNotRegex(" ".join(x["text"] for x in pgs), "\u2014|\u2013")
+
 
 if __name__ == "__main__":
     unittest.main()
