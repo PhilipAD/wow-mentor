@@ -1175,6 +1175,11 @@ def cmd_context(a):
                 sv_seen = m
                 addons_changed()
                 print(json.dumps({"addons": "data changed on disk, digest rewritten"}), flush=True)
+                try:
+                    with open(os.path.join(GD.HOME, "master.md"), "w", encoding="utf-8") as fh:
+                        fh.write(master_view(a))
+                except (SystemExit, OSError, Exception):
+                    pass
             if (due and time.time() >= due) or time.time() - last_full > 600:
                 print(json.dumps(context_refresh(a, "zone" if zone_new else "events", note_zone=zone_new)), flush=True)
                 due, last_full = 0.0, time.time()
@@ -1344,6 +1349,68 @@ def cmd_selftest(a):
         pass
     hard = [r for r in rows if not r["ok"] and not r["check"].startswith(("game raised:", "rule fired in play:"))]
     print(json.dumps({"ok": not hard, "failed": [r["check"] for r in hard], "unproven": [r["check"] for r in rows if not r["ok"] and r not in hard], "rows": rows}, indent=1))
+
+
+def master_view(a):
+    """One page with everything the mentor knows right now, from the game, every addon, the guides and the watchers."""
+    from . import addons as AD, points as PT, guard as G, combatlog as CL, context as X
+    feed = read_feed(a)
+    L = ["# Master view (%s)" % time.strftime("%Y-%m-%d %H:%M"), ""]
+    sec = lambda n: feed_section(feed, n) or ""
+    summ = [l for l in sec("SUMMARY").splitlines() if l.startswith("Level ")]
+    L += ["## Character", "- " + (summ[0] if summ else "unknown"), "- Zone: %s" % (X.zone_of(sec("FAST")) or "?")]
+    eq = re.search(r"Equipped items:.*$", sec("EQUIPMENT"), re.M)
+    if eq:
+        L.append("- " + eq.group(0))
+    pl = PT.compose(sec("TALENTS_TRAITS"), sec("PROFESSIONS"), PT.load_legacy(os.path.join(G.HOME, "legacy-state.json")))
+    L += ["", "## Points"] + ["- " + v for v in pl.values() if v]
+    g = re.search(r"current guide: (.+)$", sec("GUIDES"), re.M)
+    L += ["", "## Route", "- Guide: %s" % (g.group(1) if g else "?")]
+    stops = X.parse_route(_self(["route"]))
+    L += ["- Next stops: " + "; ".join("%s %s (%s)" % ("hand in" if s["kind"] == "turn-in" else "do", s["name"], s["zone"]) for s in stops[:5])]
+    gaps = [r["text"] for r in G.read_incidents() if r.get("kind") == "guide_gap"][-5:]
+    if gaps:
+        L += ["- Quests no guide hands in: " + "; ".join(x.split(" is in the quest log")[0] for x in gaps)]
+    L += ["", "## Professions and gold"]
+    sk = PT.parse_skills(sec("PROFESSIONS"))
+    L.append("- Skills: " + ", ".join("%s %d/%d" % (k, v[0], v[1]) for k, v in sk.items() if k in ("Alchemy", "Engineering", "Cooking", "First Aid", "Fishing", "Tailoring")))
+    try:
+        doc = json.loads(_self(["doc"]))
+    except ValueError:
+        doc = {}
+    for p in doc.get("panels", []):
+        if p.get("id") == "squares":
+            stack = list(p.get("children", []))
+            while stack:
+                c = stack.pop(0)
+                if isinstance(c, dict):
+                    if re.match(r"^[A-Z][A-Za-z ]+ \d+/\d+:", c.get("text") or ""):
+                        L.append("- Next craft: " + c["text"])
+                    stack += [x for x in (c.get("children") or []) if isinstance(x, dict)]
+    L += ["", "## Addons (what each knows now)"] + [l for l in AD.digest().splitlines()[2:] if l.strip()]
+    L += ["", "## Fights"]
+    logs = CL.newest_logs(1)
+    if logs:
+        fights = CL.analyse(CL.read_lines(logs))["fights"]
+        L.append("- %d fights in this log." % len(fights))
+        L += ["- " + p for p in CL.patterns(fights)]
+    L += ["", "## Problems caught (last day)"]
+    inc = [r for r in G.read_incidents(time.time() - 86400) if r.get("kind") in ("addon_error", "service_down") and "selftest" not in r.get("text", "")]
+    L += ["- %s: %s (%s)" % (r["kind"], r["text"][:110], r.get("action")) for r in inc[-6:]] or ["- none"]
+    L += ["", "## What the mentor can change", "- Guides: wowui tug (insert, replace, delete, new). Overlay: wowui panel/component/coach/toast/rule. Arrow: wowui waypoint.",
+          "- Auctionator: wowui addons shoplist. Other addons: read only (wowui addons data <addon>); their windows open with their slash commands (wowui addons list)."]
+    return "\n".join(L) + "\n"
+
+
+def cmd_master(a):
+    txt = master_view(a)
+    from . import guard as G
+    try:
+        with open(os.path.join(G.HOME, "master.md"), "w", encoding="utf-8") as fh:
+            fh.write(txt)
+    except OSError:
+        pass
+    sys.stdout.write(txt)
 
 
 def cmd_verdict(a):
@@ -2432,6 +2499,7 @@ def main():
     p = add("addons", cmd_addons, "the player's other addons as data: list | data <addon> [--path a.b] | prices <item id or name>... | plan (profession plans)")
     p.add_argument("what"); p.add_argument("args", nargs="*"); p.add_argument("--path", default=""); p.add_argument("--depth", type=int, default=2); p.add_argument("--full", action="store_true")
     p = add("selftest", cmd_selftest, "end-to-end test of every trigger and watcher (injects harmless test events and times each reaction)")
+    p = add("master", cmd_master, "one page with everything known right now: character, points, route, professions and costs, every addon, fight patterns, problems")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")
