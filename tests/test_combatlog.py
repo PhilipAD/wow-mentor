@@ -126,6 +126,15 @@ class CombatLogTests(unittest.TestCase):
         self.assertIn("[c=#f5c518]Do better[/c]", lines)
         self.assertIn("[c=#f5c518]DoTs up[/c]", lines)
         self.assertTrue(all(len(l) <= 80 for l in lines), "short lines only")
+        import tempfile
+        sp = os.path.join(tempfile.mkdtemp(), "pages.jsonl")
+        self.assertEqual(len(W.fight_pages_store(C, [f], None, sp)), 1)
+        f2 = dict(f, start=f["start"] + 500)
+        pages = W.fight_pages_store(C, [f2], None, sp)
+        self.assertEqual(len(pages), 2, "earlier fights stay even when the log no longer has them")
+        self.assertEqual(len(W.fight_pages_store(C, [f, f2], None, sp)), 2, "a fight is stored once")
+        self.assertEqual(sum(1 for _ in open(sp)), 2)
+        W.combat_home = lambda: os.path.dirname(sp)
         ops = W.combat_panel_ops(C, [f])
         pager = [o for o in ops if o.get("component", {}).get("type") == "pager"][0]
         self.assertEqual(len(pager["component"]["pages"]), 1)

@@ -778,6 +778,49 @@ def fight_page(C, f, rot=None):
     return {"title": title, "text": "\n".join(L)[:690]}
 
 
+PAGER_MAX, PAGER_BYTES = 80, 22000      # the overlay document has a size limit, so the panel holds the newest fights that fit; the file keeps all
+
+
+def fight_pages_store(C, fights, rot=None, path=None):
+    """Every fight ever reviewed is kept in fight-pages.jsonl (one line each, keyed by its start time). Returns the newest pages that
+    fit the overlay, newest first."""
+    path = path or os.path.join(combat_home(), "fight-pages.jsonl")
+    known = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for ln in fh:
+                try:
+                    r = json.loads(ln)
+                    known[r["start"]] = r
+                except (ValueError, KeyError):
+                    pass
+    except OSError:
+        pass
+    new = []
+    for f in fights:
+        key = round(f["start"], 1)
+        if key not in known:
+            pg = fight_page(C, f, rot)
+            known[key] = {"start": key, "title": pg["title"], "text": pg["text"]}
+            new.append(known[key])
+    if new:
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                for r in new:
+                    fh.write(json.dumps(r) + "\n")
+        except OSError:
+            pass
+    out, size = [], 0
+    for key in sorted(known, reverse=True)[:PAGER_MAX]:
+        r = known[key]
+        size += len(r["title"]) + len(r["text"]) + 30
+        if size > PAGER_BYTES:
+            break
+        day = time.strftime("%d %b ", time.localtime(r["start"])) if time.time() - r["start"] > 20 * 3600 else ""
+        out.append({"title": day + r["title"], "text": r["text"]})
+    return out
+
+
 def combat_panel_ops(C, fights):
     """Text-only updates for the `fights` panel (created once, then only its content changes, so wherever the player puts it stays)."""
     rot = C.rotation(fights[-30:]) if fights else {"ok": False}
@@ -787,7 +830,7 @@ def combat_panel_ops(C, fights):
     avg = ", ".join("%s %d" % (k.replace("pack", "pack "), round(sum(v) / len(v))) for k, v in sorted(by.items())) or "none yet"
     ops = [{"op": "child", "panel": "fights", "component": {"id": "avg", "type": "text", "muted": True, "text": "Average DPS: " + avg}}]
     if fights:
-        pages = [fight_page(C, f, rot) for f in fights[-10:][::-1]]
+        pages = fight_pages_store(C, fights, rot)
         ops.append({"op": "child", "panel": "fights", "component": {"id": "last", "type": "pager", "pages": pages}})
     else:
         ops.append({"op": "child", "panel": "fights", "component": {"id": "last", "type": "text", "text": "No fights logged yet. Fight something with /combatlog on."}})

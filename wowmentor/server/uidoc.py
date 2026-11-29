@@ -275,7 +275,7 @@ def normalize_component(c, errs, path, depth=0):
             errs.append("%s.pages: pager needs a non-empty list of {title, text}" % path)
         else:
             out["pages"] = []
-            for i, pg in enumerate(pages[:20]):
+            for i, pg in enumerate(pages[:80]):
                 if not isinstance(pg, dict) or not isinstance(pg.get("text"), str):
                     errs.append("%s.pages[%d]: must be {title, text}" % (path, i))
                     continue
