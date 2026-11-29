@@ -3422,7 +3422,17 @@ function UI.boardTick()
 			-- can this row be clicked? only when the button waiting on it is this enemy's own
 			local tok = tonumber(info.plate:match("%d+"))
 			local clickable = f.btn[tok] and f.btn[tok].slot == r
-			if info.isTarget then row.edge:SetColorTexture(hex("#f5c518")) elseif info.onMe then row.edge:SetColorTexture(hex("#ff5a36")) else row.edge:SetColorTexture(0, 0, 0, 0.8) end
+			-- his current target: a clear white frame round the picture and a light band across the whole row
+			local y0 = -(r - 1) * BOARD_H
+			row.edge:ClearAllPoints()
+			if info.isTarget then
+				row.edge:SetPoint("TOPLEFT", row.face, "TOPLEFT", -3, 3); row.edge:SetSize(30, 30); row.edge:SetColorTexture(1, 1, 1, 1)
+				row.bg:SetColorTexture(1, 1, 1, 0.16)
+			else
+				row.edge:SetPoint("TOPLEFT", row.face, "TOPLEFT", -1, 1); row.edge:SetSize(26, 26)
+				if info.onMe then row.edge:SetColorTexture(hex("#ff5a36")) else row.edge:SetColorTexture(0, 0, 0, 0.8) end
+				row.bg:SetColorTexture(0, 0, 0, 0)
+			end
 			row.face:SetAlpha(clickable and 1 or 0.45)
 			row.note:SetText(info.onMe and "[on you]" or (info.casting and "cast" or ""))
 			local st = UI.comboStates(seq, info.guid, info.plate)
