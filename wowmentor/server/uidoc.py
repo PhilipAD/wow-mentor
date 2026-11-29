@@ -871,6 +871,13 @@ class Doc:
         self.marks = []
 
 
+def _content(d):
+    """The document without its revision counters: two documents with the same content draw the same overlay."""
+    x = d.to_dict()
+    x.pop("rev", None); x.pop("updated", None)
+    return json.dumps(x, sort_keys=True)
+
+
 def apply_ops(doc, payload):
     """payload: one op, a list of ops, or {"ops": [...]}. Atomic: all ops apply or none do."""
     ops = payload.get("ops") if isinstance(payload, dict) and "ops" in payload else payload
@@ -890,7 +897,8 @@ def apply_ops(doc, payload):
     wire = trial.wire()
     if len(wire) > MAX_WIRE_BYTES:
         raise OpError(["document is %d bytes after encoding; the limit is %d. Remove components or shorten text." % (len(wire), MAX_WIRE_BYTES)])
-    doc.__dict__.update(trial.__dict__)
+    if _content(trial) != _content(doc):                # nothing changed: keep the revision, so the game does not spend a delivery slot on it
+        doc.__dict__.update(trial.__dict__)
     return warns
 
 
@@ -919,7 +927,8 @@ def apply_ops_partial(doc, payload):
     wire = trial.wire()
     if len(wire) > MAX_WIRE_BYTES:
         raise OpError(["document is %d bytes after encoding; the limit is %d." % (len(wire), MAX_WIRE_BYTES)])
-    doc.__dict__.update(trial.__dict__)
+    if _content(trial) != _content(doc):
+        doc.__dict__.update(trial.__dict__)
     return warns, rejected, applied
 
 

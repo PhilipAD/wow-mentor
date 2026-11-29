@@ -9,6 +9,17 @@ class UiDocTests(unittest.TestCase):
         uidoc.apply_ops(d, uidoc.catalog()["example"])
         return d
 
+    def test_an_update_that_changes_nothing_keeps_the_revision(self):
+        d = self.doc()
+        op = {"op": "child", "panel": "plan", "component": {"id": "same", "type": "text", "text": "hello"}}
+        uidoc.apply_ops(d, op)
+        r = d.rev
+        uidoc.apply_ops(d, op)
+        uidoc.apply_ops_partial(d, [op, op])
+        self.assertEqual(d.rev, r, "identical content: no new revision, no delivery slot spent")
+        uidoc.apply_ops(d, dict(op, component=dict(op["component"], text="changed")))
+        self.assertGreater(d.rev, r)
+
     def test_inbox_clear(self):
         d = uidoc.Doc() if hasattr(uidoc, "Doc") else None
         if d is None:
