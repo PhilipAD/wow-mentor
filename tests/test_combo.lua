@@ -56,6 +56,21 @@ WarlordsForeverCharDB = { players = { x = { name = "Lurker", deaths = 2, kills =
 r = UI.comboFor({ { name = "Lurker", player = true, class = "ROGUE", guid = "i3", idle = true } }, "Imp", { level = 28 })
 check(r.players[1].history and r.players[1].history.deaths == 2 and r.players[1].history.kills == 1, "history from the PvP addon")
 WarlordsForeverCharDB = nil
+r = UI.comboFor({ { name = "Fang", playerPet = true, guid = "pp", idle = true } }, "Imp", { level = 28 })
+check(r and r.title == "Enemy pet in view" and r.note:find("owner is close", 1, true), "an enemy player's pet alone is a warning")
+r = UI.comboFor({ { name = "Gnoll", guid = "a", isTarget = true }, { name = "Fang", playerPet = true, guid = "pp", idle = true } }, "Imp", { level = 28 })
+check(r.title == "One enemy" and #r.pets == 1, "a pet in view does not change the mob row")
+-- the nameplate settings are kept at their widest out of combat
+do
+	local cv = { nameplateShowEnemies = "1", nameplateShowAll = "0", nameplateMaxDistance = "20", nameplateShowEnemyPets = "0" }
+	local oldG, oldS = GetCVar, SetCVar
+	GetCVar = function(k) return cv[k] end
+	SetCVar = function(k, v) if k == "nameplateMaxDistance" and tonumber(v) > 41 then return end; cv[k] = v end
+	local fx = UI.radarRange()
+	check(cv.nameplateShowAll == "1" and cv.nameplateShowEnemyPets == "1" and cv.nameplateMaxDistance == "41" and #fx == 3, "range: always show, pets, and the most the client allows: " .. tostring(cv.nameplateMaxDistance))
+	check(#UI.radarRange() == 0, "nothing to fix the second time")
+	GetCVar, SetCVar = oldG, oldS
+end
 r = UI.comboFor({ { name = "Wolf", guid = "lv", level = 31 } }, "Imp", { level = 28 })
 check(r.title == "Strong enemy", "a mob 3 above him gets the long-fight row")
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 0 })

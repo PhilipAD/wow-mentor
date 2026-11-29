@@ -806,6 +806,37 @@ function UI.ensureEnemyPlates()
 	end
 	return changed
 end
+-- Seeing enemy players early. Addons cannot read the combat log here, so a player exists for an addon only once a unit points at
+-- him: his nameplate (drawn to 60 yards at most, the client's cap, and only when "always show" is on), or somebody's target.
+-- This keeps the nameplate settings at their widest, every time he leaves combat (settings cannot change in combat).
+local RANGE_CVARS = { { "nameplateShowEnemies", "1" }, { "nameplateShowAll", "1" }, { "nameplateShowEnemyPets", "1" }, { "nameplateShowEnemyGuardians", "1" },
+	{ "nameplateShowEnemyMinions", "1" }, { "nameplateShowEnemyTotems", "1" } }
+function UI.radarRange()
+	if DB.noRadarRange or truthy(call(InCombatLockdown)) or not (GetCVar and SetCVar) then return nil end
+	local fixed = {}
+	for _, cv in ipairs(RANGE_CVARS) do
+		local ok, v = pcall(GetCVar, cv[1])
+		if ok and v ~= nil and tostring(v) ~= cv[2] and pcall(SetCVar, cv[1], cv[2]) then fixed[#fixed + 1] = cv[1] end
+	end
+	local okd, d = pcall(GetCVar, "nameplateMaxDistance")
+	local dist = okd and tonumber(d) or nil
+	if dist and dist < 60 then
+		for _, want in ipairs({ 60, 41 }) do                    -- the client keeps what it allows and refuses the rest
+			pcall(SetCVar, "nameplateMaxDistance", tostring(want))
+			local ok2, d2 = pcall(GetCVar, "nameplateMaxDistance")
+			if ok2 and tonumber(d2) and tonumber(d2) >= want then
+				if tonumber(d2) > dist then fixed[#fixed + 1] = "nameplateMaxDistance" end
+				dist = tonumber(d2); break
+			end
+		end
+	end
+	S.radarDiag = { dist = dist, fixed = fixed, t = now() }
+	if #fixed > 0 and not S.radarSaid then
+		S.radarSaid = true
+		UI.mentorSay("enemy nameplates set to always show at " .. tostring(dist or "?") .. " yards so enemy players are seen as early as the game allows (/wfui range off to stop this)")
+	end
+	return fixed
+end
 local function targetPreClick(self, _, down)
 	if truthy(call(InCombatLockdown)) or type(self.wfNames) ~= "table" then return end
 	pcall(UI.ensureEnemyPlates)
@@ -2465,9 +2496,10 @@ local function unitInfo(u)
 	local okT, ctype = pcall(UnitCreatureType, u)
 	local okG, guid = pcall(UnitGUID, u)
 	local isPlayer = truthy(call(UnitIsPlayer, u))
+	local isPet = (not isPlayer) and truthy(call(UnitPlayerControlled, u))
 	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil,
 		elite = okK and (kind == "elite" or kind == "rareelite" or kind == "worldboss") or false, humanoid = okT and plainStr(ctype) == "Humanoid" or false,
-		guid = (okG and plainStr(guid)) or u, level = plainNum(call(UnitLevel, u)),
+		guid = (okG and plainStr(guid)) or u, level = plainNum(call(UnitLevel, u)), playerPet = isPet or nil,
 		casting = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u))), onParty = UI.partyTargetOf(u),
 		onMe = truthy(call(UnitIsUnit, u .. "target", "player")), onPet = truthy(call(UnitIsUnit, u .. "target", "pet")) }
 end
@@ -2484,13 +2516,20 @@ function UI.comboThreats()
 		if (info.onMe or info.onPet or info.onParty) and truthy(call(UnitAffectingCombat, u)) then
 			seen[info.guid] = true
 			if #out < 6 then out[#out + 1] = info end
-		elseif info.player then
+		elseif info.player or info.playerPet then
 			seen[info.guid] = true; info.idle = true
 			idle[#idle + 1] = info
 		end
 	end
 	for i = 1, 40 do look("nameplate" .. i) end
-	look("focus"); look("mouseover")
+	-- units that reach past nameplate range: whatever he, his demon, his focus, the mouse or a party member points at
+	for _, u in ipairs({ "focus", "mouseover", "targettarget", "pettarget", "focustarget", "mouseovertarget", "softenemy" }) do look(u) end
+	for i = 1, 4 do look("party" .. i .. "target"); look("partypet" .. i .. "target") end
+	-- a friendly player in view who is fighting someone: his target is an enemy even when that enemy has no nameplate yet
+	for i = 1, 40 do
+		local u = "nameplate" .. i
+		if truthy(call(UnitExists, u)) and truthy(call(UnitIsPlayer, u)) and truthy(call(UnitIsFriend, "player", u)) then look(u .. "target") end
+	end
 	for _, info in ipairs(idle) do if #out < 9 then out[#out + 1] = info end end
 	return out
 end
@@ -2601,10 +2640,20 @@ function UI.comboFor(threats, pet, me)
 	-- engaged: the target and whoever is fighting him, his demon or his party. watching: enemy players in view who have not started
 	local all, watching = threats, {}
 	threats = {}
-	for _, x in ipairs(all) do if x.idle then watching[#watching + 1] = x else threats[#threats + 1] = x end end
+	local pets = {}
+	for _, x in ipairs(all) do
+		if x.idle and x.playerPet then pets[#pets + 1] = x
+		elseif x.idle then watching[#watching + 1] = x
+		else threats[#threats + 1] = x end
+	end
 	local quiet = #threats == 0
 	if quiet then threats[1] = watching[1] end
 	local t = threats[1]
+	if not t then                                              -- only an enemy player's pet or totem in view: its owner is close
+		if not pets[1] then return nil end
+		return { title = "Enemy pet in view", seq = onlyKnown({ "Fear", "Corruption", "Bane of Agony" }), note = pets[1].name .. " belongs to an enemy player. Its owner is close: look around.",
+			others = {}, players = {}, pets = pets }
+	end
 	local n = #threats
 	local res = { others = {}, players = {} }
 	local cc = (pet == "Succubus" and knows("Seduction")) and "Seduction" or "Fear"
@@ -2665,6 +2714,7 @@ function UI.comboFor(threats, pet, me)
 	end
 	for _, o in ipairs(threats) do if o.player then face(o) end end
 	for _, o in ipairs(watching) do if o ~= t then face(o) end end
+	res.pets = pets
 	return res
 end
 function UI.comboReminders()
@@ -2734,6 +2784,9 @@ local function buildCombo()
 			add({ type = "icon", texture = o.class and CLASS_NAME[o.class] and ("ClassIcon_" .. CLASS_NAME[o.class]) or "Achievement_PVP_H_01", iconSize = 24, targets = { o.name },
 				text = "[c=" .. col .. "]" .. (o.action and (o.action .. ": ") or "") .. table.concat(bits, ", ") .. "[/c]" .. (#st > 0 and ("\n" .. table.concat(st, ", ")) or "") })
 		end
+		if combo.pets and #combo.pets > 0 and #(combo.players or {}) == 0 then
+			add({ type = "icon", texture = "Ability_Hunter_BeastCall", iconSize = 20, targets = { combo.pets[1].name }, text = "[c=#f5c518]Enemy pet: " .. combo.pets[1].name .. "[/c]" })
+		end
 	else
 		for _, r in ipairs(rem) do add({ type = "icon", spell = SPELL_IDS[r.spell], iconSize = 22, text = r.text }) end
 	end
@@ -2745,7 +2798,7 @@ UI.registerBuiltin({ id = "sys-combo", key = "combo", hide = "hideCombo", build 
 local comboEv = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
 	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
-comboEv:SetScript("OnEvent", function() S.comboDue = min(S.comboDue or 0, now() + 0.1) end)       -- anything changed: redraw within a tenth of a second (many events collapse into one redraw)
+comboEv:SetScript("OnEvent", function(_, e) if e == "PLAYER_REGEN_ENABLED" then pcall(UI.radarRange) end; S.comboDue = min(S.comboDue or 0, now() + 0.1) end)       -- anything changed: redraw within a tenth of a second (many events collapse into one redraw)
 function UI.comboTick()
 	if DB.hideCombo then return end
 	local t = now()
@@ -3058,6 +3111,11 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "combo" then local m = arg:lower(); DB.hideCombo = (m == "off") and true or nil; pcall(UI.refreshBuiltin); say("combo window " .. (DB.hideCombo and "off" or "on"))
 	elseif cmd == "mouse" then UI.mouseTest(arg:lower() ~= "off")
 	elseif cmd == "pinned" then DB.glPinned = (arg:lower() == "on") and true or nil; pcall(UI.guidelimeInline); say("Guidelime pinned block " .. (DB.glPinned and "left as you set it in Guidelime" or "off: every step is in the one list, in order") .. ". Type /reload")
+	elseif cmd == "range" then
+		DB.noRadarRange = (arg:lower() == "off") and true or nil
+		local fx = UI.radarRange()
+		local d = S.radarDiag or {}
+		say(DB.noRadarRange and "nameplate settings left alone" or ("enemy nameplates: always shown, " .. tostring(d.dist or "?") .. " yards (the game's cap is 60)" .. ((fx and #fx > 0) and (", just fixed: " .. table.concat(fx, ", ")) or ", nothing needed fixing")))
 	elseif cmd == "unstack" then say(UI.unstackAll() .. " stacked window group(s) separated")
 	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
@@ -3087,6 +3145,7 @@ end
 ticker:SetScript("OnEvent", function()
 	bindDB()
 	pcall(UI.guidelimeInline)
+	C_Timer.After(4, function() pcall(UI.radarRange) end)
 	C_Timer.After(2.5, function()
 		local ok, err = pcall(bootInbound)
 		if not ok then lerr("boot: " .. tostring(err)) end
