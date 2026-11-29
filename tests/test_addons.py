@@ -2,7 +2,7 @@ import os, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from wowmentor.agent import addons as A
 
-CB = bytes([0xa1, 0x43]) + b"236" + bytes([0xa2, 0x41]) + b"m" + bytes([0x19, 0x01, 0xf4, 0x41]) + b"l" + bytes([0xa1, 0x44]) + b"2523" + bytes([0x19, 0x01, 0xe0])
+CB = bytes([0xa1, 0x43]) + b"236" + bytes([0xa2, 0x41]) + b"m" + bytes([0x19, 0x01, 0xf4, 0x41]) + b"h" + bytes([0xa1, 0x44]) + b"2523" + bytes([0x19, 0x01, 0xe0])
 
 
 class AddonsTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class AddonsTests(unittest.TestCase):
 
     def test_lua_string_and_cbor(self):
         self.assertEqual(A.lua_string_bytes(b'X = "\\"a\\\\b\\n\\65\xb9"', 4), b'"a\\b\nA\xb9')
-        self.assertEqual(A.cbor(CB)[0], {"236": {"m": 500, "l": {"2523": 480}}})
+        self.assertEqual(A.cbor(CB)[0], {"236": {"m": 500, "h": {"2523": 480}}})
 
     def test_prices_merge_newest_wins(self):
         w = self.wow()

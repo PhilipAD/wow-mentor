@@ -27,7 +27,7 @@ PRIORITIES = ("high", "med", "low")
 COMBAT = ("show", "dim", "hide")
 FONTS = ("default", "friz", "arial", "morpheus", "skurri")
 SOUNDS = ("none", "ping", "warning", "quest", "levelup", "ready")
-ACTIONS = ("flash", "sound", "chat", "track_quest", "unfocus_quest", "guidelime", "speak", "tomtom_poi", "abandon_quest")
+ACTIONS = ("flash", "sound", "chat", "track_quest", "unfocus_quest", "guidelime", "speak", "tomtom_poi", "abandon_quest", "ah_list")
 GUIDELIME_CMDS = ("skip", "complete", "toggle_window", "arrow_tomtom", "arrow_builtin", "arrow_show", "arrow_hide", "open_guide", "skip_to", "refresh", "unskip", "skip_step", "complete_step")
 MARK_ICONS = ("star", "circle", "diamond", "triangle", "moon", "square", "cross", "skull", "quest", "turnin", "talk")
 MAX_MARKS = 30
@@ -86,6 +86,12 @@ def _int(lo, hi):
             raise ValueError("must be an integer")
         return int(max(lo, min(hi, v)))
     return f
+
+
+def _names(v):
+    if not isinstance(v, list) or not 1 <= len(v) <= 40 or not all(isinstance(x, str) and 0 < len(x) <= 60 and not re.search(r"[\\|\n\r;\"]", x) for x in v):
+        raise ValueError("a list of 1 to 40 item names (plain text, up to 60 characters each)")
+    return v
 
 
 def _bool(v):
@@ -652,7 +658,7 @@ class Doc:
 
     def _op_action(self, b, errs, warns):
         spec = {"name": _enum(ACTIONS), "text": _str, "sound": _enum(SOUNDS), "quest": _int(1, 10_000_000), "cmd": _enum(GUIDELIME_CMDS), "guide": _str,
-                "step": _int(1, 5000), "on": _bool}
+                "step": _int(1, 5000), "on": _bool, "items": _names}
         a = _apply_fields(spec, b, errs, "action")
         if "name" not in a:
             errs.append("action.name: required (one of %s)" % ", ".join(ACTIONS))
@@ -660,6 +666,8 @@ class Doc:
             errs.append("action.text: required for chat")
         elif a["name"] in ("track_quest", "abandon_quest") and "quest" not in a:
             errs.append("action.quest: required for %s" % a["name"])
+        elif a["name"] == "ah_list" and ("text" not in a or "items" not in a):
+            errs.append("action.text (the list name) and action.items (item names) are required for ah_list")
         elif a["name"] == "speak" and "text" not in a:
             errs.append("action.text: required for speak")
         elif a["name"] == "guidelime" and "cmd" not in a:

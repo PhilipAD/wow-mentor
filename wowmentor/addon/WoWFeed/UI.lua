@@ -1726,6 +1726,16 @@ local function runAction(a)
 	elseif a.name == "abandon_quest" and a.quest then
 		UI.abandonQuest(a.quest)
 	elseif a.name == "speak" then UI.speak(a.text)
+	elseif a.name == "ah_list" and type(a.items) == "table" then
+		-- an Auctionator shopping list of what to buy (a list only: nothing is searched or bought until he clicks it)
+		local okL, errL = pcall(function()
+			local v1 = Auctionator and Auctionator.API and Auctionator.API.v1
+			if not (v1 and v1.CreateShoppingList) then error("Auctionator is not loaded") end
+			local terms = {}
+			for _, n in ipairs(a.items) do if type(n) == "string" then terms[#terms + 1] = '"' .. n .. '"' end end
+			v1.CreateShoppingList("WoWFeed", tostring(a.text or "Mentor"), terms)
+		end)
+		UI.mentorSay(okL and ("shopping list \"" .. tostring(a.text) .. "\" is ready in Auctionator (Shopping tab)") or ("could not make the shopping list: " .. tostring(errL):sub(1, 80)))
 	elseif a.name == "tomtom_poi" then
 		-- TomTom's own "closest quest objective" arrow follows the super-tracked quest and fights Guidelime's arrow; on/off here
 		pcall(function()

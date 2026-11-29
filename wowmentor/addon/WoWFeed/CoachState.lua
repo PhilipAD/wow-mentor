@@ -604,6 +604,7 @@ local function closing(which, flag)
 	return function() S.windows[which] = false; S[flag] = true end
 end
 C.on("MERCHANT_SHOW", openMerchant)
+C.on("AUCTION_HOUSE_SHOW", function() C.event("window_open", { window = "auction" }) end)
 C.on("MERCHANT_CLOSED", closing("merchant", "dirtyMerchant"))
 C.on("TRAINER_SHOW", openTrainer)
 C.on("TRAINER_UPDATE", function() if S.windows.trainer then S.trainerInfo = ST.collectTrainer(); S.dirtyTrainer = true end end)

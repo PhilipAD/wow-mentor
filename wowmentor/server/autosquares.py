@@ -569,6 +569,9 @@ class AutoSquares:
                         r, ch = best[1], best[2]
                         color = "orange" if cur < r["yellow"] else ("yellow" if cur < r["green"] else "green")
                         text = "%s %d/%d: %s (%s%s)" % (prof, cur, mx, r["name"], color, "" if ch >= 1 else ", ~%d%% a point" % round(ch * 100))
+                        ahc = sum(sv.get("copper", 0) * cnt for _i, cnt, sv in best[3] if sv["kind"] == "ah")
+                        if ahc:
+                            text += ", AH mats about %s a craft" % money(ahc)
                         if can_train:
                             text += "; you can train %s" % nxt[3]
                         cells = []

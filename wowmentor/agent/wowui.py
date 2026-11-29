@@ -994,7 +994,8 @@ def cmd_context(a):
         except Exception as e:
             print(json.dumps({"addons_error": type(e).__name__}), flush=True)
     addons_changed()
-    trig = "zone_changed,quest_accepted,quest_turned_in,quest_complete,quest_removed,level_up,login"
+    trig = "zone_changed,quest_accepted,quest_turned_in,quest_complete,quest_removed,level_up,login,window_open"
+    ah_said = 0.0
     print(json.dumps(context_refresh(a, "start")), flush=True)
     last_full = time.time()
     while True:
@@ -1003,6 +1004,17 @@ def cmd_context(a):
             since = res.get("next", since)
             zone_new = None
             for e in res.get("events", []):
+                if e["type"] == "window_open":
+                    if (e.get("data") or {}).get("window") == "auction" and time.time() - ah_said > 1800:
+                        ah_said = time.time()
+                        try:
+                            pp = AD.profession_plan()
+                            old = [p for p in pp["plans"].values() if time.time() - (p.get("locked_at") or 0) > 3 * 86400]
+                            if old:
+                                send(base_url(a), {"op": "toast", "text": "Auction house: run the Crafter's Journal scan and keep this window open until it finishes. Its plans use prices from %d days ago." % round((time.time() - min(p["locked_at"] or 0 for p in old)) / 86400), "level": "info", "ttl": 12}, None)
+                        except (SystemExit, Exception):
+                            pass
+                    continue
                 if e["type"] == "zone_changed":
                     z = (e.get("data") or {}).get("zone")
                     if z and z != last_zone:
@@ -1059,8 +1071,12 @@ def cmd_addons(a):
         print(json.dumps({"ok": True, a.what: fn()}, default=str))
     elif a.what == "digest":
         sys.stdout.write(AD.digest())
+    elif a.what == "shoplist":
+        if len(a.args) < 2:
+            fail(["addons shoplist <list name> <item name>...  (makes an Auctionator shopping list in the game)"])
+        run(a, {"op": "action", "name": "ah_list", "text": a.args[0], "items": a.args[1:]})
     else:
-        fail(["addons list | data <addon> [--path] | prices <item id or name>... | plan | pvp | bank | rares | loot | digest"])
+        fail(["addons list | data <addon> [--path] | prices <item id or name>... | plan | pvp | bank | rares | loot | digest | shoplist <name> <items>"])
 
 
 def cmd_verdict(a):

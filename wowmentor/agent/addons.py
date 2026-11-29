@@ -12,18 +12,20 @@ import glob, json, os, re, time
 
 REGISTRY = {
     "Auctionator": {"use": "auction prices (newest seen minimum per item), posting history, vendor prices, shopping lists",
-                    "read": "prices, sv", "write": "in game: shopping lists via its window; the mentor can name what to search",
+                    "read": "prices (file), feed AH_PRICES and ITEM_WATCH (live: price and age in days for watched, bag, bank and overlay items)",
+                    "write": "wowui addons shoplist <name> <items> makes a shopping list in the game (API v1 CreateShoppingList). It has no slash command; a full scan is a button he presses",
+                    "api": "Auctionator.API.v1: GetAuctionPriceByItemID, GetAuctionAgeByItemID, GetVendorPriceByItemID, CreateShoppingList, MultiSearch, RegisterForDBUpdate",
                     "ask_when": "any gold, crafting cost or sell-or-vendor question"},
-    "CraftersJournal": {"use": "cheapest route to level each profession, known recipes, trainer fees, full AH scan snapshots",
+    "CraftersJournal": {"slash": "/cj (scan, cancel, options, errors)", "use": "cheapest route to level each profession, known recipes, trainer fees, full AH scan snapshots",
                         "read": "profession_plan, prices, sv", "write": "in game only (its window); a full scan needs the AH open for the whole scan",
                         "ask_when": "what to craft next and what it costs; whether its scan is too old"},
-    "ForeverLevelingBiS": {"use": "best-in-slot gear for class, spec and level from quests, dungeons, crafting", "read": "sv (spec only; the list is in game)", "write": "in game", "ask_when": "gear targets"},
-    "Warledger": {"use": "PvP plan: rank, honor, marks, reputations and the wanted gear with costs", "read": "sv", "write": "in game", "ask_when": "PvP gear and honor planning"},
-    "WarlordsForever": {"use": "world PvP log: kills, deaths, enemy healers seen, enemy players and classes met", "read": "sv", "write": "in game", "ask_when": "PvP review, who killed him, matchups met"},
-    "ForeverDR": {"use": "diminishing returns timers on enemy players (Fear, stuns)", "read": "sv (settings)", "write": "in game /fdr", "ask_when": "PvP control advice"},
-    "RareNet": {"use": "rare mob sightings shared between players, journal of rares found", "read": "sv", "write": "in game /rarenet", "ask_when": "rares in the zone"},
-    "TnnysMobLoot": {"use": "what each mob drops with chances; mobs and zones he has met", "read": "sv", "write": "in game /tml", "ask_when": "farming a drop"},
-    "NeedRoll": {"use": "loot browser for dungeons, raids, PvP, factions, professions; quest loot seen", "read": "sv", "write": "in game", "ask_when": "which dungeon drops an upgrade"},
+    "ForeverLevelingBiS": {"slash": "/bis", "use": "best-in-slot gear for class, spec and level from quests, dungeons, crafting", "read": "sv (spec only; the list is in game)", "write": "in game", "ask_when": "gear targets"},
+    "Warledger": {"slash": "/warledger", "use": "PvP plan: rank, honor, marks, reputations and the wanted gear with costs", "read": "sv", "write": "in game", "ask_when": "PvP gear and honor planning"},
+    "WarlordsForever": {"slash": "/wl", "use": "world PvP log: kills, deaths, enemy healers seen, enemy players and classes met", "read": "sv", "write": "in game", "ask_when": "PvP review, who killed him, matchups met"},
+    "ForeverDR": {"slash": "/fdr", "use": "diminishing returns timers on enemy players (Fear, stuns)", "read": "sv (settings)", "write": "in game /fdr", "ask_when": "PvP control advice"},
+    "RareNet": {"slash": "/rarenet", "use": "rare mob sightings shared between players, journal of rares found", "read": "sv", "write": "in game /rarenet", "ask_when": "rares in the zone"},
+    "TnnysMobLoot": {"slash": "/tml", "use": "what each mob drops with chances; mobs and zones he has met", "read": "sv", "write": "in game /tml", "ask_when": "farming a drop"},
+    "NeedRoll": {"slash": "/nr", "use": "loot browser for dungeons, raids, PvP, factions, professions; quest loot seen", "read": "sv", "write": "in game", "ask_when": "which dungeon drops an upgrade"},
     "BagBrother": {"use": "bag and bank contents as last saved (Bagnon)", "read": "sv", "write": "none", "ask_when": "what is in the bank (bags are live in the feed)"},
     "Bagnon": {"use": "bag interface", "read": "sv (settings)", "write": "in game", "ask_when": "never for data"},
     "Guidelime": {"use": "the leveling guide steps and progress", "read": "feed GUIDES (live), sv", "write": "wowui tug (guide text), overlay action guidelime", "ask_when": "always: it is the route"},
@@ -31,8 +33,8 @@ REGISTRY = {
     "Questie": {"use": "quest database, map icons, completed quests", "read": "wowui db (offline copy), feed GUIDES_DONE", "write": "overlay action track_quest", "ask_when": "where a quest starts or ends"},
     "QuestieDB": {"use": "the data Questie reads", "read": "wowui db", "write": "none", "ask_when": "quest, npc, item, object lookups"},
     "QuestieTrace": {"use": "data collection for Questie (consent is off)", "read": "sv", "write": "none", "ask_when": "never"},
-    "TomTom": {"use": "the arrow and waypoints", "read": "feed GUIDES (arrow state), sv", "write": "wowui waypoint, overlay action", "ask_when": "pointing him somewhere"},
-    "WhatsTraining": {"use": "spells available at the trainer, pet abilities learned", "read": "sv, wowui db training", "write": "in game", "ask_when": "what to train"},
+    "TomTom": {"slash": "/way, /cway, /tomtom", "use": "the arrow and waypoints", "read": "feed GUIDES (arrow state), sv", "write": "wowui waypoint, overlay action", "ask_when": "pointing him somewhere"},
+    "WhatsTraining": {"slash": "/wt", "use": "spells available at the trainer, pet abilities learned", "read": "sv, wowui db training", "write": "in game", "ask_when": "what to train"},
     "AutoForever": {"use": "auto accept and turn in quests, sell junk, repair", "read": "sv (three switches)", "write": "file while the game is closed, or in game", "ask_when": "why something sold or was accepted by itself"},
     "WoWFeed": {"use": "the mentor's own addon: feed, overlay, rules, coach", "read": "wowui feed/section/state", "write": "wowui (everything)", "ask_when": "always"},
 }
@@ -223,7 +225,10 @@ def auctionator_prices(path):
             mid = re.match(r"^(\d+)$", key)
             if not mid or not isinstance(rec, dict) or not isinstance(rec.get("m"), (int, float)):
                 continue
-            days = [int(str(k)) for k in (rec.get("l") or {}) if str(k).isdigit()] if isinstance(rec.get("l"), dict) else []
+            days = []                                  # h = highest daily minimum, a = quantity seen, l = lowest (only when it differs): any of them dates a sighting
+            for fld in ("h", "a", "l"):
+                if isinstance(rec.get(fld), dict):
+                    days += [int(str(k)) for k in rec[fld] if str(k).isdigit()]
             cur = out.get(int(mid.group(1)))
             day = max(days) if days else 0
             if cur is None or day >= cur["day"]:
@@ -255,7 +260,7 @@ def prices(wow=None, now=None):
             last = dig(sv, "AUCTIONATOR_SAVEDVARS.TimeOfLastBrowseScan") or os.path.getmtime(p)
             sources["Auctionator"] = {"items": len(ap), "age_s": int(now - last), "newest_day": top}
             for iid, r in ap.items():
-                age = int(now - last) + (top - r["day"]) * 86400
+                age = max(int(now - last), 0) + max(0, top - r["day"]) * 86400
                 if iid not in items or age < items[iid]["age_s"]:
                     items[iid] = dict(items.get(iid, {}), min=r["min"], source="Auctionator", age_s=age)
     return {"items": items, "sources": sources}
