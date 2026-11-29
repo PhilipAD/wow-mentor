@@ -82,7 +82,11 @@ check(seq(r) == "Bane of Agony>Corruption>Immolate>Shadow Bolt", "the row keeps 
 check(r.states[1].state == "up" and math.abs(r.states[1].left - 12) < 0.5 and r.states[2].state == "up" and r.states[3].state == "next" and r.states[4].state == "ready", "applied DoTs are marked up with seconds left, the next one is marked: " .. r.states[1].state .. "," .. r.states[3].state)
 AuraUtil = { FindAuraByName = function(name) return name, nil, nil, nil, 24, GetTime() + 2 end }
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
-check(r.states[1].state == "next", "a DoT about to end is the next press again: " .. r.states[1].state)
+check(r.states[1].state == "up", "a DoT stays ticked until it falls off, also in its last seconds: " .. r.states[1].state)
+AuraUtil = { FindAuraByName = function(name) return nil end }
+S.myDots, S.myCds = {}, {}
+r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
+check(r.states[1].state == "next", "fallen off: it is the next press again")
 AuraUtil = nil
 -- auras hidden (as in combat here): his own casts are remembered per enemy
 S.myDots, S.myCds = {}, {}
@@ -103,6 +107,21 @@ check(r.states[3].state == "casting" and r.states[1].state == "ready", "while ca
 UI.comboCast("Corruption", "n:target")
 r = UI.comboFor({ { name = "Enemy", guid = "n:target", isTarget = true, unit = "target" } }, "Imp", { level = 28, shards = 3 })
 check(r.states[2].state == "up", "id and name hidden (dungeon): the cast is still remembered for the target")
+-- the game answers "not there" for a ticking DoT when it hides auras: the tick must stay
+AuraUtil = { FindAuraByName = function() return nil end }
+S.myDots["n:target"].Corruption.at = GetTime() - 5
+check(UI.comboLeft("Corruption", "n:target", "target") > 10, "a hidden aura does not remove the tick")
+-- once the game has shown the aura, its disappearance is real (dispelled or ended)
+AuraUtil = { FindAuraByName = function(name) return name, nil, nil, nil, 18, GetTime() + 9 end }
+check(math.abs(UI.comboLeft("Corruption", "n:target", "target") - 9) < 0.5 and S.myDots["n:target"].Corruption.seen, "a visible aura gives its real time")
+AuraUtil = { FindAuraByName = function() return nil end }
+check(UI.comboLeft("Corruption", "n:target", "target") == 0, "seen before, gone now: it ended")
+AuraUtil = nil
+-- a DoT put on a mob stays on that mob's row after he targets something else
+UI.comboCast("Corruption", "mobB")
+r = UI.comboFor({ mob, { name = "Other", guid = "mobB", unit = "nameplate2", onMe = true } }, "Imp", { level = 28 })
+local bs = r.others[1]
+check(bs.seq[2] == "Corruption" and bs.states[2].state == "up" and bs.states[3].state == "ready", "the other enemy's row shows Corruption ticked without targeting it: " .. bs.states[2].state)
 S.myCasting = nil; S.myDots, S.myCds = {}, {}
 AuraUtil = nil
 -- reacting to the enemy: casting -> Fear now; an immunity -> the warning, and Fear leaves the row
@@ -135,7 +154,11 @@ do
 	for i = 1, 6 do pack[#pack + 1] = { name = (i <= 4) and "Naga" or "Priestess", guid = "g" .. i, unit = "nameplate" .. i, partyOn = "Tank", elite = true } end
 	local g = UI.comboFor(pack, "Imp", { level = 28, group = 4, instance = true })
 	check(g.title == "Elite" and not g.title:find("too many", 1, true), "six mobs on the tank are not 'too many on you': " .. g.title)
-	check(#g.others == 2 and g.others[1].name == "Naga x4" and g.others[2].name == "Priestess x2", "same-named mobs fold into one row: " .. #g.others .. " " .. tostring(g.others[1] and g.others[1].name))
+	check(#g.others == 6 and g.others[1].name == "Naga" and #g.others[1].seq == 3, "seven fit: one row each, each with its own DoT icons: " .. #g.others .. " " .. tostring(g.others[1] and g.others[1].name))
+	local big = { pack[1] }
+	for i = 1, 9 do big[#big + 1] = { name = (i <= 6) and "Naga" or "Priestess", guid = "b" .. i, unit = "nameplate" .. i, partyOn = "Tank", elite = true } end
+	local gb = UI.comboFor(big, "Imp", { level = 28, group = 4, instance = true })
+	check(#gb.others == 2 and gb.others[1].name == "Naga x6" and gb.others[2].name == "Priestess x3", "too many to show: same-named ones share a row: " .. #gb.others)
 	check(not table.concat(g.seq, ">"):find("Fear", 1, true) and g.others[1].seq[1] ~= "Fear", "no Fear in a dungeon")
 	pack[3].onMe = true
 	g = UI.comboFor(pack, "Imp", { level = 28, group = 4, instance = true })
@@ -154,7 +177,7 @@ do
 	local many = { mob }
 	for i = 1, 12 do many[#many + 1] = { name = "Mob" .. i, guid = "m" .. i, onMe = true } end
 	g = UI.comboFor(many, "Imp", { level = 28 })
-	check(#g.others == 5 and g.more == 7, "alone: the list stops at five more rows and counts the rest: " .. #g.others .. " " .. tostring(g.more))
+	check(#g.others == 6 and g.more == 6, "alone: the list stops at six more rows and counts the rest: " .. #g.others .. " " .. tostring(g.more))
 end
 -- every other enemy has his own small row and a picture; one a party member is hitting says so
 r = UI.comboFor({ mob, { name = "Add", guid = "ad", unit = "nameplate3", onMe = true }, { name = "Tanked", guid = "tk", unit = "party1target", partyOn = "Bob" } }, "Imp", { level = 28 })

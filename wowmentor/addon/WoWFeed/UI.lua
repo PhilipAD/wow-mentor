@@ -2580,6 +2580,19 @@ local function tri(v)
 	if issecretvalue and issecretvalue(v) then return nil end
 	return v and true or false
 end
+-- One identity for an enemy whichever unit reaches him (target, nameplate7, party2target): his id when the game shows it, else the
+-- nameplate frame he is drawn on (one frame, one enemy), else his name. Casts are remembered under it, so a DoT put on a mob
+-- while it was the target is still shown on that mob's row after he targets something else.
+function UI.unitKey(u)
+	local okG, guid = pcall(UnitGUID, u)
+	guid = okG and plainStr(guid) or nil
+	if guid then return guid, true end
+	local plate
+	pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(u) end)
+	if plate ~= nil and not (issecretvalue and issecretvalue(plate)) then return plate, false end
+	local okN, nm = pcall(UnitName, u)
+	return "n:" .. ((okN and plainStr(nm)) or u), false
+end
 local function unitInfo(u)
 	if not truthy(call(UnitExists, u)) or truthy(call(UnitIsDead, u)) then return nil end
 	local can = tri(call(UnitCanAttack, "player", u))
@@ -2596,7 +2609,7 @@ local function unitInfo(u)
 	local isPet = (not isPlayer) and truthy(call(UnitPlayerControlled, u))
 	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil,
 		elite = okK and (kind == "elite" or kind == "rareelite" or kind == "worldboss") or false, humanoid = okT and plainStr(ctype) == "Humanoid" or false,
-		realGuid = okG and plainStr(guid) or nil, guid = (okG and plainStr(guid)) or ("n:" .. ((okN and plainStr(nm)) or u)), level = plainNum(call(UnitLevel, u)), playerPet = isPet or nil,
+		realGuid = okG and plainStr(guid) or nil, guid = (UI.unitKey(u)), level = plainNum(call(UnitLevel, u)), playerPet = isPet or nil,
 		casting = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u))), onParty = UI.partyTargetOf(u),
 		onMe = truthy(call(UnitIsUnit, u .. "target", "player")), onPet = truthy(call(UnitIsUnit, u .. "target", "pet")) }
 end
@@ -2614,10 +2627,7 @@ function UI.comboThreats()
 	local grouped = truthy(call(UnitExists, "party1"))
 	local resolved = 0                                         -- party members whose target could be identified
 	local function keyOf(info)
-		if info.realGuid then return info.realGuid end
-		local plate
-		pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(info.unit) end)
-		if plate ~= nil and not (issecretvalue and issecretvalue(plate)) then return plate end
+		if type(info.guid) ~= "string" or info.guid:sub(1, 2) ~= "n:" then return info.guid end       -- id or nameplate frame
 		if info.unit:sub(1, 9) == "nameplate" and not info.unit:find("target", 1, true) then return info.unit end   -- every nameplate is one enemy
 		return nil
 	end
@@ -2731,30 +2741,38 @@ function UI.comboCast(name, guid, t)                         -- he finished cast
 	if DUR[name] and guid then
 		local g = S.myDots[guid]; if not g then g = {}; S.myDots[guid] = g end
 		if CURSES[name] then for k in pairs(g) do if CURSES[k] then g[k] = nil end end end   -- one curse per target: the new one replaces the old
-		g[name] = t
+		g[name] = { at = t, seen = false }                      -- seen: the game has shown this aura to the addon at least once
 	end
 	local n = 0
 	for gid, g in pairs(S.myDots) do                           -- forget enemies with nothing left on them
 		n = n + 1
 		local live = false
-		for k, at in pairs(g) do if t - at < (DUR[k] or 0) then live = true else g[k] = nil end end
+		for k, e in pairs(g) do if t - e.at < (DUR[k] or 0) then live = true else g[k] = nil end end
 		if not live and gid ~= guid then S.myDots[gid] = nil end
 	end
 end
 -- seconds left of his own `name` on the target: number, 0 when not up, nil when unknown. Second value true when it is an estimate.
 function UI.comboLeft(name, guid, unit)
 	if not DUR[name] then return 0 end
-	local left
+	-- What the game says: found (with its real time left), or nothing. "Nothing" is ambiguous here, because in combat the game hides
+	-- enemies' auras and the question then answers "not there" for a DoT that is ticking. So a found aura is always believed, and
+	-- "not there" only counts once the game HAS shown that very aura (then it really ended, or was dispelled).
+	local found, left = false, nil
 	pcall(function()
 		if not (AuraUtil and AuraUtil.FindAuraByName) then return end
 		local r = { AuraUtil.FindAuraByName(name, unit or "target", "HARMFUL|PLAYER") }
-		if r[1] == nil then left = 0; return end
-		if issecretvalue and (issecretvalue(r[1]) or issecretvalue(r[6])) then return end
-		left = (type(r[6]) == "number" and r[6] > 0) and max(0, r[6] - now()) or DUR[name]
+		if r[1] == nil or (issecretvalue and issecretvalue(r[1])) then return end
+		found = true
+		if not (issecretvalue and issecretvalue(r[6])) and type(r[6]) == "number" and r[6] > 0 then left = max(0, r[6] - now()) end
 	end)
-	local at = guid and S.myDots[guid] and S.myDots[guid][name]
-	local est = at and max(0, DUR[name] - (now() - at)) or 0
-	if left ~= nil and not (left == 0 and est > 0 and (now() - at) < 1.5) then return left, false end   -- the aura takes a moment to show after the cast
+	local e = guid and S.myDots[guid] and S.myDots[guid][name]
+	local est = e and max(0, DUR[name] - (now() - e.at)) or 0
+	if found then
+		if e then e.seen = true end
+		if left then return left, false end
+		return (est > 0) and est or DUR[name], true
+	end
+	if e and e.seen and now() - e.at > 1.5 then S.myDots[guid][name] = nil; return 0, false end   -- it was visible and is gone: ended early
 	return est, true
 end
 function UI.comboCooldown(name)
@@ -2780,7 +2798,7 @@ function UI.comboStates(seq, guid, unit)
 		local castTime = (name == "Immolate" or name == "Fear" or name == "Seduction") and 2 or 0.5
 		if casting == name then st = { state = "casting" }
 		elseif cd > 0.5 then st = { state = "cd", left = cd }
-		elseif left and left > castTime + 1.5 then st = { state = "up", left = left, est = est } end
+		elseif left and left > 0.3 then st = { state = "up", left = left, est = est } end
 		if st.state == "ready" and not nextSet and casting == nil then st.state = "next"; nextSet = true end
 		out[i] = st
 	end
@@ -2916,8 +2934,13 @@ function UI.comboFor(threats, pet, me)
 				end
 			end
 		end
-		fold(mine, true); byName = {}; fold(theirs, false)       -- one on him never hides inside the tank's pack
-		local cap = grouped and 4 or 6
+		local cap = 7                                            -- the target and six more rows
+		if #mine + #theirs <= cap then                           -- they fit: one row each, so each shows what is on it
+			for i = 2, #mine do mine[i].counts = true; folded[#folded + 1] = mine[i] end
+			for _, o in ipairs(theirs) do o.counts = false; folded[#folded + 1] = o end
+		else
+			fold(mine, true); byName = {}; fold(theirs, false)     -- too many: same-named ones share a row; one on him never hides in the tank's pack
+		end
 		threats = {}
 		for i, o in ipairs(folded) do if i <= cap or o.player then threats[#threats + 1] = o else extra = extra + (o.count or 1) end end
 		me.more = extra
@@ -3009,7 +3032,7 @@ function UI.comboFor(threats, pet, me)
 		else act = knows("Corruption") and "Corruption" or nil end
 		-- his own small row: the control first, then the DoTs (nothing after Seduction: damage breaks it)
 		local oseq = { act }
-		if act ~= "Seduction" then for _, x in ipairs(onlyKnown({ "Corruption", "Bane of Agony" })) do if x ~= act and #oseq < 3 then oseq[#oseq + 1] = x end end end
+		if act ~= "Seduction" then for _, x in ipairs(onlyKnown({ "Corruption", "Bane of Agony", "Immolate" })) do if x ~= act and #oseq < 4 then oseq[#oseq + 1] = x end end end
 		local ost = UI.comboStates(oseq, o.guid, o.unit)
 		for _, x in ipairs(ost) do if x.state == "next" then x.state = "ready" end end      -- only the main row says what to press next
 		o.action, o.seq, o.states = act, oseq, ost
@@ -3129,7 +3152,7 @@ local function buildCombo()
 			for i, name in ipairs(o.seq or {}) do rc[#rc + 1] = cellFor(name, o.states and o.states[i], 24) end
 			while #rc < 7 do rc[#rc + 1] = { type = "spacer", height = 1 } end
 			add({ type = "row", gap = 4, children = rc })
-			add({ type = "text", size = 10, text = label })
+			if label and label ~= "" and label ~= "Enemy" then add({ type = "text", size = 10, text = label }) end
 		end
 		for _, o in ipairs(combo.others) do
 			enemyRow(o, o.name .. (o.onMe and ", [c=#ff5a36]on you[/c]" or "") .. (o.onPet and ", on your demon" or "") .. (o.onParty and (", on " .. o.onParty) or "") .. (o.partyOn and (", " .. o.partyOn .. " is on it") or "") .. (o.casting and (", casting " .. o.casting) or ""))
@@ -3209,9 +3232,13 @@ end
 -- redraw when the target changes at once, and a few times a second while anything is engaged (the driver calls comboTick)
 local comboEv = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
-	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
+	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
 comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 	if e == "PLAYER_REGEN_ENABLED" then pcall(UI.radarRange) end
+	if e == "NAME_PLATE_UNIT_REMOVED" and type(unit) == "string" then
+		pcall(function() local k = UI.unitKey(unit); if type(k) ~= "string" then S.myDots[k] = nil end end)     -- the frame will be reused for another enemy
+	end
+	if unit == "player" and (e == "UNIT_SPELLCAST_CHANNEL_STOP" or e == "UNIT_SPELLCAST_FAILED" or e == "UNIT_SPELLCAST_INTERRUPTED") then S.myCasting = nil; S.myChannel = nil end
 	if unit == "player" and (e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" or e == "UNIT_SPELLCAST_STOP" or e == "UNIT_SPELLCAST_SUCCEEDED") then
 		pcall(function()
 			local nm
@@ -3220,12 +3247,12 @@ comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 				nm = type(info) == "table" and info.name or info
 			end
 			nm = plainStr(nm)
+			if e == "UNIT_SPELLCAST_CHANNEL_START" then S.myChannel = true end
 			if e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" then S.myCasting = nm
 			elseif e == "UNIT_SPELLCAST_STOP" then S.myCasting = nil
 			elseif nm then
-				S.myCasting = nil
-				local okn, tn = pcall(UnitName, "target")           -- the same key unitInfo("target") gives: id, else name, else "target"
-				if truthy(call(UnitExists, "target")) then UI.comboCast(nm, plainStr((call(UnitGUID, "target"))) or ("n:" .. ((okn and plainStr(tn)) or "target"))) end
+				if not S.myChannel then S.myCasting = nil end        -- a channel keeps "casting" until it stops
+				if truthy(call(UnitExists, "target")) then UI.comboCast(nm, (UI.unitKey("target"))) else UI.comboCast(nm, nil) end
 			end
 		end)
 	end
