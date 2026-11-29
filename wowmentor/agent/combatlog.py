@@ -452,8 +452,9 @@ def advice(fights, rot=None, mana=None):
     for f in fights:
         by.setdefault(f["kind"], []).append(f)
     for f in fights[-6:]:
+        ticking = set(x["spell"] for x in f["spells"] if x["ticks"])        # only damage over time: Fear and curses are not "uptime" spells
         for sp, u in f["dot_uptime"].items():
-            if u < 0.85 and f["seconds"] >= 12 and not sp.startswith(CHANNELS):
+            if u < 0.85 and f["seconds"] >= 12 and not sp.startswith(CHANNELS) and sp in ticking:
                 tips.append("%s uptime was %d%% in a %ds %s fight: refresh it just before it ends." % (sp, round(u * 100), f["seconds"], f["kind"]))
         if f["active_pct"] < 85 and f["seconds"] >= 10:
             tips.append("Only %d%% of a %ds %s fight was spent casting (%.1fs idle): queue the next spell sooner." % (f["active_pct"], f["seconds"], f["kind"], f["idle_s"]))

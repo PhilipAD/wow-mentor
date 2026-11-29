@@ -770,6 +770,10 @@ def combat_watch(a, C):
                 res = get_ok(a, events_route(argparse.Namespace(types="death", limit=20, wait=None), ev_since))
                 ev_since = res.get("next", ev_since)
                 for e in res.get("events", []):
+                    if (e.get("data") or {}).get("selftest"):
+                        with open(os.path.join(home, "selftest-death"), "w") as fh:
+                            fh.write(str(time.time()))
+                        continue
                     txt = C.death_text(e.get("data") or {})
                     print(txt, flush=True)
                     ops = [{"op": "child", "panel": "fights", "component": {"id": "death", "type": "callout", "level": "bad", "title": "Last death", "text": txt}}]
@@ -801,7 +805,7 @@ def combat_watch(a, C):
                 line = "%s %ds: %d DPS%s%s" % (f["kind"], f["seconds"], f["dps"], " | " + no_source(tips[0]) if tips else " | clean", " | died" if f["deaths"] else "")
                 print(line, flush=True)
                 if a.coach and f["seconds"] >= 6:
-                    send(base_url(a), {"op": "coach", "text": line[:200], "chat": False, "toast": False}, None)
+                    send(base_url(a), {"op": "coach", "text": line[:200], "chat": True, "toast": False}, None)      # chat = the Mentor tab, so it is seen even when the Coach panel is a hidden tab
             if a.panel and (len(fights) > seen or first_panel):
                 try:
                     send(base_url(a), combat_panel_ops(C, res["fights"]), None, True)
@@ -1008,6 +1012,12 @@ def context_refresh(a, why="manual", note_zone=None):
                 json.dump(sorted(seen), fh)
     except Exception:
         pass
+    try:
+        from . import guard as G0
+        with open(os.path.join(G0.HOME, "context-last.json"), "w", encoding="utf-8") as fh:
+            json.dump({"t": time.time(), "why": why, "zone": zone, "ops": len(ops)}, fh)
+    except OSError:
+        pass
     if note_zone:
         from . import guard as G
         G.incident("zone_entered", zone, "overlay refreshed; mentor: re-research this zone (Wowhead, hotfixes) next session", {"map": mapid})
@@ -1117,6 +1127,101 @@ def cmd_addons(a):
         run(a, {"op": "action", "name": "ah_list", "text": a.args[0], "items": a.args[1:]})
     else:
         fail(["addons list | data <addon> [--path] | prices <item id or name>... | plan | pvp | bank | rares | loot | digest | shoplist <name> <items>"])
+
+
+def cmd_selftest(a):
+    """End-to-end check of every trigger: injects harmless test events and waits for each watcher to react. Prints one row per check."""
+    import subprocess, statistics
+    from . import guard as G, addons as AD, points as PT, combatlog as CL
+    rows = []
+    def row(name, ok, detail):
+        rows.append({"check": name, "ok": bool(ok), "detail": detail})
+    def push(etype, data):
+        ev = {"events": [{"type": etype, "t": int(time.time()), "src": "selftest:%s" % uuid.uuid4().hex[:10], "data": data}]}
+        code, _ = http(base_url(a) + "/events/push", json.dumps(ev).encode(), tries=2)
+        return code == 200
+    def wait(fn, secs):
+        t0 = time.time()
+        while time.time() - t0 < secs:
+            v = fn()
+            if v:
+                return round(time.time() - t0, 1)
+            time.sleep(1)
+        return None
+    def mtime(name):
+        p = os.path.join(G.HOME, name)
+        return os.path.getmtime(p) if os.path.exists(p) else 0
+    # 1 services
+    if sys.platform == "darwin":
+        dead = G.dead_services(subprocess.run(["launchctl", "list"], capture_output=True, text=True).stdout)
+        row("services running", not dead, "all up" if not dead else "down: " + ", ".join(dead))
+    # 2 the game is reporting
+    try:
+        st = get_ok(a, "state")
+        age = st.get("game_age_s")
+        row("game feed is live", age is not None and age < 30, "last report %ss ago" % age)
+    except SystemExit:
+        row("game feed is live", False, "server did not answer")
+    # 3 transport lag of real events
+    try:
+        evs = get_ok(a, "events?limit=400")["events"]
+        lag = [e["received_at"] - e["t"] for e in evs if e.get("boot") and e.get("received_at") and e.get("t")]
+        if lag:
+            row("event delay game to server", statistics.median(lag) < 15, "median %.1fs, worst %.1fs over %d events" % (statistics.median(lag), max(lag), len(lag)))
+    except SystemExit:
+        pass
+    # 4 guard: error -> incident
+    n0 = len(G.read_incidents())
+    tag = "selftest %s" % uuid.uuid4().hex[:6]
+    push("addon_error", {"source": "lua", "text": tag})
+    d = wait(lambda: any(tag in r.get("text", "") for r in G.read_incidents()[n0 - 1 if n0 else 0:]), 60)
+    row("error -> guard incident", d is not None, ("%ss" % d) if d is not None else "no incident within 60s")
+    # 5 context: auction window, quest change
+    for name, etype, data, secs in (("auction window -> panels refresh", "window_open", {"window": "auction", "selftest": True}, 45),
+                                    ("quest change -> panels refresh", "quest_accepted", {"quest": 0, "selftest": True}, 60)):
+        m0 = mtime("context-last.json")
+        time.sleep(1.1)
+        push(etype, data)
+        d = wait(lambda: mtime("context-last.json") > m0, secs)
+        row(name, d is not None, ("%ss" % d) if d is not None else "no refresh within %ds" % secs)
+    # 6 death -> fights watcher
+    m0 = mtime("selftest-death")
+    time.sleep(1.1)
+    push("death", {"selftest": True, "killer": {"name": "selftest"}})
+    d = wait(lambda: mtime("selftest-death") > m0, 40)
+    row("death -> fights watcher", d is not None, ("%ss" % d) if d is not None else "not seen within 40s")
+    # 7 watchers' own heartbeats and freshness
+    hb = time.time() - mtime("combat-heartbeat")
+    row("fight log watcher heartbeat", hb < 60, "%ds ago" % hb)
+    logs = CL.newest_logs(1)
+    if logs:
+        row("combat log file", True, "game last wrote it %ds ago (the game writes it in bursts, so fight reviews lag by up to a few minutes)" % (time.time() - os.path.getmtime(logs[0])))
+    else:
+        row("combat log file", False, "none found: /combatlog is off")
+    sv = AD.newest_sv_mtime()
+    row("addon data -> digest", mtime("addons-digest.md") >= sv - 5, "digest written %ds after the last addon save" % (mtime("addons-digest.md") - sv))
+    # 8 points panel matches the game
+    try:
+        feed = read_feed(a)
+        want = PT.compose(feed_section(feed, "TALENTS_TRAITS"), feed_section(feed, "PROFESSIONS"), PT.load_legacy(os.path.join(G.HOME, "legacy-state.json")))
+        doc = json.loads(_self(["doc"]))
+        got = {c.get("id"): c.get("text") for p in doc.get("panels", []) if p.get("id") == "points" for c in p.get("children", [])}
+        row("next points panel is current", got.get("talent") == want.get("talent"), got.get("talent") or "panel missing")
+        ids = [p.get("id") for p in doc.get("panels", [])]
+        row("live addon data in the feed", bool(feed_section(feed, "ADDONS")), "ADDONS section " + ("present" if feed_section(feed, "ADDONS") else "missing (needs /reload with the new addon)"))
+        row("panels present", all(x in ids for x in ("next", "here", "fights", "points", "pvp", "ah")), ", ".join(ids))
+    except SystemExit:
+        row("next points panel is current", False, "could not read the feed")
+    # 9 coach messages shown in game
+    try:
+        doc = json.loads(_self(["doc"]))
+        acks = set(e["data"].get("id") for e in get_ok(a, "events?types=ack&limit=200")["events"])
+        old = [m["id"] for m in doc.get("inbox", []) if time.time() - m.get("t", 0) > 120]
+        miss = [i for i in old if i not in acks]
+        row("coach messages shown in game", not miss, "all %d older messages acknowledged" % len(old) if not miss else "sent but never displayed (inbox panel hidden and no chat line): %s" % miss)
+    except (SystemExit, ValueError, KeyError):
+        pass
+    print(json.dumps({"ok": all(r["ok"] for r in rows), "rows": rows}, indent=1))
 
 
 def cmd_verdict(a):
@@ -2204,6 +2309,7 @@ def main():
     p = add("context", cmd_context, "refresh the zone-dependent overlay text (here panel, Now line, skill numbers); --watch reacts to zone, quest and level changes"); p.add_argument("--watch", action="store_true"); p.add_argument("--every", type=float, default=5.0)
     p = add("addons", cmd_addons, "the player's other addons as data: list | data <addon> [--path a.b] | prices <item id or name>... | plan (profession plans)")
     p.add_argument("what"); p.add_argument("args", nargs="*"); p.add_argument("--path", default=""); p.add_argument("--depth", type=int, default=2); p.add_argument("--full", action="store_true")
+    p = add("selftest", cmd_selftest, "end-to-end test of every trigger and watcher (injects harmless test events and times each reaction)")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")
