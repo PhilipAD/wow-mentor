@@ -975,6 +975,25 @@ def cmd_context(a):
         return
     since = get_ok(a, "events?limit=1")["last_eid"]
     last_zone, due, last_full = None, 0.0, 0.0
+    from . import addons as AD, guard as GD
+    sv_seen = AD.newest_sv_mtime()
+    def addons_changed():
+        """Addon data reached disk (a /reload or logout): rewrite the digest and warn once a day when prices are stale."""
+        try:
+            os.makedirs(GD.HOME, exist_ok=True)
+            with open(os.path.join(GD.HOME, "addons-digest.md"), "w", encoding="utf-8") as fh:
+                fh.write(AD.digest())
+            pr = AD.prices()
+            fresh = len([1 for v in pr["items"].values() if v["age_s"] < 3 * 86400])
+            mark = os.path.join(GD.HOME, "price-nudge")
+            if fresh < 500 and (not os.path.exists(mark) or time.time() - os.path.getmtime(mark) > 86400):
+                open(mark, "w").close()
+                send(base_url(a), {"op": "coach", "text": "Auction prices are old (%d fresh items). At the auction house run a full scan and keep the window open until it finishes, then /reload." % fresh, "chat": True, "toast": False}, None)
+        except SystemExit:
+            pass
+        except Exception as e:
+            print(json.dumps({"addons_error": type(e).__name__}), flush=True)
+    addons_changed()
     trig = "zone_changed,quest_accepted,quest_turned_in,quest_complete,quest_removed,level_up,login"
     print(json.dumps(context_refresh(a, "start")), flush=True)
     last_full = time.time()
@@ -991,6 +1010,11 @@ def cmd_context(a):
                         due = time.time() + 5
                 else:
                     due = due or time.time() + 15
+            m = AD.newest_sv_mtime()
+            if m > sv_seen + 1:
+                sv_seen = m
+                addons_changed()
+                print(json.dumps({"addons": "data changed on disk, digest rewritten"}), flush=True)
             if (due and time.time() >= due) or time.time() - last_full > 600:
                 print(json.dumps(context_refresh(a, "zone" if zone_new else "events", note_zone=zone_new)), flush=True)
                 due, last_full = 0.0, time.time()
@@ -1030,8 +1054,13 @@ def cmd_addons(a):
         print(json.dumps({"ok": True, "sources": pr["sources"], "known_items": len(pr["items"]), "prices": rows}))
     elif a.what == "plan":
         print(json.dumps(dict(AD.profession_plan(), ok=True), default=str))
+    elif a.what in ("pvp", "bank", "rares", "loot"):
+        fn = {"pvp": AD.pvp, "bank": AD.bank, "rares": AD.rares, "loot": AD.loot_seen}[a.what]
+        print(json.dumps({"ok": True, a.what: fn()}, default=str))
+    elif a.what == "digest":
+        sys.stdout.write(AD.digest())
     else:
-        fail(["addons list | data <addon> [--path] | prices <item id or name>... | plan"])
+        fail(["addons list | data <addon> [--path] | prices <item id or name>... | plan | pvp | bank | rares | loot | digest"])
 
 
 def cmd_verdict(a):

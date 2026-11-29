@@ -278,3 +278,106 @@ def profession_plan(wow=None):
                 out[prof] = {"from": lock.get("from"), "to": lock.get("to"), "target": p.get("target"), "price_items": sorted(int(k) for k in (lock.get("prices") or {}) if str(k).isdigit()),
                              "locked_at": lock.get("scanTime")}
     return {"plans": out, "trainer_fees": cj.get("trainerFees") or {}, "last_scan_fail": cj.get("lastScanFail") or {}, "last_full_scan": cj.get("lastFullScan") or {}}
+
+
+# ---------------------------------------------------------------- typed views of each addon's data
+def _first_char(d):
+    return next(iter(d.values()), {}) if isinstance(d, dict) and d else {}
+
+
+def pvp(wow=None):
+    """Warlords Forever (kills, deaths, who) and Warledger (honor, rank, the Warlock gear list with costs)."""
+    wf = load_sv("WarlordsForever", wow)
+    ch = wf.get("WarlordsForeverCharDB") or {}
+    log = sorted((v for v in (ch.get("log") or {}).values() if isinstance(v, dict)), key=lambda e: e.get("t", 0))
+    players = [v for v in (ch.get("players") or {}).values() if isinstance(v, dict)]
+    killers = sorted((p for p in players if p.get("deaths")), key=lambda p: -p.get("deaths", 0))
+    died_to = {}
+    for e in log:
+        if e.get("kind") == "death" and e.get("class"):
+            c = str(e["class"]).title()
+            died_to[c] = died_to.get(c, 0) + 1
+    wl = load_sv("Warledger", wow).get("WarledgerDB") or {}
+    me = _first_char(wl.get("characters") or {})
+    gear = []
+    for it in (wl.get("items") or {}).values():
+        if isinstance(it, dict) and "Warlock" in (it.get("classes") or {}).values():
+            gear.append({"id": it.get("id"), "name": it.get("name"), "honor": it.get("honor") or 0, "marks": sum((it.get("marks") or {}).values()),
+                         "vendor": it.get("vendor"), "requires": list((it.get("requires") or {}).values())})
+    gear.sort(key=lambda g: g["honor"])
+    return {"totals": ch.get("totals") or {}, "recent": log[-10:], "killed_by": [{"name": p.get("name"), "class": str(p.get("class", "")).title(), "level": p.get("level"), "deaths": p.get("deaths")} for p in killers[:5]],
+            "died_to_class": died_to, "honor": me.get("honor"), "honor_cap": me.get("honorMax"), "rank": me.get("rank"), "wishlist": list((me.get("wishlist") or {}).keys()),
+            "warlock_gear": gear}
+
+
+def bank(wow=None):
+    """BagBrother: what is in the bank tabs and bags as last saved. {item id: count}."""
+    bb = _first_char((load_sv("BagBrother", wow).get("BrotherBags") or {}).get("forever") or {})
+    out, money = {}, bb.get("money")
+    for key, tab in bb.items():
+        if isinstance(tab, dict) and isinstance(tab.get("items"), dict):
+            where = "bank" if tab.get("bankType") is not None or tab.get("name") else "bags"
+            for v in tab["items"].values():
+                m = re.match(r"^(\d+)[^;]*(?:;(\d+))?$", str(v))
+                if m:
+                    slot = out.setdefault(int(m.group(1)), {"bank": 0, "bags": 0})
+                    slot[where] += int(m.group(2) or 1)
+    return {"items": out, "money": money}
+
+
+def rares(wow=None):
+    rn = load_sv("RareNet", wow).get("RareNetDB") or {}
+    return {"found": [{"npc": int(k), "times": v.get("found"), "last": v.get("lastFound"), "looted": v.get("looted")} for k, v in (rn.get("journal") or {}).items() if isinstance(v, dict) and str(k).isdigit()],
+            "alive_now": len(rn.get("alive") or {}), "net_blocked_at": rn.get("netBlockedAt")}
+
+
+def loot_seen(wow=None, top=15):
+    """Tnny's Mob Loot: mobs he looted most and what they gave."""
+    db = load_sv("TnnysMobLoot", wow).get("TnnysMobLootDB") or {}
+    rows = []
+    for k, v in (db.get("npcs") or {}).items():
+        if isinstance(v, dict) and v.get("looted"):
+            rows.append({"npc": int(k) if str(k).isdigit() else k, "name": v.get("name"), "looted": v.get("looted"),
+                         "items": {int(i): x.get("n") for i, x in (v.get("items") or {}).items() if isinstance(x, dict) and str(i).isdigit()}})
+    rows.sort(key=lambda r: -r["looted"])
+    return rows[:top]
+
+
+def digest(wow=None, now=None):
+    """Plain lines the mentor reads at the start of a session: what each addon knows right now and how old it is."""
+    now = now or time.time()
+    L = ["# Addon digest (%s)" % time.strftime("%Y-%m-%d %H:%M", time.localtime(now)), ""]
+    pr = prices(wow, now)
+    for name, s in pr["sources"].items():
+        L.append("- Prices, %s: %d items, newest data %.1f days old." % (name, s["items"], s["age_s"] / 86400.0))
+    fresh = len([1 for v in pr["items"].values() if v["age_s"] < 3 * 86400])
+    L.append("- Prices under 3 days old: %d of %d items.%s" % (fresh, len(pr["items"]), "" if fresh > 500 else " A full scan is needed before any cost advice is trusted."))
+    pp = profession_plan(wow)
+    for prof, p in pp["plans"].items():
+        L.append("- Crafter's Journal plan, %s: %s to %s, prices locked %.0f days ago." % (prof, p["from"], p["to"], (now - (p["locked_at"] or now)) / 86400.0))
+    for realm, f in pp["last_scan_fail"].items():
+        if now - f.get("time", 0) < 3 * 86400:
+            L.append("- Last scan failed %.1f hours ago: %s" % ((now - f["time"]) / 3600.0, str(f.get("reason"))[:90]))
+    v = pvp(wow)
+    t = v["totals"]
+    L.append("- PvP (Warlords Forever): %s kills, %s deaths. Honor %s of %s, rank %s." % (t.get("kills", 0), t.get("deaths", 0), v["honor"], v["honor_cap"], v["rank"]))
+    for k in v["killed_by"]:
+        L.append("  - Killed %s time(s) by %s (%s)." % (k["deaths"], k["name"], k["class"]))
+    if v["warlock_gear"]:
+        g = v["warlock_gear"][0]
+        L.append("- PvP gear (Warledger): %d Warlock items listed; cheapest is %s for %s honor from %s." % (len(v["warlock_gear"]), g["name"], g["honor"], g["vendor"]))
+    b = bank(wow)
+    L.append("- Bank and bags (BagBrother, as last saved): %d different items." % len(b["items"]))
+    r = rares(wow)
+    L.append("- Rares found (RareNet): %d." % len(r["found"]))
+    ls = loot_seen(wow, 3)
+    if ls:
+        L.append("- Most looted mobs (Tnny's Mob Loot): " + ", ".join("%s x%d" % (x["name"], x["looted"]) for x in ls) + ".")
+    spec = _first_char((load_sv("ForeverLevelingBiS", wow).get("ForeverLevelingBiSDB") or {}).get("chars") or {}).get("spec")
+    L.append("- Leveling BiS spec setting: %s." % (spec or "not set"))
+    return "\n".join(L) + "\n"
+
+
+def newest_sv_mtime(wow=None):
+    ts = [os.path.getmtime(p) for ps in sv_files(wow).values() for p in ps]
+    return max(ts) if ts else 0

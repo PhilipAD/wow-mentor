@@ -45,5 +45,24 @@ class AddonsTests(unittest.TestCase):
         self.assertEqual(A.shape({"a": {"b": {"c": 1}}}, 1), {"a": "{1 keys}"})
 
 
+class TypedViewsTests(unittest.TestCase):
+    def test_pvp_bank_digest(self):
+        w = AddonsTests().wow()
+        sv = os.path.join(w, "WTF", "Account", "ACC", "SavedVariables")
+        with open(os.path.join(sv, "WarlordsForever.lua"), "w") as f:
+            f.write('WarlordsForeverCharDB = {\n["totals"] = {\n["kills"] = 1,\n["deaths"] = 2,\n},\n["players"] = {\n["P1"] = {\n["name"] = "Tax",\n["class"] = "ROGUE",\n["deaths"] = 2,\n["level"] = 28,\n},\n},\n["log"] = {\n{\n["kind"] = "death",\n["class"] = "ROGUE",\n["t"] = 5,\n},\n},\n}\n')
+        with open(os.path.join(sv, "BagBrother.lua"), "w") as f:
+            f.write('BrotherBags = {\n["forever"] = {\n["Me"] = {\n[6] = {\n["name"] = "Tab 1",\n["bankType"] = 0,\n["items"] = {\n"2836;2",\n"5387::::::::27:1490::11",\n},\n},\n[0] = {\n["items"] = {\n"2836;3",\n},\n},\n["money"] = 78034,\n},\n},\n}\n')
+        v = A.pvp(w)
+        self.assertEqual((v["totals"]["deaths"], v["killed_by"][0]["name"], v["died_to_class"]), (2, "Tax", {"Rogue": 1}))
+        b = A.bank(w)
+        self.assertEqual(b["items"][2836], {"bank": 2, "bags": 3})
+        self.assertEqual(b["items"][5387]["bank"], 1)
+        d = A.digest(w)
+        self.assertIn("Killed 2 time(s) by Tax (Rogue)", d)
+        self.assertIn("A full scan is needed", d)
+        self.assertGreater(A.newest_sv_mtime(w), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
