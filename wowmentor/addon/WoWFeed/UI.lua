@@ -2597,8 +2597,11 @@ local function unitInfo(u)
 	if not truthy(call(UnitExists, u)) or truthy(call(UnitIsDead, u)) then return nil end
 	local can = tri(call(UnitCanAttack, "player", u))
 	if can == false then return nil end
-	if can == nil then                                         -- hidden: an enemy nameplate that is not a friend is taken as attackable
-		if u:sub(1, 9) ~= "nameplate" or tri(call(UnitIsFriend, "player", u)) ~= false then return nil end
+	if can == nil then
+		-- Hidden (dungeons hide it for everything but his own target). Then a nameplate, or what a party member, his demon or his
+		-- target is attacking, counts as an enemy unless the game says outright that it is a friend or one of the party.
+		local reach = u:sub(1, 9) == "nameplate" or u:find("target$") ~= nil
+		if not reach or tri(call(UnitIsFriend, "player", u)) == true or tri(call(UnitInParty, u)) == true or tri(call(UnitIsUnit, u, "player")) == true or tri(call(UnitIsUnit, u, "pet")) == true then return nil end
 	end
 	local okN, nm = pcall(UnitName, u)
 	local okC, _, classFile = pcall(UnitClass, u)
@@ -2612,6 +2615,29 @@ local function unitInfo(u)
 		realGuid = okG and plainStr(guid) or nil, guid = (UI.unitKey(u)), level = plainNum(call(UnitLevel, u)), playerPet = isPet or nil,
 		casting = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u))), onParty = UI.partyTargetOf(u),
 		onMe = truthy(call(UnitIsUnit, u .. "target", "player")), onPet = truthy(call(UnitIsUnit, u .. "target", "pet")) }
+end
+-- What the game reveals about the enemy nameplates right now, in one line (y yes, n no, h hidden). Kept from the last group fight so
+-- the mentor can read it from the feed without him typing anything.
+function UI.comboDiag()
+	local function w(v) local r = tri(v); return (r == nil) and "h" or (r and "y" or "n") end
+	local parts, n = {}, 0
+	for i = 1, 40 do
+		local u = "nameplate" .. i
+		if truthy(call(UnitExists, u)) then
+			n = n + 1
+			if #parts < 5 then
+				local okn, nm = pcall(UnitName, u)
+				local key, real = UI.unitKey(u)
+				parts[#parts + 1] = ("%d:name=%s atk=%s friend=%s player=%s combat=%s tgt=%s dead=%s key=%s"):format(i, (okn and plainStr(nm)) and "y" or "h", w(call(UnitCanAttack, "player", u)), w(call(UnitIsFriend, "player", u)),
+					w(call(UnitIsPlayer, u)), w(call(UnitAffectingCombat, u)), w(call(UnitExists, u .. "target")), w(call(UnitIsDead, u)), real and "id" or (type(key) == "string" and "name" or "plate"))
+			end
+		end
+	end
+	local listed = 0
+	pcall(function() listed = #UI.comboThreats() end)
+	local tk, treal = UI.unitKey("target")
+	return ("plates=%d listed=%d party=%s instance=%s targetkey=%s p1target=%s | %s"):format(n, listed, w(call(UnitExists, "party1")), w((call(IsInInstance))), treal and "id" or (type(tk) == "string" and "name" or "plate"),
+		w(call(UnitExists, "party1target")), table.concat(parts, " ; "))
 end
 -- enemies fighting him or his demon, the current target first; then every enemy player in view (nameplate, focus, mouseover) even
 -- when nobody is fighting yet (idle = true), so the matchup is on screen before the first spell
@@ -3264,6 +3290,11 @@ function UI.comboTick()
 	S.comboDue = t + ((truthy(call(UnitAffectingCombat, "player")) or truthy(call(UnitExists, "target"))) and 0.25 or 2.0)
 	pcall(UI.refreshBuiltin)
 	pcall(UI.assistTick)
+	if truthy(call(UnitAffectingCombat, "player")) and truthy(call(UnitExists, "party1")) and t - (S.comboDiagAt or 0) > 4 then
+		S.comboDiagAt = t
+		local okd, line = pcall(UI.comboDiag)
+		if okd and line and (not S.comboDiagLine or line:match("plates=(%d+)") ~= "0") then S.comboDiagLine = line end
+	end
 end
 
 ---------------------------------------------------------------- applying a document
@@ -3513,6 +3544,9 @@ local function stateLines()
 			(oka and tostring(a) == "1") and "on" or "off", type(np) == "table" and #np or -1)
 	end
 	if S.targetDiag then L[#L + 1] = "target any, last click: " .. S.targetDiag end
+	if S.comboDiagLine then L[#L + 1] = "combo, last group fight: " .. S.comboDiagLine end
+	L[#L + 1] = ("health reactions: curves %d, applied %d, failed %d%s"):format(S.hpDiag.made, S.hpDiag.applied, S.hpDiag.failed, S.hpDiag.err and (" (" .. S.hpDiag.err .. ")") or "")
+	if S.assistErr then L[#L + 1] = "assist strip: " .. S.assistErr end
 	for _, spec in ipairs(BUILTINS) do
 		local bp = S.panels[spec.id]
 		L[#L + 1] = strfmt("builtin %s panel: %s", spec.key == "me" and "character" or spec.key, (bp and bp.data and not bp.removed) and ("on, shown=" .. tostring(bp.shown and true or false)) or "off")
