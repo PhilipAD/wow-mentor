@@ -70,7 +70,7 @@ check(r.seq[1] == "Shadow Bolt" or r.seq[1] == "Drain Life", "everything up: fil
 AuraUtil = nil
 -- reacting to the enemy: casting -> Fear now; an immunity -> the warning, and Fear leaves the row
 r = UI.comboFor({ { name = "Shaman", guid = "c1", casting = "Healing Wave" } }, "Imp", { level = 28, shards = 3 })
-check(r.now and r.now.spell == "Fear" and r.now.text == "Casting Healing Wave: Fear now", "a cast is answered with Fear")
+check(r.now and r.now.spell == "Fear" and r.now.text == "Healing (Healing Wave): Fear now", "a cast is answered with Fear")
 AuraUtil = { FindAuraByName = function(name, unit, filter) if name == "Berserker Rage" and filter == "HELPFUL" then return name end end }
 r = UI.comboFor({ { name = "War", player = true, class = "WARRIOR", guid = "w1", unit = "target" } }, "Imp", { level = 28, shards = 3 })
 check(r.now and r.now.immune == "Berserker Rage" and not seq(r):find("Fear", 1, true), "Berserker Rage: warned, and Fear is out of the row: " .. seq(r))
@@ -92,6 +92,17 @@ KNOWN["Curse of Tongues"] = nil
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
 check(not seq(r):find("Tongues", 1, true), "a spell he does not know is left out")
 check(UI.comboFor({}, "Imp") == nil, "nothing engaged: no combo")
+-- reactions to what the enemy is casting
+local nowr = UI.comboNow({ unit = "target", casting = "Healing Touch" })
+check(nowr and nowr.spell == "Fear" and nowr.text:find("Healing", 1, true), "a heal: Fear now")
+nowr = UI.comboNow({ unit = "target", casting = "Polymorph" })
+check(nowr and nowr.spell == nil and nowr.text:find("DoTs keep ticking", 1, true), "Polymorph: a note, not a Fear that cannot land in time")
+nowr = UI.comboNow({ unit = "target", casting = "Some Unknown Spell" })
+check(nowr and nowr.spell == "Fear", "an unknown cast still gets Fear")
+S.combos = { one = { seq = { "Corruption", "Bane of Agony", "Immolate" }, note = "Trial 1 of 6: open this way so it can be measured." } }
+r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
+check(r.tuned == "trial" and r.seq[1] == "Corruption", "a trial row is marked as a trial")
+S.combos = {}
 -- reminders out of combat
 GetItemCount = function() return 0 end
 C_Item = C_Item or {}; C_Item.GetItemCount = GetItemCount

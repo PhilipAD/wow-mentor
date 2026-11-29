@@ -2550,6 +2550,20 @@ end
 local IMMUNE = { ["Divine Shield"] = "Divine Shield: wait, do not waste casts", ["Ice Block"] = "Ice Block: wait, do not waste casts", ["Blessing of Protection"] = "Protected from melee only: keep casting",
 	["Berserker Rage"] = "Berserker Rage: Fear will not work for 10 sec", ["Fear Ward"] = "Fear Ward: your first Fear is eaten", ["Recklessness"] = "Recklessness: he cannot be Feared",
 	["Grounding Totem Effect"] = "Grounding Totem: your next spell is eaten, cast Searing Pain into it" }
+-- What an enemy's cast means for him. A Fear that lands stops any cast (Fear is 1.5 sec, so it beats every cast of 2 sec or more).
+-- "heal": stopping it matters most. "note": Fear cannot beat it or is not the answer, say what is. Cast names the game hides give no row.
+local REACT = {}
+for _, n in ipairs({ "Heal", "Greater Heal", "Lesser Heal", "Flash Heal", "Holy Light", "Flash of Light", "Healing Touch", "Regrowth", "Healing Wave", "Lesser Healing Wave", "Chain Heal", "Prayer of Healing" }) do REACT[n] = { "heal", "Healing (" .. n .. ")" } end
+for _, n in ipairs({ "Fireball", "Frostbolt", "Pyroblast", "Shadow Bolt", "Lightning Bolt", "Chain Lightning", "Starfire", "Wrath", "Mind Blast", "Smite", "Holy Fire", "Aimed Shot", "Mana Burn", "Immolate", "Soul Fire", "Drain Life", "Mind Flay", "Arcane Missiles", "Blizzard", "Scorch", "Searing Pain" }) do REACT[n] = { "nuke", "Casting " .. n } end
+REACT["Polymorph"] = { "note", "your DoTs keep ticking. Fear the moment it ends" }
+REACT["Fear"] = { "note", "he Fears first. Break it if you can, DoT again after" }
+REACT["Entangling Roots"] = { "note", "you can still cast while rooted. DoT and Fear" }
+REACT["Hibernate"] = { "note", "does not work on you" }
+REACT["Hearthstone"] = { "nuke", "Leaving (Hearthstone)" }
+REACT["First Aid"] = { "note", "any DoT tick breaks his bandage" }
+REACT["Resurrection"] = { "nuke", "Raising an ally" }; REACT["Redemption"] = REACT["Resurrection"]; REACT["Ancestral Spirit"] = REACT["Resurrection"]
+REACT["Summon Imp"] = { "nuke", "Summoning a demon" }; REACT["Summon Voidwalker"] = REACT["Summon Imp"]; REACT["Summon Succubus"] = REACT["Summon Imp"]; REACT["Summon Felhunter"] = REACT["Summon Imp"]
+UI.comboReact = REACT
 function UI.comboNow(t)
 	if not t then return nil end
 	local lost
@@ -2561,8 +2575,13 @@ function UI.comboNow(t)
 		local ok, res = pcall(function() return AuraUtil and AuraUtil.FindAuraByName and AuraUtil.FindAuraByName(buff, t.unit or "target", "HELPFUL") end)
 		if ok and res ~= nil and not (issecretvalue and issecretvalue(res)) then return { texture = "Spell_Holy_DivineIntervention", text = text, immune = buff } end
 	end
-	if t.casting and knows("Fear") and UI.comboUp("Fear") ~= true then
-		return { spell = "Fear", text = "Casting " .. t.casting .. ": Fear now" }
+	if t.casting then
+		local r = REACT[t.casting]
+		if r and r[1] == "note" then return { texture = "INV_Misc_Note_01", text = t.casting .. ": " .. r[2] } end
+		if knows("Fear") and UI.comboUp("Fear") ~= true then
+			return { spell = "Fear", text = (r and r[2] or ("Casting " .. t.casting)) .. ": Fear now" }
+		end
+		if r and r[1] == "heal" and knows("Curse of Tongues") then return { spell = "Curse of Tongues", text = "Healing: Curse of Tongues, then Fear when it is ready" } end
 	end
 	return nil
 end
@@ -2570,7 +2589,8 @@ end
 local function rowFor(key, seq, note)
 	local o = S.combos and S.combos[key]
 	if type(o) == "table" and type(o.seq) == "table" and #o.seq > 0 then
-		return onlyKnown(o.seq), (type(o.note) == "string" and o.note ~= "") and o.note or note, true
+		local nt = (type(o.note) == "string" and o.note ~= "") and o.note or note
+		return onlyKnown(o.seq), nt, (nt:sub(1, 5) == "Trial") and "trial" or true
 	end
 	return onlyKnown(seq), note, false
 end
@@ -2717,7 +2737,7 @@ local function buildCombo()
 	else
 		for _, r in ipairs(rem) do add({ type = "icon", spell = SPELL_IDS[r.spell], iconSize = 22, text = r.text }) end
 	end
-	return { id = "sys-combo", title = combo and (combo.title .. (combo.tuned and " (tuned)" or "")) or "Before you pull", anchor = "CENTER", x = 0, y = -170, w = 230, fontSize = 12, bgAlpha = 0.55, accent = "#f5c518", pin = true,
+	return { id = "sys-combo", title = combo and (combo.title .. (combo.tuned == "trial" and " (trial)" or (combo.tuned and " (tuned)" or ""))) or "Before you pull", anchor = "CENTER", x = 0, y = -170, w = 230, fontSize = 12, bgAlpha = 0.55, accent = "#f5c518", pin = true,
 		visibility = { combat = "show", mouseover = false }, children = kids }
 end
 UI.registerBuiltin({ id = "sys-combo", key = "combo", hide = "hideCombo", build = buildCombo })

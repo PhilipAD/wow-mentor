@@ -96,3 +96,34 @@ def coverage(fights, class_of=None):
             op = " > ".join(opening(f)) or "(unknown)"
             d["openings"][op] = d["openings"].get(op, 0) + 1
     return out
+
+
+# When he always opens the same way there is nothing to compare, so one alternative is put on trial until it has MIN_N fights.
+# Challengers come from his own measurements (Corruption does the most damage per second spent casting) and the usual advice.
+CHALLENGER = {"one": ("Corruption", "Bane of Agony", "Immolate"), "two": ("Corruption", "Bane of Agony", "Fear"), "three": ("Fear", "Corruption", "Bane of Agony")}
+TRIAL_MIN = 12
+
+
+def experiments(fights, class_of=None):
+    """-> {key: {"seq", "note", "have", "need"}}: an opening to try where the data cannot yet compare two openings."""
+    out = {}
+    for key, d in coverage(fights, class_of).items():
+        if key not in CHALLENGER or d["fights"] < TRIAL_MIN:
+            continue
+        ops = sorted(d["openings"].items(), key=lambda kv: -kv[1])
+        usual = ops[0][0]
+        rest = d["fights"] - ops[0][1]
+        if rest >= MIN_N and len(ops) > 1 and ops[1][1] >= MIN_N:
+            continue                                   # a second opening already has enough fights: propose() judges it
+        trial = CHALLENGER[key]
+        if " > ".join(trial) == usual:
+            trial = next((tuple(o.split(" > ")) for o, _n in ops[1:] if o != "(unknown)" and len(o.split(" > ")) >= 2), None)
+            if not trial:
+                continue
+        have = d["openings"].get(" > ".join(trial), 0)
+        if have >= MIN_N:
+            continue
+        seq = list(trial) + [x for x in DEFAULT_TAIL[key] if x not in trial]
+        out[key] = {"seq": seq[:6], "have": have, "need": MIN_N, "usual": usual,
+                    "note": "Trial %d of %d: open this way so it can be measured against your usual opening." % (have + 1, MIN_N)}
+    return out

@@ -1673,6 +1673,13 @@ def combo_evolve(a, fights):
     except (OSError, ValueError):
         st = {"rows": {}, "history": []}
     cov = EV.coverage(fights, K.class_from_spells)
+    trials = EV.experiments(fights, K.class_from_spells)
+    for key, tr in trials.items():                      # a measured row always wins over a trial
+        if key not in rows:
+            rows[key] = {"seq": tr["seq"], "note": tr["note"]}
+            if key not in st.get("trials", {}):
+                st.setdefault("history", []).append({"t": int(time.time()), "change": "%s: trial started, %s instead of %s" % (key, " > ".join(tr["seq"][:3]), tr["usual"])})
+    st["trials"] = trials
     changed = rows != st.get("rows")
     if changed:
         send(base_url(a), [{"op": "combos", "rows": rows}], None, True)
@@ -1680,6 +1687,8 @@ def combo_evolve(a, fights):
             new, old = rows.get(key), st.get("rows", {}).get(key)
             if new != old:
                 what = ("%s: now opens %s. %s" % (key, " > ".join(new["seq"][:3]), new["note"])) if new else ("%s: back to the built-in row (the tuned one is no longer clearly better)" % key)
+                if new and old and new["seq"] == old["seq"] and new["note"].startswith("Trial"):
+                    continue                             # only the trial counter moved: no message
                 st.setdefault("history", []).append({"t": int(time.time()), "change": what})
                 try:
                     send(base_url(a), {"op": "coach", "text": ("Combo updated. " + what)[:390], "chat": True, "toast": False}, None)
@@ -1692,7 +1701,7 @@ def combo_evolve(a, fights):
             json.dump(st, fh, indent=1)
     except OSError:
         pass
-    return {"rows": rows, "evidence": evidence, "coverage": cov, "changed": changed}
+    return {"rows": rows, "evidence": evidence, "coverage": cov, "changed": changed, "trials": trials}
 
 
 def cmd_combos(a):

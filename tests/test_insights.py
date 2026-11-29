@@ -86,6 +86,18 @@ class InsightsTests(unittest.TestCase):
         self.assertIn("Seduction", lines["grimoires"])
         self.assertNotRegex(" ".join(lines.values()).lower(), r"\blevel\b|\bxp\b")
 
+    def test_a_trial_opening_is_proposed_when_he_always_opens_the_same_way(self):
+        from wowmentor.agent import evolve as EV
+        same = [{"kind": "pack1", "damage": 500, "seconds": 20, "kills": 1, "opener": ["Bane of Agony", "Corruption", "Immolate"]} for _ in range(14)]
+        tr = EV.experiments(same)
+        self.assertEqual(tr["one"]["seq"][:3], ["Corruption", "Bane of Agony", "Immolate"])
+        self.assertIn("Trial 1 of 6", tr["one"]["note"])
+        tried = same + [{"kind": "pack1", "damage": 500, "seconds": 15, "kills": 1, "opener": ["Corruption", "Bane of Agony", "Immolate"]} for _ in range(6)]
+        self.assertNotIn("one", EV.experiments(tried), "enough fights with the trial: the trial ends")
+        rows, _ev = EV.propose(tried)
+        self.assertEqual(rows["one"]["seq"][:2], ["Corruption", "Bane of Agony"], "and the faster opening becomes the row")
+        self.assertEqual(EV.experiments(same[:5]), {})
+
 
 if __name__ == "__main__":
     unittest.main()
