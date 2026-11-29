@@ -66,5 +66,11 @@ check(UI.stackActive("c"), "opening the window brings its panel forward")
 UI.stackWindow("auction", false)
 check(UI.stackActive("a"), "closing the window returns the earlier panel")
 UI.unstackAll()
+-- inline spell icons in panel text
+local t1 = UI.addIcons("Keep Corruption and Improved Corruption up, then Fear. Feared mobs run.")
+check(t1:find("|T135:0|t Corruption and", 1, true), "a spell name gets its icon: " .. t1)
+check(t1:find("|T135:0|t Improved Corruption", 1, true) and not t1:find("Improved |T", 1, true), "the longest name wins")
+check(t1:find("|T135:0|t Fear%.") and t1:find(" Feared mobs", 1, true), "whole words only")
+check(UI.addIcons("nothing here") == "nothing here", "plain text is untouched")
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("stack ok\n")

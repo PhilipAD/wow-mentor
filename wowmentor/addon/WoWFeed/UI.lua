@@ -112,6 +112,53 @@ local function refreshVars()
 	return V
 end
 
+-- Inline spell icons: a spell name in overlay text gets its small icon in front ("[icon] Corruption"), so advice reads at a glance.
+-- Names and spell ids are fixed here; the texture comes from the game. /wfui icons off turns it off.
+local SPELL_IDS = {
+	["Corruption"] = 172, ["Bane of Agony"] = 980, ["Curse of Agony"] = 980, ["Siphon Life"] = 18265, ["Immolate"] = 348, ["Shadow Bolt"] = 686, ["Drain Life"] = 689,
+	["Drain Soul"] = 1120, ["Drain Mana"] = 5138, ["Life Tap"] = 1454, ["Fear"] = 5782, ["Death Coil"] = 6789, ["Howl of Terror"] = 5484, ["Hellfire"] = 1949, ["Rain of Fire"] = 5740,
+	["Wrack"] = 1316697, ["Demon Armor"] = 706, ["Demon Skin"] = 687, ["Curse of Exhaustion"] = 18223, ["Curse of Tongues"] = 1714, ["Curse of the Elements"] = 1490,
+	["Curse of Weakness"] = 702, ["Curse of Recklessness"] = 704, ["Bane of Doom"] = 603, ["Amplify Curse"] = 18288, ["Searing Pain"] = 5676, ["Shadowburn"] = 17877,
+	["Conflagrate"] = 17962, ["Soul Link"] = 19028, ["Healthstone"] = 6201, ["Soulstone"] = 693, ["Spell Lock"] = 19244, ["Banish"] = 710, ["Shadow Ward"] = 6229,
+	["Fel Domination"] = 18708, ["Health Funnel"] = 755, ["Nightfall"] = 18094, ["Shadow Trance"] = 17941, ["Improved Life Tap"] = 18182, ["Improved Corruption"] = 17810,
+	["Improved Drains"] = 17804, ["Pandemic"] = 427712, ["Fel Concentration"] = 17783, ["Soul Siphon"] = 17804, ["Shadow Mastery"] = 18271, ["Suppression"] = 18174,
+	["Imp"] = 688, ["Voidwalker"] = 697, ["Succubus"] = 712, ["Felhunter"] = 691, ["Felsteed"] = 5784, ["Soul Fire"] = 6353, ["Incinerate"] = 29722, ["Hearthstone"] = 8690,
+}
+local SPELL_NAMES, iconCache, iconCacheN = nil, {}, 0
+local function spellTexture(id)
+	local ok, tex = pcall(function() return (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or (GetSpellTexture and GetSpellTexture(id)) end)
+	if ok and (type(tex) == "number" or type(tex) == "string") and not (issecretvalue and issecretvalue(tex)) then return tex end
+end
+local function addIcons(s)
+	if DB.noIcons or type(s) ~= "string" or #s < 4 then return s end
+	local hit = iconCache[s]
+	if hit then return hit end
+	if not SPELL_NAMES then
+		SPELL_NAMES = {}
+		for n in pairs(SPELL_IDS) do SPELL_NAMES[#SPELL_NAMES + 1] = n end
+		table.sort(SPELL_NAMES, function(a, b) return #a > #b end)          -- longest first: "Improved Corruption" before "Corruption"
+	end
+	local out, marks = s, {}
+	for _, name in ipairs(SPELL_NAMES) do
+		if out:find(name, 1, true) then
+			local tex = spellTexture(SPELL_IDS[name])
+			if tex then
+				local pat = "%f[%a]" .. name:gsub("%p", "%%%0") .. "%f[%A]"
+				out = out:gsub(pat, function()
+					marks[#marks + 1] = "|T" .. tostring(tex) .. ":0|t " .. name
+					return "\1" .. string.char(64 + #marks) .. "\2"       -- a placeholder, so a shorter name inside this one is not matched again
+				end)
+				if #marks >= 26 then break end
+			end
+		end
+	end
+	if #marks > 0 then out = out:gsub("\1(.)\2", function(ch) return marks[ch:byte() - 64] end) end
+	if iconCacheN > 400 then iconCache, iconCacheN = {}, 0 end
+	iconCache[s] = out; iconCacheN = iconCacheN + 1
+	return out
+end
+UI.addIcons = addIcons
+
 local function expand(s)
 	if s == nil or s == "" then return "" end
 	s = tostring(s):gsub("|", "||")
@@ -269,7 +316,7 @@ local function placeText(P, c, x, w, y, template, size, colorSpec)
 	fs:SetTextColor(r, g, b, 1)
 	if c.align then fs:SetJustifyH(c.align:upper()) end
 	fs:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y)
-	local txt = expand(template)
+	local txt = addIcons(expand(template))                    -- icons only in panel text: chat, banners and speech stay plain
 	local h = measure(fs, w, txt, size)
 	if hasVars(template) then dyn(P, { kind = "text", fs = fs, src = template, w = w, size = size, h = h, last = txt }) end
 	return h, fs
@@ -2432,6 +2479,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "unlock" then DB.locked = false; say("unlocked: drag a panel by its title, or hold Shift and drag anywhere on it")
 	elseif cmd == "me" then DB.hideMe = not DB.hideMe; pcall(refreshBuiltin); say(DB.hideMe and "character panel hidden" or "character panel shown")
 	elseif cmd == "inbox" then DB.hideInbox = not DB.hideInbox; pcall(refreshBuiltin); say(DB.hideInbox and "coach inbox hidden" or "coach inbox shown")
+	elseif cmd == "icons" then local m = arg:lower(); DB.noIcons = (m == "off") and true or nil; iconCache, iconCacheN = {}, 0; for _, P in pairs(S.panels) do if P.data then P.dirty = true end end; say("spell icons in text " .. (DB.noIcons and "off" or "on"))
 	elseif cmd == "unstack" then say(UI.unstackAll() .. " stacked window group(s) separated")
 	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
@@ -2441,7 +2489,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "reset" then DB.user = {}; for _, P in pairs(S.panels) do if P.data then P.dirty = true; placePanel(P) end end; say("positions, collapsed panels and ticks reset")
 	elseif cmd == "demo" then S.boot = true; pcall(applyDoc, DEMO); say("demo shown; the mentor replaces it on the next update")
 	elseif cmd == "dump" then for _, l in ipairs(stateLines()) do print(l) end
-	else say("/wfui show|hide|toggle|lock|unlock|edit|unstack|me|inbox|mentortab on|off|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
+	else say("/wfui show|hide|toggle|lock|unlock|edit|unstack|icons on|off|me|inbox|mentortab on|off|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
 	S.dirtyState = true
 end
 
@@ -2463,7 +2511,7 @@ ticker:SetScript("OnEvent", function()
 						pcall(function()
 							if d.kind == "progress" then d.update()
 							elseif d.kind == "text" then
-								local txt = expand(d.src)
+								local txt = UI.addIcons(expand(d.src))
 								if txt ~= d.last then d.last = txt; d.fs:SetText(txt); local h = d.fs:GetStringHeight(); if h and abs(h - d.h) > 1 then P.dirty = true end end
 							elseif d.kind == "timer" then d.fs:SetText(d.text()) end
 						end)
