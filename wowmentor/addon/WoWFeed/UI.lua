@@ -1260,7 +1260,7 @@ function UI.tabWindow(widths, avail, offset, mustShow)
 	while first > 1 and span(first - 1) == #widths do first = first - 1 end      -- no empty space at the end
 	return first, span(first), true
 end
--- One small icon per stacked panel, in a column beside the window (left side; right side when the window touches the left edge).
+-- One small icon per stacked panel, in a column on the left of the window.
 -- Every panel is one click away however many are stacked. The tooltip names the panel.
 local function refreshStacks()
 	S.strips = S.strips or {}
@@ -1271,9 +1271,8 @@ local function refreshStacks()
 		if act and act.data then
 			used[host] = true
 			local strip = S.strips[host]
-			if not strip then strip = CreateFrame("Frame", nil, UIParent); strip.tabs = {}; strip.arrows = {}; strip:SetFrameStrata("MEDIUM"); S.strips[host] = strip end
-			local left = act.frame.GetLeft and act.frame:GetLeft()
-			local side = (type(left) == "number" and left < TAB + 6) and "R" or "L"
+			if not strip then strip = CreateFrame("Frame", nil, UIParent); strip.tabs = {}; strip.arrows = {}; strip:SetFrameStrata("HIGH"); pcall(strip.SetClampedToScreen, strip, true); S.strips[host] = strip end
+			local side = "L"                                   -- always left of the window; clamped so it stays on screen at the left edge
 			local sig = act.id .. side
 			for _, id in ipairs(st.ids) do sig = sig .. "|" .. id .. (S.panels[id] and S.panels[id].data and "1" or "0") end
 			if strip.sig ~= sig then
