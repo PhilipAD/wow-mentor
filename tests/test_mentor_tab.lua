@@ -53,5 +53,18 @@ for _, it in ipairs(shown) do if it.text:find("own window", 1, true) then it.fun
 check(popped == mentor, "own window pops the Mentor frame out")
 for _, it in ipairs(shown) do if it.text:find("to General", 1, true) then it.func() end end
 check(UI.mentorFrame() == main, "send to General switches the tab off")
+-- /wfui mouse: says what WoW receives for a mouse button and what it is bound to
+GetBindingAction = function(k) return k == "BUTTON4" and "TARGETNEARESTENEMY" or "" end
+UI.mouseTest(true)
+mentor.n = {}; main.n = {}
+W.fire("GLOBAL_MOUSE_DOWN", "Button4")
+W.fire("GLOBAL_MOUSE_DOWN", "Button5")
+local said = table.concat(mentor.n, "\n") .. table.concat(main.n, "\n")
+check(said:find("WoW received Button4 (binding key BUTTON4). It is bound to: TARGETNEARESTENEMY", 1, true), "reports Button4 and its binding: " .. said)
+check(said:find("WoW received Button5", 1, true) and said:find("bound to: nothing", 1, true), "reports Button5 as unbound")
+UI.mouseTest(false)
+mentor.n = {}; main.n = {}
+W.fire("GLOBAL_MOUSE_DOWN", "Button4")
+check(#mentor.n + #main.n == 0, "silent once switched off")
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("mentor tab ok\n")

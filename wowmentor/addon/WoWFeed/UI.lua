@@ -2411,6 +2411,30 @@ gearEv:SetScript("OnEvent", function(_, e)
 	elseif S.winOpen and S.winOpen.auction and (e == "PLAYER_MONEY" or (S.gear and S.gear.needNames)) then pcall(UI.refreshBuiltin) end   -- verdicts depend on his gold
 end)
 
+---------------------------------------------------------------- mouse button test: /wfui mouse
+-- Tells him what WoW itself receives when he presses a mouse button (Button1 to Button31) and what that button is bound to,
+-- so side and top buttons can be checked without the key bindings screen. Listening switches itself off after 2 minutes.
+local mouseEv = CreateFrame("Frame")
+pcall(mouseEv.RegisterEvent, mouseEv, "GLOBAL_MOUSE_DOWN")
+local BIND_NAME = { Button1 = "BUTTON1", Button2 = "BUTTON2", Button3 = "BUTTON3" }
+function UI.mouseReport(button)
+	local name = tostring(button or "?")
+	local key = BIND_NAME[name] or name:upper()
+	local act
+	pcall(function() act = GetBindingAction and GetBindingAction(key) end)
+	if type(act) ~= "string" or act == "" then act = "nothing" end
+	UI.mentorSay(strfmt("WoW received %s (binding key %s). It is bound to: %s.", name, key, act))
+end
+mouseEv:SetScript("OnEvent", function(_, e, button)
+	if e == "GLOBAL_MOUSE_DOWN" and S.mouseTest and now() < S.mouseTest then
+		pcall(UI.mouseReport, button)
+	end
+end)
+function UI.mouseTest(on)
+	S.mouseTest = on and (now() + 120) or nil
+	UI.mentorSay(on and "mouse test on for 2 minutes: press the side or top buttons and I will say what WoW receives. /wfui mouse off to stop." or "mouse test off")
+end
+
 ---------------------------------------------------------------- applying a document
 local function applyDoc(doc)
 	local first = S.boot
@@ -2711,6 +2735,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "me" then DB.hideMe = not DB.hideMe; pcall(refreshBuiltin); say(DB.hideMe and "character panel hidden" or "character panel shown")
 	elseif cmd == "inbox" then DB.hideInbox = not DB.hideInbox; pcall(refreshBuiltin); say(DB.hideInbox and "coach inbox hidden" or "coach inbox shown")
 	elseif cmd == "icons" then local m = arg:lower(); DB.noIcons = (m == "off") and true or nil; iconCache, iconCacheN = {}, 0; for _, P in pairs(S.panels) do if P.data then P.dirty = true end end; say("spell icons in text " .. (DB.noIcons and "off" or "on"))
+	elseif cmd == "mouse" then UI.mouseTest(arg:lower() ~= "off")
 	elseif cmd == "unstack" then say(UI.unstackAll() .. " stacked window group(s) separated")
 	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
@@ -2720,7 +2745,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "reset" then DB.user = {}; for _, P in pairs(S.panels) do if P.data then P.dirty = true; placePanel(P) end end; say("positions, collapsed panels and ticks reset")
 	elseif cmd == "demo" then S.boot = true; pcall(applyDoc, DEMO); say("demo shown; the mentor replaces it on the next update")
 	elseif cmd == "dump" then for _, l in ipairs(stateLines()) do print(l) end
-	else say("/wfui show|hide|toggle|lock|unlock|edit|unstack|icons on|off|me|inbox|mentortab on|off|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
+	else say("/wfui show|hide|toggle|lock|unlock|edit|unstack|mouse|icons on|off|me|inbox|mentortab on|off|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
 	S.dirtyState = true
 end
 
