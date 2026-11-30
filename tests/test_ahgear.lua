@@ -44,14 +44,16 @@ local text = ""
 for _, c in ipairs(P.data.children) do text = text .. (c.text or "") .. "\n" end
 check(text:find("TOO DEAR", 1, true) and text:find("Head:", 1, true) and text:find("+12%", 1, true) and text:find("4g 50s", 1, true), "head: big gain but more than his gold: " .. text)
 check(text:find("None: ", 1, true) and text:find("Chest", 1, true) and text:find("Trinket", 1, true), "slots without an upgrade are listed as none")
-check(text:find("Buy list: 2 items for 1s 97c", 1, true), "buy list totals the BUY and CHEAP WIN items: " .. text)
+check(text:find("instead: ", 1, true) and text:find("+5%", 1, true) and text:find("9s", 1, true), "the best head is too dear: the cheaper upgrade that is a buy is shown under it: " .. text)
+check(text:find("Buy list: 3 items for 10s 97c", 1, true), "buy list totals what is worth buying, the cheaper head included: " .. text)
 -- the verdict math
 local function v(g, p, m) return (UI.gearVerdict(g, p, m)) end
 check(v(12, 500, 10000) == "BUY" and v(6, 900, 10000) == "BUY" and v(12, 2400, 10000) == "BUY", "BUY: gain 5+ under 10% of gold, or 10+ under 25%")
 check(v(3, 200, 10000) == "CHEAP WIN", "CHEAP WIN: small gain for 3% or less")
 check(v(15, 4000, 10000) == "BIG, PRICEY", "BIG, PRICEY: 10+ gain for 25 to 60% of gold")
 check(v(43, 7000, 10000) == "TOO DEAR" and v(5, 20000, 10000) == "TOO DEAR", "TOO DEAR: over 60% of gold")
-check(v(4, 1500, 10000) == "SKIP" and v(1, 10, 10000) == "SKIP", "SKIP: small gain that is not cheap, or under 2")
+check(v(4, 1500, 10000) == "WORTH IT" and v(3, 1400, 10000) == "WORTH IT", "WORTH IT: 3% or more for under 15% of gold")
+check(v(4, 2000, 10000) == "SKIP" and v(1, 10, 10000) == "SKIP" and v(2, 900, 10000) == "SKIP", "SKIP: small gain that is not cheap, or under 2")
 -- a name that is not cached yet shows "loading..." and is replaced as soon as the game delivers the item
 local known = false
 GetItemInfo = function(id) if id == 3 and not known then return nil end return "Item" .. id, nil, 2 end

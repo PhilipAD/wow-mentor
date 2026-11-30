@@ -2503,6 +2503,10 @@ function UI.gearScanStep(n)
 				local price = plainNum(G.prices[id] and G.prices[id].minUnit) or 0
 				local cur = G.best[slot]
 				if not cur or gain > cur.gain then G.best[slot] = { id = id, gain = gain, price = price } end
+				-- every upgrade is kept, not only the biggest: a cheaper, smaller one is often the one worth buying
+				G.cands = G.cands or {}
+				local list = G.cands[slot]; if not list then list = {}; G.cands[slot] = list end
+				list[#list + 1] = { id = id, gain = gain, price = price }
 			end
 		end
 	end
@@ -2554,6 +2558,7 @@ function UI.gearVerdict(gain, price, money)
 	if share > 0.6 then return "TOO DEAR", "#ff5a36" end
 	if (gain >= 5 and share <= 0.10) or (gain >= 10 and share <= 0.25) then return "BUY", "#5bd37a" end
 	if gain >= 2 and share <= 0.03 then return "CHEAP WIN", "#5bd37a" end
+	if gain >= 3 and share <= 0.15 then return "WORTH IT", "#9be36a" end
 	if gain >= 10 then return "BIG, PRICEY", "#f5c518" end
 	return "SKIP", "#8a8a8a"
 end
@@ -2593,8 +2598,29 @@ local function buildAhGear()
 				local verdict, hex = UI.gearVerdict(b.gain, b.price, money)
 				local label = itemLabel(b.id)
 				if not label then G.needNames = true; label = "loading..." end
-				if verdict == "BUY" or verdict == "CHEAP WIN" then buyN = buyN + 1; buyCost = buyCost + b.price end
+				local GOOD = { BUY = 3, ["CHEAP WIN"] = 2, ["WORTH IT"] = 1 }
+				if GOOD[verdict] then buyN = buyN + 1; buyCost = buyCost + b.price end
 				add({ type = "text", size = 11, text = strfmt("[c=%s]%s[/c]  %s: %s  +%d%%  %s", hex, verdict, slot, label, floor(b.gain + 0.5), coin(b.price)) })
+				-- the best one is not a buy: the biggest upgrade for this slot that IS (any quality), so a cheap green is not missed
+				if not GOOD[verdict] then
+					local alt, altV, altHex
+					for _, c in ipairs((G.cands and G.cands[slot]) or {}) do
+						if c.id ~= b.id and c.gain >= 2 then
+							local cv, ch = UI.gearVerdict(c.gain, c.price, money)
+							if GOOD[cv] and (not alt or c.gain > alt.gain or (c.gain == alt.gain and c.price < alt.price)) then alt, altV, altHex = c, cv, ch end
+						end
+					end
+					if alt then
+						alt.price = livePrice(alt.id, alt.price)
+						altV, altHex = UI.gearVerdict(alt.gain, alt.price, money)
+						if GOOD[altV] then
+							local al = itemLabel(alt.id)
+							if not al then G.needNames = true; al = "loading..." end
+							buyN = buyN + 1; buyCost = buyCost + alt.price
+							add({ type = "text", size = 11, indent = 10, text = strfmt("[c=%s]%s[/c]  instead: %s  +%d%%  %s", altHex, altV, al, floor(alt.gain + 0.5), coin(alt.price)) })
+						end
+					end
+				end
 			else
 				none[#none + 1] = slot
 			end
@@ -2608,7 +2634,7 @@ local function buildAhGear()
 		end
 		local okT, clock = pcall(function() return date("%H:%M") end)
 		add({ type = "text", size = 10, muted = true, text = strfmt("Updated %s. It rates again by itself after a new scan, new prices, or when your gear, gold or spec changes.", okT and clock or "now") })
-		add({ type = "text", size = 10, muted = true, text = "BUY: clear gain for under a tenth of your gold. CHEAP WIN: small gain, pocket change. BIG, PRICEY: 10% or more but a quarter or more of your gold. TOO DEAR: over 60% of your gold. " ..
+		add({ type = "text", size = 10, muted = true, text = "BUY: clear gain for under a tenth of your gold. CHEAP WIN: small gain, pocket change. WORTH IT: 3% or more for under 15% of your gold. When the best item for a slot is not a buy, the line under it is the biggest upgrade that is. BIG, PRICEY: 10% or more but a quarter or more of your gold. TOO DEAR: over 60% of your gold. " ..
 			"Random-stat items (of the Owl and so on) are not rated." })
 	end
 	return { id = "sys-ahgear", title = "Gear upgrades at the auction house", anchor = "TOP", x = 400, y = -110, w = 320, fontSize = 11, bgAlpha = 0.7, accent = "#5bd37a", pin = true,
