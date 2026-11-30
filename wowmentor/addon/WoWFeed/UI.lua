@@ -1505,7 +1505,7 @@ function UI.stackWatch()
 				S.stackLost[host] = (S.stackLost[host] or 0) + 1
 				if S.stackLost[host] == 4 then                                   -- gone for 4 seconds: not a fade in progress
 					local u = DB.user[act.id]
-					act.forceShow = true; act.dirty = true; S.dirtyState = true
+					act.forceShow = true; act.forceUntil = now() + 30; act.dirty = true; S.dirtyState = true
 					local was = u and u.collapsed or false
 					if u and u.collapsed then u.collapsed = false end
 					S.stackRescued = (S.stackRescued or 0) + 1
@@ -1572,7 +1572,10 @@ local function computeTarget(P)
 	if S.hidden or P.removed then return 0 end
 	if not UI.stackActive(P.id) then return 0 end
 	local d = P.data
-	if P.forceShow then return max(0.9, (d.alpha or 1) * DB.alpha) end
+	if P.forceShow then
+		if P.forceUntil and now() > P.forceUntil then P.forceShow = nil; P.forceUntil = nil
+		else return max(0.9, (d.alpha or 1) * DB.alpha) end
+	end
 	if editMode or manualEdit or P.moving then return max(0.9, (d.alpha or 1) * DB.alpha) end
 	local v = d.visibility or {}
 	local lvl = plainNum(call(UnitLevel, "player")) or 1
@@ -2011,6 +2014,34 @@ function UI.abandonQuest(qid)
 	return ok and title or nil
 end
 
+-- Bring windows back. rescue: every stack expanded and its active window shown. restore: one window, back at the agent's own position
+-- (his moved position is dropped: a window dragged under the action bars is the usual reason it seems gone), expanded, in front.
+function UI.rescueStacks()
+	local n = 0
+	for host, st in pairs(stacks()) do
+		for _, id in ipairs(st.ids) do local u = DB.user[id]; if u and u.collapsed then u.collapsed = false end; local Q = S.panels[id]; if Q and Q.data then Q.dirty = true end end
+		local P = S.panels[st.active]; if P then P.forceShow = true; P.forceUntil = now() + 30; P.dirty = true; n = n + 1 end
+	end
+	for _, P in pairs(S.panels) do if P.data then P.lastActivity = now() end end
+	S.hidden = false
+	return n
+end
+function UI.restorePanel(pid)
+	local P = S.panels[pid]
+	if not (P and P.data) then return false, "no window called " .. tostring(pid) end
+	local host, st = findStack(pid)
+	local ids = st and st.ids or { pid }
+	for _, id in ipairs(ids) do
+		local u = DB.user[id]
+		if u then u.collapsed = false; u.pos = nil end                 -- the agent's position for it
+		local Q = S.panels[id]
+		if Q and Q.data then placePanel(Q); Q.dirty = true; Q.lastActivity = now() end
+	end
+	if st then UI.stackShow(pid) end
+	P.forceShow = true; P.forceUntil = now() + 30; P.dirty = true
+	S.hidden = false; S.dirtyState = true
+	return true
+end
 local function runAction(a)
 	if a.name == "flash" then if FlashClientIcon then pcall(FlashClientIcon) end
 	elseif a.name == "sound" then playSound(a.sound or "ping")
@@ -2021,6 +2052,12 @@ local function runAction(a)
 		focusQuest(a.quest)
 	elseif a.name == "abandon_quest" and a.quest then
 		UI.abandonQuest(a.quest)
+	elseif a.name == "ui" then
+		if a.cmd == "restore" and a.panel then
+			local ok, why = UI.restorePanel(tostring(a.panel))
+			UI.mentorSay(ok and ("the " .. tostring(a.panel) .. " window is back, expanded, at its normal place") or ("could not restore: " .. tostring(why)))
+		elseif a.cmd == "rescue" then UI.mentorSay(("%d stack(s) expanded and brought back"):format(UI.rescueStacks()))
+		elseif a.cmd == "unstack" then UI.mentorSay(UI.unstackAll() .. " stack(s) separated") end
 	elseif a.name == "speak" then UI.speak(a.text)
 	elseif a.name == "ah_list" and type(a.items) == "table" then
 		-- an Auctionator shopping list of what to buy (a list only: nothing is searched or bought until he clicks it)
@@ -4096,14 +4133,10 @@ SlashCmdList.WFUI = function(msg)
 		elseif tonumber(a) then DB.idleAt = max(1.5, min(10, tonumber(a))) end
 		say(("idle warning %s, after %s seconds without a cast (%s while moving)"):format(DB.noIdle and "off" or "on", tostring(DB.idleAt or IDLE_AT), tostring(IDLE_AT_MOVING)))
 	elseif cmd == "rescue" then
-		local n = 0
-		for host, st in pairs(stacks()) do
-			for _, id in ipairs(st.ids) do local u = DB.user[id]; if u and u.collapsed then u.collapsed = false end; local Q = S.panels[id]; if Q and Q.data then Q.dirty = true end end
-			local P = S.panels[st.active]; if P then P.forceShow = true; P.dirty = true; n = n + 1 end
-		end
-		for _, P in pairs(S.panels) do if P.data then P.lastActivity = now() end end
-		S.hidden = false
-		say(("rescued %d stack(s): their windows are expanded and brought back (/wfui reset puts positions back to the defaults)"):format(n))
+		say(("rescued %d stack(s): their windows are expanded and brought back (/wfui reset puts positions back to the defaults)"):format(UI.rescueStacks()))
+	elseif cmd == "restore" then
+		local ok, why = UI.restorePanel(arg:lower())
+		say(ok and ("the " .. arg:lower() .. " window is back at its normal place, expanded") or ("could not restore: " .. tostring(why) .. " (windows: " .. (function() local t = {} for id in pairs(S.panels) do t[#t + 1] = id end table.sort(t) return table.concat(t, ", ") end)() .. ")"))
 	elseif cmd == "hit" then
 		DB.noHit = (arg:lower() == "off") and true or nil
 		local D = S.hitDiag

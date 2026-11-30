@@ -56,5 +56,22 @@ for i = 1, 6 do UI.stackWatch() end
 check(P.forceShow == true, "the watchdog forces a vanished stack back")
 SlashCmdList.WFUI("rescue")
 check(S.errors[1] == nil, "rescue builds no errors: " .. table.concat(S.errors, " | "))
+-- restoring one window: back at the agent's position, expanded, in front of its stack
+UI.stackJoin("b", "a"); UI.stackShow("a")
+WoWFeedDB.ui.user.b = WoWFeedDB.ui.user.b or { done = {}, seen = {} }
+WoWFeedDB.ui.user.b.collapsed = true; WoWFeedDB.ui.user.a = WoWFeedDB.ui.user.a or { done = {}, seen = {} }; WoWFeedDB.ui.user.a.pos = { "BOTTOMLEFT", "BOTTOMLEFT", 341, 0 }
+local okr, why = UI.restorePanel("b")
+check(okr == true, "restore works: " .. tostring(why))
+check(WoWFeedDB.ui.user.a.pos == nil and not WoWFeedDB.ui.user.b.collapsed, "the moved position and the minimised state are dropped")
+check(UI.stackActive("b"), "the restored window is the one in front")
+for i = 1, 8 do W.advance(0.1); W.runDriver(0.1) end
+check(S.panels.b.shown, "and it is on screen")
+check(select(1, UI.restorePanel("nope")) == false, "an unknown window is refused")
+-- the same through the mentor's action
+S.panels.b.forceShow = nil
+local sw = S.panels.b
+WoWFeedDB.ui.user.b.collapsed = true
+-- (runAction is internal: the slash command shares UI.restorePanel)
+SlashCmdList.WFUI("restore b"); check(not WoWFeedDB.ui.user.b.collapsed, "/wfui restore b")
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("stack collapse ok\n")

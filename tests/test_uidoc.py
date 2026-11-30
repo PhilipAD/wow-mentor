@@ -9,6 +9,17 @@ class UiDocTests(unittest.TestCase):
         uidoc.apply_ops(d, uidoc.catalog()["example"])
         return d
 
+    def test_ui_action(self):
+        d = uidoc.Doc() if hasattr(uidoc, "Doc") else None
+        self.assertIsNotNone(d)
+        uidoc.apply_ops(d, {"op": "action", "name": "ui", "cmd": "restore", "panel": "fights"})
+        self.assertEqual(d.actions[-1]["panel"], "fights")
+        uidoc.apply_ops(d, {"op": "action", "name": "ui", "cmd": "rescue"})
+        with self.assertRaises(Exception):
+            uidoc.apply_ops(d, {"op": "action", "name": "ui", "cmd": "restore"})
+        with self.assertRaises(Exception):
+            uidoc.apply_ops(d, {"op": "action", "name": "ui", "cmd": "skip"})
+
     def test_combos_op(self):
         d = self.doc()
         uidoc.apply_ops(d, {"op": "combos", "rows": {"one": {"seq": ["Corruption", "Bane of Agony"], "note": "from your fights"}, "pvp:MAGE": {"seq": ["Fear"]}}})

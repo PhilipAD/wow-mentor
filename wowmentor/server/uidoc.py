@@ -27,7 +27,8 @@ PRIORITIES = ("high", "med", "low")
 COMBAT = ("show", "dim", "hide")
 FONTS = ("default", "friz", "arial", "morpheus", "skurri")
 SOUNDS = ("none", "ping", "warning", "quest", "levelup", "ready")
-ACTIONS = ("flash", "sound", "chat", "track_quest", "unfocus_quest", "guidelime", "speak", "tomtom_poi", "abandon_quest", "ah_list")
+ACTIONS = ("flash", "sound", "chat", "track_quest", "unfocus_quest", "guidelime", "speak", "tomtom_poi", "abandon_quest", "ah_list", "ui")
+UI_CMDS = ("restore", "rescue", "unstack")
 GUIDELIME_CMDS = ("skip", "complete", "toggle_window", "arrow_tomtom", "arrow_builtin", "arrow_show", "arrow_hide", "open_guide", "skip_to", "refresh", "unskip", "skip_step", "complete_step")
 MARK_ICONS = ("star", "circle", "diamond", "triangle", "moon", "square", "cross", "skull", "quest", "turnin", "talk")
 MAX_MARKS = 30
@@ -673,7 +674,7 @@ class Doc:
             self.toasts = (self.toasts + [t])[-MAX_HISTORY:]
 
     def _op_action(self, b, errs, warns):
-        spec = {"name": _enum(ACTIONS), "text": _str, "sound": _enum(SOUNDS), "quest": _int(1, 10_000_000), "cmd": _enum(GUIDELIME_CMDS), "guide": _str,
+        spec = {"name": _enum(ACTIONS), "text": _str, "sound": _enum(SOUNDS), "quest": _int(1, 10_000_000), "cmd": _enum(GUIDELIME_CMDS + UI_CMDS), "guide": _str, "panel": _str,
                 "step": _int(1, 5000), "on": _bool, "items": _names}
         a = _apply_fields(spec, b, errs, "action")
         if "name" not in a:
@@ -686,6 +687,10 @@ class Doc:
             errs.append("action.text (the list name) and action.items (item names) are required for ah_list")
         elif a["name"] == "speak" and "text" not in a:
             errs.append("action.text: required for speak")
+        elif a["name"] == "ui" and a.get("cmd") not in UI_CMDS:
+            errs.append("action.cmd: required for ui (one of %s)" % ", ".join(UI_CMDS))
+        elif a["name"] == "ui" and a.get("cmd") == "restore" and not re.match(r"^[A-Za-z0-9_-]{1,40}$", str(a.get("panel", ""))):
+            errs.append("action.panel: the window id to restore (as `wowui state` lists it), required for ui restore")
         elif a["name"] == "guidelime" and "cmd" not in a:
             errs.append("action.cmd: required for guidelime (one of %s)" % ", ".join(GUIDELIME_CMDS))
         elif a["name"] == "tomtom_poi" and "on" not in a:
