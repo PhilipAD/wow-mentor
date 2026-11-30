@@ -84,5 +84,48 @@ check(body():find("TOO DEAR", 1, true), "less gold: the verdict changes at once"
 W.fire("AUCTION_HOUSE_CLOSED")
 check(S.panels["sys-ahgear"].removed, "panel gone when the window closes")
 check(#S.errors == 0, "no errors: " .. table.concat(S.errors, " | "))
+-- random-stat items: rated from the exact auction links of the scan the game still holds
+do
+	local LINK = "|cff1eff00|Hitem:7::::::::30:::1:1:99:|h[Acrobatic Staff of the Channeler]|h|r"
+	LOC[7] = "INVTYPE_2HWEAPON"; CLS[7] = 2
+	local rep = {
+		{ link = LINK, id = 7, buyout = 900, count = 1 },
+		{ link = LINK, id = 7, buyout = 700, count = 1 },                         -- the same item, cheaper
+		{ link = "|cff1eff00|Hitem:7::::::::30:::1:1:55:|h[Acrobatic Staff of the Boar]|h|r", id = 7, buyout = 100, count = 1 },   -- no gain for him
+		{ link = "|cffffffff|Hitem:4::::::::30:::::|h[Linen]|h|r", id = 4, buyout = 5, count = 1 },
+	}
+	C_AuctionHouse = C_AuctionHouse or {}
+	C_AuctionHouse.GetNumReplicateItems = function() return #rep end
+	C_AuctionHouse.GetReplicateItemLink = function(i) return rep[i + 1] and rep[i + 1].link end
+	C_AuctionHouse.GetReplicateItemInfo = function(i) local r = rep[i + 1]; return "x", 1, r.count, 2, true, 30, "", 1, 1, r.buyout, 0, nil, nil, nil, nil, 1, r.id, true end
+	local oldGain = ForeverLevelingBiS_API.GetGain
+	ForeverLevelingBiS_API.GetGain = function(link)
+		if link:find("of the Channeler", 1, true) then return 27.4 end
+		if link:find("of the Boar", 1, true) then return -3 end
+		return oldGain(link)
+	end
+	W.fire("AUCTION_HOUSE_SHOW")
+	UI.gearInvalidate("test")
+	for i = 1, 80 do W.advance(0.1); W.runDriver(0.1); W.runTickers() end
+	local G2 = S.gear
+	check(G2.state == "done", "the second stage finishes: " .. tostring(G2.state))
+	check(G2.best.Weapon and G2.best.Weapon.link == LINK and G2.best.Weapon.gain == 27.4 and G2.best.Weapon.price == 700, "the random-stat staff is the best weapon, at its cheapest buyout: " .. tostring(G2.best.Weapon and G2.best.Weapon.price))
+	check(G2.variants == 1, "one exact link rated (the Boar one is no upgrade): " .. tostring(G2.variants))
+	local t2 = ""
+	for _, c in ipairs(S.panels["sys-ahgear"].data.children) do t2 = t2 .. (c.text or "") .. "\n" end
+	check(t2:find("Acrobatic Staff of the Channeler", 1, true) and t2:find("+27%", 1, true), "shown with its full name and gain: " .. t2)
+	-- what he browses joins the list too: a browse row has no link, so one is built from the item and its suffix
+	C_AuctionHouse.GetBrowseResults = function() return { { itemKey = { itemID = 7, itemSuffix = 77 }, minPrice = 300 } } end
+	ForeverLevelingBiS_API.GetGain = function(link) if link == "item:7::::::::::::1:77" then return 40 end return 1 end
+	W.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+	check(S.gear.best.Weapon and S.gear.best.Weapon.gain == 40 and S.gear.best.Weapon.link == "item:7::::::::::::1:77" and S.gear.best.Weapon.price == 300, "a browsed random-stat item is rated by its suffix: " .. tostring(S.gear.best.Weapon and S.gear.best.Weapon.gain))
+	-- above his level: left out
+	local oldInfo = C_Item.GetItemInfo
+	C_Item.GetItemInfo = function(x) return "Too High", nil, 2, 40, 45 end
+	UnitLevel = function() return 30 end
+	check(UI.gearLevelOk("item:9") == false, "an item above his level is not offered")
+	C_Item.GetItemInfo = oldInfo
+	check(UI.gearConsider("item:7::::::::::::1:77", 7, 250, false) == false, "one the auction house says he cannot use is refused")
+end
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("ahgear ok\n")

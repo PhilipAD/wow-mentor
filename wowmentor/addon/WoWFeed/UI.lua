@@ -1683,7 +1683,7 @@ driver:SetScript("OnUpdate", function(_, dt)
 			if show ~= P.shown then P.shown = show; if show then P.frame:Show() else P.frame:Hide() end; autoStack() end
 		end
 	end
-	if S.gear and S.gear.state == "scanning" and S.winOpen and S.winOpen.auction then
+	if S.gear and (S.gear.state == "scanning" or S.gear.state == "variants") and S.winOpen and S.winOpen.auction then
 		local before = S.gear.state
 		pcall(UI.gearScanStep, 60)
 		S.gearTick = (S.gearTick or 0) + 1
@@ -2473,8 +2473,143 @@ function UI.gearScanStart()
 	S.gear = { state = "scanning", ids = ids, i = 0, total = #ids, prices = items, best = {}, pending = {}, scanT = newest, rated = 0 }
 	return true
 end
+-- Random-stat items ("of the Channeler", "of the Owl"). Crafter's Journal stores prices by base item only, so the suffix, and with it
+-- the real stats, is lost there. While the auction window is open the game still holds the full list of his last scan with every
+-- auction's exact link; those links are rated here. Nothing is searched or asked of the server: it only reads what his scan fetched.
+-- can he wear it at his level? unknown (item data not loaded yet) counts as yes
+function UI.gearLevelOk(item)
+	local ok, _, _, _, _, minLevel = pcall((C_Item and C_Item.GetItemInfo) or GetItemInfo, item)
+	minLevel = ok and plainNum(minLevel) or nil
+	local lvl = plainNum(call(UnitLevel, "player"))
+	return not (minLevel and lvl and minLevel > lvl)
+end
+-- An exact item seen while he browses or searches (not only after a full scan): rated once per link, kept for this visit, and merged
+-- into the list. Links come from the search results; a browse row has no link, so its link is built from the item and its suffix.
+S.gearSeen = {}
+function UI.gearConsider(link, id, price, usable)
+	if not (link and id and price and price > 0) or usable == false then return false end
+	local FLB = rawget(_G, "ForeverLevelingBiS_API")
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+	if not (FLB and FLB.GetGain and instant) then return false end
+	local seen = S.gearSeen[link]
+	if seen then if price < seen.price then seen.price = price; S.gearSeenDirty = true end; return true end
+	if seen == false then return false end
+	local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
+	local slot = ok and GEAR_SLOT[equipLoc or ""]
+	if not (slot and (classID == 4 or classID == 2)) or not UI.gearLevelOk(link) then S.gearSeen[link] = false; return false end
+	local okg, gain, loading = pcall(FLB.GetGain, link)
+	if okg and loading then return false end                    -- asked again the next time it is seen
+	gain = okg and plainNum(gain) or nil
+	if not (gain and gain > 0) then S.gearSeen[link] = false; return false end
+	S.gearSeen[link] = { id = id, slot = slot, gain = gain, price = price }
+	S.gearSeenDirty = true
+	return true
+end
+function UI.gearMergeSeen()
+	local G = S.gear
+	if G.state ~= "done" then return end
+	G.cands = G.cands or {}
+	G.fromSeen = G.fromSeen or {}
+	for link, v in pairs(S.gearSeen) do
+		if v then
+			local e = G.fromSeen[link]
+			if e then e.price = v.price
+			else
+				e = { id = v.id, link = link, gain = v.gain, price = v.price }
+				G.fromSeen[link] = e
+				local dup = false
+				for _, c in ipairs(G.cands[v.slot] or {}) do if c.link == link then dup = true; if v.price < c.price then c.price = v.price end end end
+				if not dup then
+					local list = G.cands[v.slot]; if not list then list = {}; G.cands[v.slot] = list end
+					list[#list + 1] = e
+					G.browsed = (G.browsed or 0) + 1
+				end
+				local cur = G.best[v.slot]
+				if not cur or v.gain > cur.gain then G.best[v.slot] = e end
+			end
+		end
+	end
+	S.gearSeenDirty = nil
+end
+do
+	local af = CreateFrame("Frame")
+	for _, ev in ipairs({ "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" }) do pcall(af.RegisterEvent, af, ev) end
+	af:SetScript("OnEvent", function(_, ev, itemKey)
+		pcall(function()
+			local AH = C_AuctionHouse
+			if ev == "ITEM_SEARCH_RESULTS_UPDATED" and type(itemKey) == "table" then
+				local n = plainNum(AH.GetNumItemSearchResults(itemKey)) or 0
+				for i = 1, min(n, 60) do
+					local r = AH.GetItemSearchResultInfo(itemKey, i)
+					if type(r) == "table" then UI.gearConsider(plainStr(r.itemLink), plainNum(itemKey.itemID), plainNum(r.buyoutAmount) or plainNum(r.bidAmount), nil) end
+				end
+			else
+				local rows = AH.GetBrowseResults()
+				for i = 1, min(#(rows or {}), 400) do
+					local k = rows[i].itemKey
+					local id, suf = k and plainNum(k.itemID), k and plainNum(k.itemSuffix) or 0
+					if id then
+						local link = (suf and suf > 0) and strfmt("item:%d::::::::::::1:%d", id, suf) or strfmt("item:%d::::::::::::", id)
+						UI.gearConsider(link, id, plainNum(rows[i].minPrice), nil)
+					end
+				end
+			end
+		end)
+		if S.gearSeenDirty then pcall(UI.gearMergeSeen); pcall(UI.refreshBuiltin) end
+	end)
+end
+function UI.gearVariantStep(n)
+	local G = S.gear
+	local FLB = rawget(_G, "ForeverLevelingBiS_API")
+	local AH = C_AuctionHouse
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+	if not (FLB and AH and AH.GetReplicateItemInfo and AH.GetReplicateItemLink and instant) then G.state, G.doneAt = "done", now(); return end
+	for _ = 1, n do
+		if G.repI >= G.repN then
+			-- merge: one entry per exact link, at its cheapest buyout
+			for link, v in pairs(G.byLink) do if v then
+				G.rated = G.rated + 1
+				G.variants = (G.variants or 0) + 1
+				local list = G.cands[v.slot]; if not list then list = {}; G.cands[v.slot] = list end
+				list[#list + 1] = { id = v.id, link = link, gain = v.gain, price = v.price }
+				local cur = G.best[v.slot]
+				if not cur or v.gain > cur.gain then G.best[v.slot] = { id = v.id, link = link, gain = v.gain, price = v.price } end
+			end end
+			G.byLink = nil
+			G.state, G.doneAt = "done", now()
+			pcall(UI.gearMergeSeen)
+			return
+		end
+		local i = G.repI
+		G.repI = i + 1
+		local okL, link = pcall(AH.GetReplicateItemLink, i)
+		link = okL and plainStr(link) or nil
+		if link then
+			local r = { pcall(AH.GetReplicateItemInfo, i) }
+			local buyout, count, id = plainNum(r[11]), plainNum(r[4]) or 1, plainNum(r[18])
+			local usable = r[6]                                    -- the auction house's own "you can use this" (class, proficiency, level)
+			if issecretvalue and issecretvalue(usable) then usable = nil end
+			if r[1] and id and buyout and buyout > 0 and usable ~= false and UI.gearLevelOk(link) then
+				local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
+				local slot = ok and GEAR_SLOT[equipLoc or ""]
+				if slot and (classID == 4 or classID == 2) then
+					local unit = buyout / max(1, count)
+					local seen = G.byLink[link]
+					if seen then
+						if unit < seen.price then seen.price = unit end
+					elseif seen == nil then
+						local okg, gain = pcall(FLB.GetGain, link)
+						gain = okg and plainNum(gain) or nil
+						if gain and gain > 0 then G.byLink[link] = { id = id, slot = slot, gain = gain, price = unit } else G.byLink[link] = false end
+					end
+				end
+			end
+		end
+	end
+end
 function UI.gearScanStep(n)
 	local G = S.gear
+	if G.state == "variants" then return UI.gearVariantStep(n * 4) end
 	if G.state ~= "scanning" then return end
 	if G.wait and now() < G.wait then return end
 	local FLB = rawget(_G, "ForeverLevelingBiS_API")
@@ -2488,8 +2623,13 @@ function UI.gearScanStep(n)
 				G.ids, G.pending, G.i, G.retries, G.wait = G.pending, {}, 0, (G.retries or 0) + 1, now() + 1.5
 				return
 			end
-			G.state, G.doneAt = "done", now()
 			if C_Item and C_Item.RequestLoadItemDataByID then for _, b in pairs(G.best) do pcall(C_Item.RequestLoadItemDataByID, b.id) end end
+			local nrep = 0
+			pcall(function() nrep = plainNum(C_AuctionHouse.GetNumReplicateItems()) or 0 end)
+			G.cands = G.cands or {}
+			if nrep > 0 then G.state, G.repI, G.repN, G.byLink = "variants", 0, nrep, {}; return end
+			G.state, G.doneAt = "done", now()
+			pcall(UI.gearMergeSeen)
 			return
 		end
 		local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
@@ -2498,7 +2638,7 @@ function UI.gearScanStep(n)
 			local okg, gain, loading = pcall(FLB.GetGain, "item:" .. id)
 			if okg and loading then
 				G.pending[#G.pending + 1] = id
-			elseif okg and plainNum(gain) and gain > 0 then
+			elseif okg and plainNum(gain) and gain > 0 and UI.gearLevelOk(id) then
 				G.rated = G.rated + 1
 				local price = plainNum(G.prices[id] and G.prices[id].minUnit) or 0
 				local cur = G.best[slot]
@@ -2526,7 +2666,7 @@ function UI.gearTick()
 	if not (S.winOpen and S.winOpen.auction) then return end
 	local G = S.gear
 	if G.state == "done" and not S.gearDirtyAt and newestScanTime() ~= (G.scanT or 0) then UI.gearInvalidate("scan") end
-	if S.gearDirtyAt and now() - S.gearDirtyAt >= 1.5 and G.state ~= "scanning" then
+	if S.gearDirtyAt and now() - S.gearDirtyAt >= 1.5 and G.state ~= "scanning" and G.state ~= "variants" then
 		S.gearDirtyAt = nil
 		S.gearForce = true
 		pcall(UI.gearScanStart)
@@ -2563,8 +2703,12 @@ function UI.gearVerdict(gain, price, money)
 	return "SKIP", "#8a8a8a"
 end
 local QUALITY_HEX = { [0] = "#9d9d9d", [1] = "#ffffff", [2] = "#1eff00", [3] = "#0070dd", [4] = "#a335ee", [5] = "#ff8000" }
-local function itemLabel(id)
-	local ok, name, _, quality = pcall((C_Item and C_Item.GetItemInfo) or GetItemInfo, id)
+local function itemLabel(id, link)
+	local ok, name, _, quality = pcall((C_Item and C_Item.GetItemInfo) or GetItemInfo, link or id)
+	if link and not (ok and plainStr(name)) then                 -- the link's own text carries the full name
+		local nm = link:match("%[(.-)%]")
+		if nm then return strfmt("[c=%s]%s[/c]", "#1eff00", nm) end
+	end
 	name = ok and plainStr(name) or nil
 	if not name and C_Item and C_Item.GetItemNameByID then            -- a second source: the name alone is often known before the full record
 		local ok2, n2 = pcall(C_Item.GetItemNameByID, id)
@@ -2588,15 +2732,17 @@ local function buildAhGear()
 		add({ type = "text", text = "No auction scan yet. Type /cj scan and keep this window open." })
 	elseif G.state == "scanning" then
 		add({ type = "text", text = strfmt("Rating the scan: %d of %d items...", min(G.i, G.total), G.total), muted = true })
+	elseif G.state == "variants" then
+		add({ type = "text", text = strfmt("Rating random-stat items: %d of %d auctions...", min(G.repI or 0, G.repN or 0), G.repN or 0), muted = true })
 	else
 		local money = plainNum(call(GetMoney)) or 0
 		local buyN, buyCost, none = 0, 0, {}
 		for _, slot in ipairs(GEAR_ORDER) do
 			local b = G.best[slot]
-			if b then b.price = livePrice(b.id, b.price) end          -- Auctionator's newest price when it has one
+			if b and not b.link then b.price = livePrice(b.id, b.price) end   -- Auctionator's newest price (by base item: not for an exact random-stat link)
 			if b and b.gain >= 1 then
 				local verdict, hex = UI.gearVerdict(b.gain, b.price, money)
-				local label = itemLabel(b.id)
+				local label = itemLabel(b.id, b.link)
 				if not label then G.needNames = true; label = "loading..." end
 				local GOOD = { BUY = 3, ["CHEAP WIN"] = 2, ["WORTH IT"] = 1 }
 				if GOOD[verdict] then buyN = buyN + 1; buyCost = buyCost + b.price end
@@ -2605,16 +2751,16 @@ local function buildAhGear()
 				if not GOOD[verdict] then
 					local alt, altV, altHex
 					for _, c in ipairs((G.cands and G.cands[slot]) or {}) do
-						if c.id ~= b.id and c.gain >= 2 then
+						if c ~= b and (c.link or c.id) ~= (b.link or b.id) and c.gain >= 2 then
 							local cv, ch = UI.gearVerdict(c.gain, c.price, money)
 							if GOOD[cv] and (not alt or c.gain > alt.gain or (c.gain == alt.gain and c.price < alt.price)) then alt, altV, altHex = c, cv, ch end
 						end
 					end
 					if alt then
-						alt.price = livePrice(alt.id, alt.price)
+						if not alt.link then alt.price = livePrice(alt.id, alt.price) end
 						altV, altHex = UI.gearVerdict(alt.gain, alt.price, money)
 						if GOOD[altV] then
-							local al = itemLabel(alt.id)
+							local al = itemLabel(alt.id, alt.link)
 							if not al then G.needNames = true; al = "loading..." end
 							buyN = buyN + 1; buyCost = buyCost + alt.price
 							add({ type = "text", size = 11, indent = 10, text = strfmt("[c=%s]%s[/c]  instead: %s  +%d%%  %s", altHex, altV, al, floor(alt.gain + 0.5), coin(alt.price)) })
@@ -2635,7 +2781,8 @@ local function buildAhGear()
 		local okT, clock = pcall(function() return date("%H:%M") end)
 		add({ type = "text", size = 10, muted = true, text = strfmt("Updated %s. It rates again by itself after a new scan, new prices, or when your gear, gold or spec changes.", okT and clock or "now") })
 		add({ type = "text", size = 10, muted = true, text = "BUY: clear gain for under a tenth of your gold. CHEAP WIN: small gain, pocket change. WORTH IT: 3% or more for under 15% of your gold. When the best item for a slot is not a buy, the line under it is the biggest upgrade that is. BIG, PRICEY: 10% or more but a quarter or more of your gold. TOO DEAR: over 60% of your gold. " ..
-			"Random-stat items (of the Owl and so on) are not rated." })
+			(((G.variants or 0) + (G.browsed or 0)) > 0 and strfmt("Random-stat items (of the Owl and so on): %d rated from this visit's scan, %d from what you browsed.", G.variants or 0, G.browsed or 0)
+				or "Random-stat items (of the Owl and so on) are rated from exact auctions: run the Crafter's Journal scan this visit, or search or browse for an item, and they join this list.") })
 	end
 	return { id = "sys-ahgear", title = "Gear upgrades at the auction house", anchor = "TOP", x = 400, y = -110, w = 320, fontSize = 11, bgAlpha = 0.7, accent = "#5bd37a", pin = true,
 		visibility = { window = "auction" }, children = kids }
