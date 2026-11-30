@@ -133,6 +133,17 @@ class InsightsTests(unittest.TestCase):
         self.assertGreaterEqual(acc["class_right"], 0.9)
         self.assertIsNone(EV.ttk_table(fs[:3]))
 
+    def test_cast_rate_and_group_rank_findings(self):
+        fs = [{"kind": "pack1", "damage": 500, "seconds": 30, "kills": 1, "cpm": 10, "dps": 17, "start": 1000 + i, "spells": [], "targets": [], "deaths": 0, "casts": 5} for i in range(6)]
+        fs += [{"kind": "pack1", "damage": 900, "seconds": 30, "kills": 1, "cpm": 25, "dps": 30, "start": 2000 + i, "spells": [], "targets": [], "deaths": 0, "casts": 9} for i in range(6)]
+        rk = [{"rank": 3, "of": 5, "share": 18, "dps": 24.0, "top": "Antara Warrior 41.0 | Op Priest 28.0 | Doom* WARLOCK 24.0 | Fox WARLOCK 30.5 | Bonk Hunter 10.0"} for _ in range(4)]
+        rows = {r["key"]: r["text"] for r in I.findings(fs, ranks=rk)}
+        self.assertIn("under 14 casts a minute 17 DPS", rows["castrate"]); self.assertIn("22 or more 30 DPS", rows["castrate"])
+        self.assertIn("#3.0 on average", rows["rank"]); self.assertIn("best player in those fights averaged 41.0", rows["rank"])
+        self.assertIn("Fox", rows["rank"]); self.assertIn("30.5", rows["rank"])
+        self.assertEqual(I.parse_top("A B Warlock 3.5 | C* MAGE 4")[1]["me"], True)
+        self.assertIsNone(I.rank_summary(rk[:2]), "fewer than 3 fights: no claim")
+
 
 if __name__ == "__main__":
     unittest.main()

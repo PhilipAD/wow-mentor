@@ -156,6 +156,19 @@ KNOWN["Curse of Tongues"] = nil
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
 check(not seq(r):find("Tongues", 1, true), "a spell he does not know is left out")
 check(UI.comboFor({}, "Imp") == nil, "nothing engaged: no combo")
+-- the idle warning: nothing cast for 3 seconds in a fight
+do
+	local I = UI.idleSeconds
+	check(I(110, 100, 90, false, false, true, false, false) == 10, "10 seconds since the last cast in a fight")
+	check(I(102, 100, 90, false, false, true, false, false) == nil, "2 seconds is not idle")
+	check(I(103.5, 100, 90, false, false, true, false, false) == 3, "3 seconds is")
+	check(I(110, 100, 90, true, false, true, false, false) == nil, "mid cast is not idle")
+	check(I(110, 100, 90, false, false, false, false, false) == nil, "out of combat never")
+	check(I(110, 100, 90, false, false, true, true, false) == nil, "stunned or feared: not his fault")
+	check(I(104, 100, 90, false, true, true, false, false) == nil and I(106, 100, 90, false, true, true, false, false) == 6, "moving: allowed 5 seconds")
+	check(I(100, nil, 95, false, false, true, false, false) == 5, "no cast since the pull: counted from the pull")
+	check(I(103, 100, 90, false, false, true, false, false, 2) == 3 and I(101, 100, 90, false, false, true, false, false, 2) == nil, "his own threshold")
+end
 -- the enemy board: which row each enemy nameplate gets
 do
 	local slotOf = {}

@@ -858,6 +858,7 @@ def combat_status(a, C):
 def combat_watch(a, C):
     """Poll the newest log; after each finished fight say one line to the coach inbox (--coach) and print it."""
     seen, last_sig, last_file, again, first, first_panel = 0, None, None, False, True, True
+    rank_since = None
     home = combat_home()
     try:
         ev_since = get_ok(a, "events?limit=1")["last_eid"]
@@ -889,6 +890,25 @@ def combat_watch(a, C):
             pass
         except Exception as e:
             print(json.dumps({"death_watch_error": type(e).__name__}), flush=True)
+        # the group's damage ranking after each fight, and how long he stood idle: both come from the addon as events
+        try:
+            if ev_since is not None:
+                res = get_ok(a, events_route(argparse.Namespace(types="meter_rank,idle_episode", limit=40, wait=None), rank_since if rank_since is not None else ev_since))
+                rank_since = res.get("next", rank_since)
+                for e in res.get("events", []):
+                    d = e.get("data") or {}
+                    if e.get("type") == "meter_rank":
+                        with open(os.path.join(home, "rank.jsonl"), "a", encoding="utf-8") as fh:
+                            fh.write(json.dumps(dict(d, t=e.get("t"))) + "\n")
+                        if a.coach and d.get("of", 0) >= 2:
+                            send(base_url(a), {"op": "coach", "text": rank_line(d)[:390], "chat": True, "toast": False}, None)
+                    elif e.get("type") == "idle_episode":
+                        with open(os.path.join(home, "idle.jsonl"), "a", encoding="utf-8") as fh:
+                            fh.write(json.dumps({"t": e.get("t"), "secs": d.get("secs")}) + "\n")
+        except SystemExit:
+            pass
+        except Exception as e:
+            print(json.dumps({"rank_watch_error": type(e).__name__}), flush=True)
         try:
             with open(os.path.join(home, "combat-heartbeat"), "w") as fh:
                 fh.write(str(int(time.time())))
@@ -1547,6 +1567,32 @@ def fight_store(C, fights=None, path=None):
     return [known[k] for k in sorted(known)]
 
 
+def load_ranks():
+    """Every group fight the game's damage meter has shown him in (rank.jsonl, one line per fight)."""
+    out = []
+    try:
+        with open(os.path.join(combat_home(), "rank.jsonl"), encoding="utf-8") as fh:
+            for ln in fh:
+                try:
+                    out.append(json.loads(ln))
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    return out
+
+
+def rank_line(d):
+    """One short chat line for a finished group fight, from the addon's meter_rank event."""
+    from .insights import parse_top
+    es = parse_top(d.get("top"))
+    best = max((e["dps"] for e in es if not e["me"]), default=0)
+    order = ", ".join("%s %s %.0f" % (e["name"].split(" ")[0], e["class"].title(), e["dps"]) for e in es[:4])
+    mine = d.get("dps") or 0
+    gap = (" You were at %d%% of the best (%.0f)." % (round(100 * mine / best), best)) if best and mine and best > mine else (" You led the group." if es and es[0]["me"] else "")
+    return "Group fight %ss: #%s of %s, %s%% of the damage, %s DPS.%s %s" % (d.get("secs", "?"), d.get("rank"), d.get("of"), d.get("share"), mine, gap, order)
+
+
 def insights_refresh(a, C, fights, panel=True):
     """Store the fights, recompute the findings, write insights.md and put the top ones on the Fights panel."""
     from . import insights as INS, kit as KT
@@ -1564,7 +1610,8 @@ def insights_refresh(a, C, fights, panel=True):
         extra = PG.findings(PG.load(os.path.join(combat_home(), "progress.jsonl")), feed_section(feed, "LEVELING") or "", None, (int(mx.group(2)) - int(mx.group(1))) if mx else None)
     except (SystemExit, Exception):
         extra = []
-    txt = INS.render(allf, known=known, extra=extra)
+    ranks = load_ranks()
+    txt = INS.render(allf, known=known, extra=extra, ranks=ranks)
     try:
         with open(os.path.join(combat_home(), "insights.md"), "w", encoding="utf-8") as fh:
             fh.write(txt)
@@ -1578,7 +1625,7 @@ def insights_refresh(a, C, fights, panel=True):
         review_refresh(a, allf, known, panel)
     except Exception as e:
         print(json.dumps({"review_error": type(e).__name__}), flush=True)
-    top = [f for f in INS.findings(allf, known, extra) if f["strength"] != "none"][:3]
+    top = [f for f in INS.findings(allf, known, extra, ranks) if f["strength"] != "none"][:3]
     if panel and top:
         body = "\n".join("%d. %s%s" % (i, f["text"], " (early: %d fights)" % f["n"] if f["strength"] == "early signal" else "") for i, f in enumerate(top, 1))
         try:

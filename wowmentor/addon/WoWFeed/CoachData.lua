@@ -54,6 +54,19 @@ local function meterRead(session, mtype)
 		if type(src) == "table" and (U.bool(src.isLocalPlayer) or (pguid and U.str(src.sourceGUID) == pguid)) then me = src; break end
 	end
 	local out = { duration = U.num(s.durationSeconds) or U.num(try(C_DamageMeter.GetSessionDurationSeconds, session)), total = 0, dps = 0, spells = {} }
+	-- everyone in the meter: the same numbers Blizzard's own damage window shows (the player's whole group, pets included as their own rows)
+	local group = {}
+	for _, src in ipairs(type(s.combatSources) == "table" and s.combatSources or {}) do
+		if type(src) == "table" then
+			local tot, nm = U.num(src.totalAmount), U.str(src.name)
+			if tot and nm and tot > 0 then
+				group[#group + 1] = { name = nm, class = U.str(src.classFilename), total = tot, dps = U.num(src.amountPerSecond), spec = U.num(src.specIconID),
+					me = (U.bool(src.isLocalPlayer) or (pguid and U.str(src.sourceGUID) == pguid)) and true or false }
+			end
+		end
+	end
+	table.sort(group, function(a, b) return a.total > b.total end)
+	out.group = group
 	if not me then out.missing = true; return out end                               -- not in it (yet), or its fields are still secret
 	out.total = U.num(me.totalAmount)
 	out.dps = U.num(me.amountPerSecond)
@@ -132,6 +145,20 @@ function D.readDamage()
 			h[#h] = row                                                               -- a late update of the same fight (duration settling, fall damage)
 		end
 		S.dmg.last = fight
+		-- where he stood in this fight among the group; sent as an event so the mentor can follow it fight by fight
+		if done.group and #done.group >= 2 and S.dmg.fresh then
+			local rank, sum = 0, 0
+			for i, g in ipairs(done.group) do sum = sum + g.total; if g.me then rank = i end end
+			local top = {}
+			for i = 1, min(#done.group, 6) do
+				local g = done.group[i]
+				top[#top + 1] = strfmt("%s%s %s %s", clean(g.name), g.me and "*" or "", clean(g.class or "?"), val(g.dps and U.round1(g.dps)))
+			end
+			if rank > 0 then
+				pcall(C.event, "meter_rank", { rank = rank, of = #done.group, total = done.total, dps = done.dps and U.round1(done.dps), share = sum > 0 and floor(done.total * 100 / sum + 0.5) or 0,
+					secs = done.duration and floor(done.duration), top = tconcat(top, " | ") })
+			end
+		end
 		-- the coach's own fight record, when it is the fight that just ended (finishFight skips empty fights, so the newest may be older)
 		local f = S.fights and S.fights[#S.fights]
 		if f and f["end"] and U.epoch() - f["end"] <= 15 then f.meter = { total = done.total, dps = done.dps, taken = taken and taken.total }; S.dirtyFights = true end
@@ -152,11 +179,27 @@ function D.damageLines()
 			val(f.done.total), val(f.done.dps and U.round1(f.done.dps)), val(f.taken and f.taken.total))
 		L[#L + 1] = "  dealt by spell: " .. spellText(f.done)
 		L[#L + 1] = "  taken by spell: " .. spellText(f.taken, true)
+		if f.done.group and #f.done.group >= 2 then
+			local parts = {}
+			for i = 1, min(#f.done.group, 8) do
+				local g = f.done.group[i]
+				parts[#parts + 1] = strfmt("#%d %s%s %s %s dps", i, clean(g.name), g.me and " (you)" or "", clean(g.class or "?"), val(g.dps and U.round1(g.dps)))
+			end
+			L[#L + 1] = "  group damage ranking: " .. tconcat(parts, "; ")
+		end
 	end
 	local o = S.dmg.overall
 	if o and o.done then
 		L[#L + 1] = strfmt("session: %ss dealt=%s dps=%s taken=%s", val(o.done.duration and floor(o.done.duration)), val(o.done.total), val(o.done.dps and U.round1(o.done.dps)),
 			val(o.taken and o.taken.total))
+		if o.done.group and #o.done.group >= 2 then
+			local parts = {}
+			for i = 1, min(#o.done.group, 8) do
+				local g = o.done.group[i]
+				parts[#parts + 1] = strfmt("#%d %s%s %s %s dps", i, clean(g.name), g.me and " (you)" or "", clean(g.class or "?"), val(g.dps and U.round1(g.dps)))
+			end
+			L[#L + 1] = "  session group ranking: " .. tconcat(parts, "; ")
+		end
 		L[#L + 1] = "  dealt by spell: " .. spellText(o.done)
 		L[#L + 1] = "  taken by spell: " .. spellText(o.taken, true)
 		if o.avoidable and (o.avoidable.total or 0) > 0 then L[#L + 1] = "  avoidable damage taken: " .. spellText(o.avoidable, true) end

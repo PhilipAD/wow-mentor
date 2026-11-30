@@ -90,13 +90,74 @@ def usage_audit(fights, known=None):
     return out
 
 
-def findings(fights, known=None, extra=None):
+def parse_top(top):
+    """'Antara Warrior 41.2 | Doom* WARLOCK 24.4' -> [{'name', 'class', 'dps', 'me'}]. A star after the name marks him."""
+    out = []
+    for part in str(top or "").split(" | "):
+        bits = part.rsplit(" ", 2)
+        if len(bits) != 3:
+            continue
+        try:
+            dps = float(bits[2])
+        except ValueError:
+            continue
+        out.append({"name": bits[0].rstrip("*"), "class": bits[1].upper(), "dps": dps, "me": bits[0].endswith("*")})
+    return out
+
+
+def rank_summary(ranks):
+    """Group fights from the game's damage meter -> numbers, or None. `ranks`: rows {rank, of, share, dps, top}."""
+    rows = [r for r in (ranks or []) if r.get("of", 0) >= 2 and r.get("rank")]
+    if len(rows) < 3:
+        return None
+    avg_rank = sum(r["rank"] for r in rows) / len(rows)
+    share = sum(r.get("share", 0) for r in rows) / len(rows)
+    best, others_same = [], []
+    mine = []
+    for r in rows:
+        es = parse_top(r.get("top"))
+        me = next((e for e in es if e["me"]), None)
+        if not me:
+            continue
+        mine.append(me["dps"])
+        top_other = max((e["dps"] for e in es if not e["me"]), default=0)
+        best.append(top_other)
+        for e in es:
+            if not e["me"] and e["class"] == me["class"]:
+                others_same.append((e["name"], e["dps"], me["dps"]))
+    return {"n": len(rows), "avg_rank": round(avg_rank, 1), "share": round(share), "mine": round(sum(mine) / len(mine), 1) if mine else None,
+            "best_other": round(sum(best) / len(best), 1) if best else None, "same_class": others_same}
+
+
+def findings(fights, known=None, extra=None, ranks=None):
     """-> list of {"key", "text", "n", "strength"} ordered by usefulness. `extra`: (key, text, minutes, weight) rows from progress.py."""
     out = []
     def add(key, text, n, strength=None, weight=50):
         out.append({"key": key, "text": text, "n": n, "strength": strength or _tag(n), "weight": weight})
     # only fights he actually fought: being hit while running past is not a fight
     mobs = [f for f in fights if f.get("kind", "").startswith("pack") and f.get("seconds", 0) >= 6 and f.get("damage", 0) > 0 and f.get("casts", 2) >= 2]
+    # casting rate decides damage: measured from his own fights
+    cr = [f for f in fights if f.get("seconds", 0) >= 15 and f.get("damage", 0) > 0 and f.get("cpm")]
+    lo = [f["dps"] for f in cr if f["cpm"] < 14]
+    hi = [f["dps"] for f in cr if f["cpm"] >= 22]
+    mid = [f["dps"] for f in cr if 14 <= f["cpm"] < 22]
+    if len(lo) >= 5 and len(hi) >= 5:
+        import statistics as _st
+        add("castrate", "Casts a minute decide your damage: under 14 casts a minute %d DPS (%d fights, %d%% of them), 14 to 22 %d DPS, 22 or more %d DPS (%d fights). Keep casting the whole fight." % (
+            round(_st.median(lo)), len(lo), round(100 * len(lo) / len(cr)), round(_st.median(mid)) if mid else 0, round(_st.median(hi)), len(hi)), len(cr), None, 80)
+    # where he stands among the people he plays with, from the game's own damage meter
+    rs = rank_summary(ranks)
+    if rs:
+        txt = "In %d group fights you ranked #%.1f on average and did %d%% of the group's damage (%s DPS)." % (rs["n"], rs["avg_rank"], rs["share"], rs["mine"])
+        if rs["best_other"]:
+            txt += " The best player in those fights averaged %s DPS." % rs["best_other"]
+        if rs["same_class"]:
+            nm = {}
+            for name, d, m in rs["same_class"]:
+                nm.setdefault(name, []).append((d, m))
+            name, v = max(nm.items(), key=lambda kv: len(kv[1]))
+            txt += " Another %s, %s, averaged %.1f DPS against your %.1f in %d of the same fights." % (name and "of your class", name, sum(d for d, _ in v) / len(v), sum(m for _, m in v) / len(v), len(v))
+        add("rank", txt, rs["n"], None, 85)
     # what enemy players actually did to him, by class (from every cast, buff and debuff in the log)
     try:
         from . import combatknow as K
@@ -206,8 +267,8 @@ def findings(fights, known=None, extra=None):
     return out
 
 
-def render(fights, limit=None, known=None, extra=None):
-    fs = findings(fights, known, extra)
+def render(fights, limit=None, known=None, extra=None, ranks=None):
+    fs = findings(fights, known, extra, ranks)
     L = ["# What your own fights show (%d fights)" % len(fights), "", "Measured from your combat logs. 'early signal' means few fights so far: treat it as a hint.", ""]
     for i, f in enumerate(fs[:limit] if limit else fs, 1):
         L.append("%d. %s [%s, n=%d]" % (i, f["text"], f["strength"], f["n"]))

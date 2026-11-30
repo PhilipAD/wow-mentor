@@ -3125,6 +3125,16 @@ local function petFamily()
 	local ok, fam = pcall(UnitCreatureFamily, "pet")
 	return ok and plainStr(fam) or nil
 end
+-- Casting too slowly was the biggest measured loss (fights under 14 casts a minute did 17 DPS, over 22 did 30). In a fight, when he has
+-- cast nothing for IDLE_AT seconds (longer while he is moving, when only instants are possible), the window turns red and says so.
+-- Returns whole seconds idle, or nil. Pure: everything it needs is passed in.
+local IDLE_AT, IDLE_AT_MOVING = 3.0, 5.0
+function UI.idleSeconds(t, lastCast, combatAt, casting, moving, inCombat, controlled, dead, atThreshold)
+	if not inCombat or casting or controlled or dead then return nil end
+	local since = t - max(lastCast or 0, combatAt or 0)
+	if since >= (atThreshold or (moving and IDLE_AT_MOVING or IDLE_AT)) then return floor(since) end
+	return nil
+end
 local function buildCombo()
 	if DB.hideCombo then return nil end
 	local threats = UI.comboThreats()
@@ -3226,7 +3236,22 @@ local function buildCombo()
 	else
 		for _, r in ipairs(rem) do add({ type = "icon", spell = SPELL_IDS[r.spell], iconSize = 22, text = r.text }) end
 	end
-	return { id = "sys-combo", title = combo and (combo.title .. (combo.tuned == "trial" and " (trial)" or (combo.tuned and " (tuned)" or ""))) or "Before you pull", anchor = "CENTER", x = 0, y = -170, w = 276, fontSize = 12, bgAlpha = 0.55, accent = "#f5c518", pin = true,
+	local idle
+	if combo and not DB.noIdle then
+		local moving = false
+		pcall(function() local sp = GetUnitSpeed("player"); moving = type(sp) == "number" and not (issecretvalue and issecretvalue(sp)) and sp > 0 end)
+		local lost = false
+		pcall(function() lost = (C_LossOfControl and C_LossOfControl.GetActiveLossOfControlDataCount and (C_LossOfControl.GetActiveLossOfControlDataCount() or 0) > 0) and true or false end)
+		idle = UI.idleSeconds(now(), S.lastCastAt, S.combatAt, S.myCasting ~= nil or S.myChannel, moving, truthy(call(UnitAffectingCombat, "player")), lost, truthy(call(UnitIsDeadOrGhost, "player")), DB.idleAt)
+	end
+	if idle then S.idleNow = idle elseif S.idleNow then                -- an episode ended: tell the mentor how long it was
+		if S.idleNow >= 3 and (S.idleSent or 0) < 60 then
+			S.idleSent = (S.idleSent or 0) + 1
+			pcall(function() WoWFeedCoach.event("idle_episode", { secs = S.idleNow }) end)
+		end
+		S.idleNow = nil
+	end
+	return { id = "sys-combo", title = (combo and (combo.title .. (combo.tuned == "trial" and " (trial)" or (combo.tuned and " (tuned)" or ""))) or "Before you pull") .. (idle and ("   IDLE " .. idle .. "s") or ""), anchor = "CENTER", x = 0, y = -170, w = 276, fontSize = 12, bgAlpha = idle and 0.75 or 0.55, accent = idle and "#ff3b30" or "#f5c518", pin = true,
 		visibility = { combat = "show", mouseover = false }, children = kids }
 end
 UI.registerBuiltin({ id = "sys-combo", key = "combo", hide = "hideCombo", build = buildCombo })
@@ -3620,6 +3645,10 @@ comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 		pcall(function() local k = UI.unitKey(unit); if type(k) ~= "string" then S.myDots[k] = nil end end)     -- the frame will be reused for another enemy
 	end
 	if unit == "player" and (e == "UNIT_SPELLCAST_CHANNEL_STOP" or e == "UNIT_SPELLCAST_FAILED" or e == "UNIT_SPELLCAST_INTERRUPTED") then S.myCasting = nil; S.myChannel = nil end
+	if e == "PLAYER_REGEN_DISABLED" then S.combatAt = now(); S.lastCastAt = nil end
+	if unit == "player" and (e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" or e == "UNIT_SPELLCAST_SUCCEEDED" or e == "UNIT_SPELLCAST_CHANNEL_UPDATE") then
+		S.lastCastAt = now()
+	end
 	if unit == "player" and (e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" or e == "UNIT_SPELLCAST_STOP" or e == "UNIT_SPELLCAST_SUCCEEDED") then
 		pcall(function()
 			local nm
@@ -3997,6 +4026,11 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "hp" then
 		local d = S.hpDiag
 		say(("health reactions: curves made %d, applied %d times, failed %d%s"):format(d.made, d.applied, d.failed, d.err and (", last problem: " .. d.err) or ", no problems"))
+	elseif cmd == "idle" then
+		local a = arg:lower()
+		if a == "off" then DB.noIdle = true elseif a == "on" then DB.noIdle = nil
+		elseif tonumber(a) then DB.idleAt = max(1.5, min(10, tonumber(a))) end
+		say(("idle warning %s, after %s seconds without a cast (%s while moving)"):format(DB.noIdle and "off" or "on", tostring(DB.idleAt or IDLE_AT), tostring(IDLE_AT_MOVING)))
 	elseif cmd == "hit" then
 		DB.noHit = (arg:lower() == "off") and true or nil
 		local D = S.hitDiag
