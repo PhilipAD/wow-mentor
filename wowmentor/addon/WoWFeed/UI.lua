@@ -3295,6 +3295,23 @@ function UI.boardBuild()
 			b:Show()
 			pcall(b.SetFrameLevel, b, (draw:GetFrameLevel() or 1) + 5)
 			b.slot, b.wfAim = r, "next enemy"
+			b:HookScript("OnEnter", function(self)
+				local row = f.row[self.slot]
+				if self.wfClickable then row.hl:SetAlpha(1)
+				elseif row and row.hpUnit then
+					pcall(function()
+						GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+						GameTooltip:AddLine("Cannot pick this one by click here", 1, 1, 1)
+						GameTooltip:AddLine("The game hides names in dungeons. Click its face on the strip beside this window, or press Tab.", 0.7, 0.8, 1, true)
+						GameTooltip:Show()
+					end)
+				end
+			end)
+			b:HookScript("OnLeave", function(self)
+				local row = f.row[self.slot]
+				if row then row.hl:SetAlpha(0) end
+				pcall(function() GameTooltip:Hide() end)
+			end)
 			b:HookScript("PreClick", function(self)                  -- is there a mouseover unit while the pointer is on this row?
 				local ex = tri(call(UnitExists, "mouseover"))
 				self.wfMo = (ex == nil) and "hidden" or (ex and "yes" or "no")
@@ -3329,6 +3346,7 @@ function UI.boardBuild()
 			row.hp:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8"); row.hp:SetStatusBarColor(hex("#c0392b")); row.hp:EnableMouse(false)
 			row.hp.back = row.hp:CreateTexture(nil, "BACKGROUND"); row.hp.back:SetAllPoints(); row.hp.back:SetColorTexture(0, 0, 0, 0.65)
 			row.hp:Hide()
+			row.hl = draw:CreateTexture(nil, "BACKGROUND", nil, 1); row.hl:SetColorTexture(1, 1, 1, 0.12); row.hl:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.hl:SetSize(BOARD_W, BOARD_H - 2); row.hl:SetAlpha(0)
 			-- the same gold notch as on the main target's bar: under it, finish him and cast no new DoTs
 			row.notch = draw:CreateTexture(nil, "OVERLAY"); row.notch:SetColorTexture(hex("#f5c518")); row.notch:SetSize(2, 8); row.notch:Hide()
 			row.notchY = y - 25
@@ -3399,13 +3417,20 @@ function UI.boardTick()
 		for r = 1, BOARD_ROWS do
 			local info, b = rows[r], f.btn[r]
 			local nm = info and info.name ~= "Enemy" and cleanName(info.name) or nil
-			-- Name hidden (dungeons): try the exact enemy through the mouse. A button that carries a unit makes that unit the
-			-- "mouseover" while the pointer is on it, and targeting the mouseover is allowed where targeting a nameplate is not.
-			-- When there is no mouseover unit the click steps to the next enemy as before.
-			local want = (nm and nm ~= "") and ("/targetexact " .. nm) or "/target [@mouseover,harm,nodead]\n/targetenemy [@mouseover,noexists]"
-			if b.wfMacro ~= want then b.wfMacro = want; b.wfAim = nm or "mouseover, else next"; pcall(b.SetAttribute, b, "macrotext1", want) end
-			local unitWant = info and info.plate or "none"
-			if b.wfUnit ~= unitWant then b.wfUnit = unitWant; pcall(b.SetAttribute, b, "unit", unitWant) end
+			if nm == "" then nm = nil end
+			-- A row acts only when it can do the job: exact, by name, where the game shows the name (open world). Where it cannot
+			-- (dungeons hide enemy names and the game ignores clicks aimed at a nameplate or a mouseover) the row does nothing
+			-- instead of stepping to some other enemy. Exact picks there come from the strip beside the window.
+			if b.wfAimName ~= nm then
+				b.wfAimName = nm
+				if nm then
+					pcall(b.SetAttribute, b, "type1", "macro"); pcall(b.SetAttribute, b, "macrotext1", "/targetexact " .. nm)
+					pcall(b.SetAttribute, b, "type2", nil)
+				else
+					pcall(b.SetAttribute, b, "type1", nil); pcall(b.SetAttribute, b, "type2", nil)
+				end
+				b.wfAim = nm or "no pick (name hidden)"
+			end
 		end
 		local P = S.panels["sys-combo"]
 		local body, at = P and P.body, P and P.boardAt
@@ -3452,7 +3477,9 @@ function UI.boardTick()
 			pcall(function() row.hp:SetMinMaxValues(0, UnitHealthMax(info.plate)); row.hp:SetValue(UnitHealth(info.plate)) end)
 			local cls = info.class and CLASS_NAME[info.class]
 			if cls then row.face:SetTexture("Interface\\Icons\\ClassIcon_" .. cls) else pcall(SetPortraitTexture, row.face, info.plate) end
-			local clickable = true
+			local nmNow = info.name ~= "Enemy" and cleanName(info.name) or nil
+			local clickable = nmNow ~= nil and nmNow ~= "" and f.btn[r].wfAimName == nmNow
+			f.btn[r].wfClickable = clickable
 			-- his current target: a clear white frame round the picture and a light band across the whole row
 			local y0 = -(r - 1) * BOARD_H
 			row.edge:ClearAllPoints()
@@ -3465,7 +3492,7 @@ function UI.boardTick()
 				if info.onMe then row.edge:SetColorTexture(hex("#ff5a36")) else row.edge:SetColorTexture(0, 0, 0, 0.8) end
 				row.bg:SetColorTexture(0, 0, 0, 0)
 			end
-			row.face:SetAlpha(clickable and 1 or 0.45)
+			row.face:SetAlpha(1)
 			row.note:SetText(info.onMe and "[on you]" or (info.casting and "cast" or ""))
 			local st = UI.comboStates(seq, info.guid, info.plate)
 			for k = 1, 4 do
