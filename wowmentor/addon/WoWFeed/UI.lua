@@ -1491,6 +1491,33 @@ function UI.tabWindow(widths, avail, offset, mustShow)
 end
 -- One small icon per stacked panel, in a column on the left of the window.
 -- Every panel is one click away however many are stacked. The tooltip names the panel.
+-- If a stack has nothing on screen although the overlay is on, bring its active window back and tell the mentor what state it was in.
+function UI.stackWatch()
+	if S.hidden or editMode or manualEdit then return end
+	S.stackLost = S.stackLost or {}
+	for host, st in pairs(stacks()) do
+		local act
+		for _, id in ipairs(st.ids) do if UI.stackActive(id) then act = S.panels[id] end end
+		if act and act.data and not act.removed then
+			local seen = act.shown and (act.alpha or 0) > 0.05
+			if seen then S.stackLost[host] = nil
+			else
+				S.stackLost[host] = (S.stackLost[host] or 0) + 1
+				if S.stackLost[host] == 4 then                                   -- gone for 4 seconds: not a fade in progress
+					local u = DB.user[act.id]
+					act.forceShow = true; act.dirty = true; S.dirtyState = true
+					local was = u and u.collapsed or false
+					if u and u.collapsed then u.collapsed = false end
+					S.stackRescued = (S.stackRescued or 0) + 1
+					if S.stackRescued <= 10 then
+						pcall(function() WoWFeedCoach.event("stack_vanished", { host = host, active = act.id, shown = act.shown and true or false, alpha = act.alpha,
+							collapsed = was, combat = truthy(call(UnitAffectingCombat, "player")), members = #st.ids, vis = act.data.visibility and WoWFeedJSON.encode(act.data.visibility) or "none" }) end)
+					end
+				end
+			end
+		end
+	end
+end
 local function refreshStacks()
 	S.strips = S.strips or {}
 	local used = {}
@@ -1545,18 +1572,23 @@ local function computeTarget(P)
 	if S.hidden or P.removed then return 0 end
 	if not UI.stackActive(P.id) then return 0 end
 	local d = P.data
+	if P.forceShow then return max(0.9, (d.alpha or 1) * DB.alpha) end
 	if editMode or manualEdit or P.moving then return max(0.9, (d.alpha or 1) * DB.alpha) end
 	local v = d.visibility or {}
 	local lvl = plainNum(call(UnitLevel, "player")) or 1
-	if (v.minLevel and lvl < v.minLevel) or (v.maxLevel and lvl > v.maxLevel) then return 0 end
-	if v.hideWhenMounted and truthy(call(IsMounted)) then return 0 end
-	if v.hideInInstance and truthy(call(IsInInstance)) then return 0 end
+	local inStack = findStack(P.id) ~= nil
+	-- a window he stacked and picked is shown whatever the context rules say (level, mount, instance, place): a tab he clicked must show
+	if not inStack then
+		if (v.minLevel and lvl < v.minLevel) or (v.maxLevel and lvl > v.maxLevel) then return 0 end
+		if v.hideWhenMounted and truthy(call(IsMounted)) then return 0 end
+		if v.hideInInstance and truthy(call(IsInInstance)) then return 0 end
+	end
 	if v.window then
 		-- shown while its window is open; also when he picked it himself in a stack (a click must never make the stack vanish)
 		if not (S.winOpen and S.winOpen[v.window]) and not UI.stackPicked(P.id) then return 0 end
 		return max(0.95, (d.alpha or 1) * DB.alpha)                -- a window panel is meant to be seen: never dimmed or faded
 	end
-	if v.ctx then local cx, okc = UI.context(), false; for _, x in ipairs(v.ctx) do if x == cx then okc = true end end; if not okc then return 0 end end
+	if v.ctx and not inStack then local cx, okc = UI.context(), false; for _, x in ipairs(v.ctx) do if x == cx then okc = true end end; if not okc then return 0 end end
 	local full = (d.alpha or 1) * DB.alpha
 	local a = full
 	local inCombat = truthy(call(UnitAffectingCombat, "player")) or truthy(call(InCombatLockdown))
@@ -1571,6 +1603,10 @@ local function computeTarget(P)
 	end
 	if hover then P.lastActivity = now(); return max(a, full) end
 	if v.idleFade and v.idleFade > 0 and (now() - P.lastActivity) > v.idleFade then a = a * (v.idleAlpha or 0.35) end
+	-- a minimised window is only a title bar: it must stay findable, so in a stack it never fades below 0.65
+	local u = DB.user[P.id]
+	local mini = (u and u.collapsed ~= nil) and u.collapsed or (d.collapsed == true)
+	if mini and inStack then a = max(a, 0.65 * full) end
 	return a
 end
 
@@ -4059,6 +4095,15 @@ SlashCmdList.WFUI = function(msg)
 		if a == "off" then DB.noIdle = true elseif a == "on" then DB.noIdle = nil
 		elseif tonumber(a) then DB.idleAt = max(1.5, min(10, tonumber(a))) end
 		say(("idle warning %s, after %s seconds without a cast (%s while moving)"):format(DB.noIdle and "off" or "on", tostring(DB.idleAt or IDLE_AT), tostring(IDLE_AT_MOVING)))
+	elseif cmd == "rescue" then
+		local n = 0
+		for host, st in pairs(stacks()) do
+			for _, id in ipairs(st.ids) do local u = DB.user[id]; if u and u.collapsed then u.collapsed = false end; local Q = S.panels[id]; if Q and Q.data then Q.dirty = true end end
+			local P = S.panels[st.active]; if P then P.forceShow = true; P.dirty = true; n = n + 1 end
+		end
+		for _, P in pairs(S.panels) do if P.data then P.lastActivity = now() end end
+		S.hidden = false
+		say(("rescued %d stack(s): their windows are expanded and brought back (/wfui reset puts positions back to the defaults)"):format(n))
 	elseif cmd == "hit" then
 		DB.noHit = (arg:lower() == "off") and true or nil
 		local D = S.hitDiag
@@ -4115,6 +4160,7 @@ ticker:SetScript("OnEvent", function()
 			end
 			clock = clock + 1
 			if clock % 3 == 0 then pcall(refreshBuiltin) end
+			if clock % 2 == 0 then pcall(UI.stackWatch) end
 			if (S.dirtyState or clock % 10 == 0) and API.push then
 				S.dirtyState = false
 				pcall(API.push, "ui_state", stateLines(), 30)
