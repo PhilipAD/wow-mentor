@@ -3290,7 +3290,7 @@ function UI.boardBuild()
 			b:SetSize(BOARD_W, BOARD_H - 2); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(r - 1) * BOARD_H); b:RegisterForClicks("AnyUp", "AnyDown")
 			b:SetAttribute("type1", "macro"); b:SetAttribute("macrotext1", "/targetenemy")
 			b:SetAttribute("type2", "macro"); b:SetAttribute("macrotext2", "/targetenemy 1")
-			b:EnableMouse(true); if b.SetMouseClickEnabled then b:SetMouseClickEnabled(true) end
+			b:EnableMouse(false); if b.SetMouseClickEnabled then b:SetMouseClickEnabled(true) end
 			-- always there: with a show/hide rule the button was hidden before the pull, exactly when he tried it (clicks 0 in the log)
 			b:Show()
 			pcall(b.SetFrameLevel, b, (draw:GetFrameLevel() or 1) + 5)
@@ -3388,6 +3388,51 @@ function UI.boardAssign(slotOf, enemies, canMove, homeOf)
 	for tok, r in pairs(slotOf) do rows[r] = enemies[tok] end
 	return rows
 end
+-- Native click redirection (Midnight 12.0.5+, in this client's own API list): a nameplate's click area can be re-anchored onto any
+-- region. A click on that region is then a click on the nameplate, handled by the game itself, so it targets exactly that enemy in
+-- combat too. The game lets addons do it out of combat and, in combat, only on the tick a unit is first given the nameplate
+-- (CanChangeHitTestPoints). Documented (wiki, Blizzard API docs) but reported unreliable on Forever by another addon author
+-- (Blizzard forum, 8 Nov), so this records what the game does and /wfui hit off switches it off.
+S.hitRow = setmetatable({}, { __mode = "k" })
+S.hitDiag = { set = 0, cant = 0, cleared = 0, hoverYes = 0, hoverNo = 0 }
+function UI.hitApply(f)
+	if DB.noHit then return end
+	local D = S.hitDiag
+	for tok = 1, 40 do
+		local r = f.slotOf[tok]
+		local plate
+		pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit("nameplate" .. tok) end)
+		if plate ~= nil and not (issecretvalue and issecretvalue(plate)) then
+			if D.api == nil then D.api = (plate.SetAllHitTestPoints ~= nil and plate.CanChangeHitTestPoints ~= nil) end
+			if D.api then
+				local okc, can = pcall(plate.CanChangeHitTestPoints, plate)
+				if okc and can then
+					if r and S.hitRow[plate] ~= r then
+						local ok, err = pcall(plate.SetAllHitTestPoints, plate, f.row[r].bg)
+						if ok then S.hitRow[plate] = r; D.set = D.set + 1 else D.err = "set: " .. tostring(err):sub(1, 90) end
+					elseif not r and S.hitRow[plate] then
+						local ok = pcall(plate.ClearAllHitTestPoints, plate)
+						if ok then S.hitRow[plate] = nil; D.cleared = D.cleared + 1 end
+					end
+				elseif okc and r and S.hitRow[plate] ~= r then D.cant = D.cant + 1
+				elseif not okc then D.err = "can: " .. tostring(can):sub(1, 90) end
+			end
+		end
+	end
+	-- where the pointer is, and whether the game calls that enemy the mouseover (proof that the redirect works)
+	local over
+	for r = 1, BOARD_ROWS do
+		local okm, m = pcall(f.row[r].bg.IsMouseOver, f.row[r].bg)
+		if okm and m and f.row[r].bg:IsShown() then over = r; break end
+	end
+	S.hitHover = over
+	if over then
+		local ex = tri(call(UnitExists, "mouseover"))
+		if ex == true then D.hoverYes = D.hoverYes + 1 elseif ex == false then D.hoverNo = D.hoverNo + 1 end
+		f.row[over].hl:SetAlpha(1)
+	end
+	for r = 1, BOARD_ROWS do if r ~= over then f.row[r].hl:SetAlpha(0) end end
+end
 function UI.boardTick()
 	local f = S.board or UI.boardBuild()
 	if not f then return end
@@ -3412,6 +3457,7 @@ function UI.boardTick()
 		if tok and not info.playerPet then info.plate = "nameplate" .. tok; enemies[tok] = info; n = n + 1 end
 	end
 	local rows = UI.boardAssign(f.slotOf, enemies, true)         -- a newcomer takes the top free row; nobody already listed moves
+	pcall(UI.hitApply, f)
 	if not inCombat then
 		-- aim each row's click at its enemy by name, where the game shows the name
 		for r = 1, BOARD_ROWS do
@@ -3430,6 +3476,9 @@ function UI.boardTick()
 					pcall(b.SetAttribute, b, "type1", nil); pcall(b.SetAttribute, b, "type2", nil)
 				end
 				b.wfAim = nm or "no pick (name hidden)"
+				-- A button that has nothing to do must not take the mouse: the click then falls through to the game world, where the
+				-- enemy's own nameplate (its click area moved onto this row, see UI.hitApply) takes it.
+				pcall(b.EnableMouse, b, nm ~= nil)
 			end
 		end
 		local P = S.panels["sys-combo"]
@@ -3525,6 +3574,10 @@ function UI.boardTick()
 	for r = 1, BOARD_ROWS do if rows[r] then aims[#aims + 1] = ("row%d:%s"):format(r, (f.btn[r].wfAim == "next enemy") and "next" or "name") end end
 	S.boardDiag = ("rows %d, in combat %s, clicks %d, landed on the clicked row %d times, last click: %s | %s%s"):format(n, inCombat and "yes" or "no", S.boardClicks or 0, S.boardHits or 0, S.boardLast or "none",
 		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
+	do
+		local D = S.hitDiag
+		S.boardDiag = S.boardDiag .. (" | hit-test api %s, set %d, refused %d, cleared %d, pointer on a row: mouseover yes %d no %d%s"):format(D.api == nil and "untested" or (D.api and "yes" or "NO"), D.set, D.cant, D.cleared, D.hoverYes, D.hoverNo, D.err and (", " .. D.err) or "")
+	end
 	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
 	if n > 0 and now() - (S.boardSendAt or -100) > 20 and (S.boardSent or 0) < 150 then
 		S.boardSendAt = now(); S.boardSent = (S.boardSent or 0) + 1
@@ -3556,6 +3609,13 @@ for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_R
 	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
 comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 	if e == "PLAYER_REGEN_ENABLED" then pcall(UI.radarRange) end
+	if e == "NAME_PLATE_UNIT_ADDED" and S.board then pcall(UI.boardTick) end
+	if e == "PLAYER_TARGET_CHANGED" and S.hitHover then
+		S.boardClicks = (S.boardClicks or 0) + 1
+		S.boardClickRow, S.boardClickAt, S.boardWasRow = S.hitHover, now(), S.boardTargetRow
+		S.boardLast = ("native hit-test: pointer on row %d when the target changed, mouseover unit %s"):format(S.hitHover, truthy(call(UnitExists, "mouseover")) and "yes" or "no")
+		S.boardSendAt = 0
+	end
 	if e == "NAME_PLATE_UNIT_REMOVED" and type(unit) == "string" then
 		pcall(function() local k = UI.unitKey(unit); if type(k) ~= "string" then S.myDots[k] = nil end end)     -- the frame will be reused for another enemy
 	end
@@ -3937,6 +3997,10 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "hp" then
 		local d = S.hpDiag
 		say(("health reactions: curves made %d, applied %d times, failed %d%s"):format(d.made, d.applied, d.failed, d.err and (", last problem: " .. d.err) or ", no problems"))
+	elseif cmd == "hit" then
+		DB.noHit = (arg:lower() == "off") and true or nil
+		local D = S.hitDiag
+		say(("nameplate click redirect %s: api %s, set %d, refused %d, cleared %d, pointer-on-row mouseover yes %d no %d%s"):format(DB.noHit and "off" or "on", D.api == nil and "untested" or (D.api and "yes" or "NO"), D.set, D.cant, D.cleared, D.hoverYes, D.hoverNo, D.err and (" (" .. D.err .. ")") or ""))
 	elseif cmd == "unstack" then say(UI.unstackAll() .. " stacked window group(s) separated")
 	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
