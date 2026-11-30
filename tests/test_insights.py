@@ -150,6 +150,23 @@ class InsightsTests(unittest.TestCase):
         rows = {r["key"]: r["text"] for r in I.findings(fs)}
         self.assertIn("started 50% of your fights under 85% mana (20 DPS) against 33 DPS", rows["startmana"])
 
+    def test_targets_and_dungeon_report(self):
+        mk = lambda i, rank, dps, casts, idle: {"t": 1000 + i * 60, "rank": rank, "of": 5, "share": 20, "dps": dps, "secs": 30, "fight_secs": 30, "casts": casts, "idle": idle,
+                                                "top": "Jack HUNTER 57.0 | Maho Ru WARLOCK 42.0 | Doom* WARLOCK %s" % dps}
+        old = [mk(i, 4, 30.0, 6, 6) for i in range(10)]
+        new = [mk(10 + i, 2, 45.0, 12, 1) for i in range(10)]
+        ts = {t["key"]: t for t in I.targets(old + new)}
+        self.assertEqual(ts["casts"]["now"], 24.0); self.assertTrue(ts["casts"]["ok"]); self.assertTrue(ts["casts"]["better"])
+        self.assertEqual(ts["idle"]["now"], 1.0); self.assertTrue(ts["idle"]["ok"]); self.assertTrue(ts["idle"]["better"])
+        self.assertEqual(ts["rank"]["now"], 2.0); self.assertTrue(ts["rank"]["ok"])
+        txt = I.targets_text(old)
+        self.assertIn("Casts a minute: 12.0", txt); self.assertIn("#ff5a36", txt); self.assertNotIn("better", txt)
+        self.assertEqual(I.targets(old[:2]), [])
+        rep = I.dungeon_report(old, 0, 10 ** 9, "Blackfathom Deeps")
+        self.assertIn("Blackfathom Deeps done: 10 group fights, average rank #4.0, 30 DPS", rep)
+        self.assertIn("Top: Jack (Hunter) 57, you were at 53%", rep); self.assertIn("Idle 60s (20% of the fighting)", rep); self.assertIn("Biggest fix: the idle time", rep)
+        self.assertIsNone(I.dungeon_report(old, 0, 1001))
+
     def test_scorecard_line(self):
         from wowmentor.agent import wowui as WU
         d = {"rank": 3, "of": 5, "share": 18, "dps": 24.0, "secs": 40, "fight_secs": 40, "casts": 8, "idle": 9, "top": "Jack HUNTER 60.0 | Maho Ru WARLOCK 44.0 | Doom* WARLOCK 24.0"}

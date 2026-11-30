@@ -895,7 +895,7 @@ def combat_watch(a, C):
         # the group's damage ranking after each fight, and how long he stood idle: both come from the addon as events
         try:
             if ev_since is not None:
-                res = get_ok(a, events_route(argparse.Namespace(types="meter_rank,idle_episode", limit=40, wait=None), rank_since if rank_since is not None else ev_since))
+                res = get_ok(a, events_route(argparse.Namespace(types="meter_rank,idle_episode,instance_entered,instance_left", limit=40, wait=None), rank_since if rank_since is not None else ev_since))
                 rank_since = res.get("next", rank_since)
                 for e in res.get("events", []):
                     d = e.get("data") or {}
@@ -904,6 +904,26 @@ def combat_watch(a, C):
                             fh.write(json.dumps(dict(d, t=e.get("t"))) + "\n")
                         if a.coach and d.get("of", 0) >= 2:
                             send(base_url(a), {"op": "coach", "text": rank_line(d)[:390], "chat": True, "toast": False}, None)
+                        try:                                 # the three numbers he steers by, on the Fights window
+                            from . import insights as INS3
+                            tt = INS3.targets_text(load_ranks())
+                            if tt:
+                                send(base_url(a), [{"op": "child", "panel": "fights", "component": {"id": "targets", "type": "callout", "level": "tip", "title": "Your targets (last 10 group fights)", "text": tt}}], None, True)
+                        except SystemExit:
+                            pass
+                    elif e.get("type") == "instance_entered":
+                        with open(os.path.join(home, "instance.json"), "w", encoding="utf-8") as fh:
+                            json.dump({"t": e.get("t"), "zone": d.get("zone")}, fh)
+                    elif e.get("type") == "instance_left":
+                        from . import insights as INS2
+                        try:
+                            with open(os.path.join(home, "instance.json"), encoding="utf-8") as fh:
+                                ent = json.load(fh)
+                        except (OSError, ValueError):
+                            ent = {"t": (e.get("t") or time.time()) - 3 * 3600, "zone": d.get("zone")}
+                        rep = INS2.dungeon_report(load_ranks(), ent.get("t") or 0, e.get("t") or time.time(), d.get("zone") or ent.get("zone"))
+                        if rep and a.coach:
+                            send(base_url(a), {"op": "coach", "text": rep[:390], "chat": True, "toast": False}, None)
                     elif e.get("type") == "idle_episode":
                         with open(os.path.join(home, "idle.jsonl"), "a", encoding="utf-8") as fh:
                             fh.write(json.dumps({"t": e.get("t"), "secs": d.get("secs")}) + "\n")

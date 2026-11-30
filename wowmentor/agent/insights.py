@@ -129,6 +129,80 @@ def rank_summary(ranks):
             "best_other": round(sum(best) / len(best), 1) if best else None, "same_class": others_same}
 
 
+def _avg(v):
+    return sum(v) / len(v) if v else None
+
+
+def targets(ranks, n=10):
+    """The three numbers he steers by, from his last `n` group fights against the `n` before: casts a minute (22), idle seconds a
+    fight (under 3) and group rank (top 2). -> list of {"key", "now", "before", "goal", "ok", "better"} (before may be None)."""
+    rows = [r for r in (ranks or []) if r.get("of", 0) >= 2 and r.get("rank")]
+    if len(rows) < 3:
+        return []
+    def vals(part):
+        cpm = [60.0 * r["casts"] / r["fight_secs"] for r in part if r.get("casts") is not None and (r.get("fight_secs") or 0) >= 8]
+        idle = [r["idle"] for r in part if r.get("idle") is not None and (r.get("fight_secs") or 0) >= 8]
+        return _avg(cpm), _avg(idle), _avg([r["rank"] for r in part])
+    now, before = vals(rows[-n:]), vals(rows[-2 * n:-n]) if len(rows) >= n + 3 else (None, None, None)
+    spec = (("casts", 0, 22, True), ("idle", 1, 3, False), ("rank", 2, 2, False))
+    out = []
+    for key, i, goal, higher in spec:
+        if now[i] is None:
+            continue
+        ok = now[i] >= goal if higher else now[i] <= goal
+        better = None if before[i] is None else ((now[i] > before[i]) == higher if now[i] != before[i] else None)
+        out.append({"key": key, "now": round(now[i], 1), "before": None if before[i] is None else round(before[i], 1), "goal": goal, "ok": ok, "better": better})
+    return out
+
+
+def targets_text(ranks, n=10):
+    label = {"casts": ("Casts a minute", "target 22 or more"), "idle": ("Idle seconds a fight", "target under 3"), "rank": ("Group rank", "target top 2")}
+    L = []
+    for t in targets(ranks, n):
+        name, goal = label[t["key"]]
+        col = "#5bd37a" if t["ok"] else "#ff5a36"
+        trend = "" if t["better"] is None else (" (better than %s)" % t["before"] if t["better"] else " (worse than %s)" % t["before"])
+        L.append("[c=%s]%s: %s[/c], %s%s" % (col, name, t["now"], goal, trend))
+    return "\n".join(L)
+
+
+def dungeon_report(ranks, t0, t1, zone=None):
+    """One message for a finished dungeon run, from the group fights between t0 and t1. None when there were fewer than 3."""
+    rows = [r for r in (ranks or []) if t0 <= (r.get("t") or 0) <= t1 and r.get("of", 0) >= 2 and r.get("rank")]
+    if len(rows) < 3:
+        return None
+    mine, per = [], {}
+    for r in rows:
+        for e in parse_top(r.get("top")):
+            if e["me"]:
+                mine.append(e["dps"])
+            else:
+                per.setdefault((e["name"], e["class"]), []).append(e["dps"])
+    if not mine:
+        return None
+    me = _avg(mine)
+    top = max(((k, _avg(v)) for k, v in per.items() if len(v) >= max(3, len(rows) // 3)), key=lambda kv: kv[1], default=None)
+    idle = sum(r.get("idle") or 0 for r in rows)
+    secs = sum(r.get("fight_secs") or r.get("secs") or 0 for r in rows)
+    cpm = _avg([60.0 * r["casts"] / r["fight_secs"] for r in rows if r.get("casts") is not None and (r.get("fight_secs") or 0) >= 8])
+    txt = "%s done: %d group fights, average rank #%.1f, %.0f DPS." % (zone or "Dungeon", len(rows), _avg([r["rank"] for r in rows]), me)
+    if top and top[1] > me:
+        txt += " Top: %s (%s) %.0f, you were at %d%%." % (top[0][0].split(" ")[0], top[0][1].title(), top[1], round(100 * me / top[1]))
+    elif top:
+        txt += " You led the group (next: %s %.0f)." % (top[0][0].split(" ")[0], top[1])
+    if cpm is not None:
+        txt += " Casts a minute %.0f." % cpm
+    if secs:
+        txt += " Idle %ds (%d%% of the fighting)." % (idle, round(100.0 * idle / secs))
+    if secs and idle / float(secs) >= 0.08:
+        txt += " Biggest fix: the idle time."
+    elif cpm is not None and cpm < 20:
+        txt += " Biggest fix: cast faster, 22 a minute or more."
+    elif top and top[1] > me * 1.25:
+        txt += " Biggest fix: Rain of Fire on held packs and a full mana pool at each pull."
+    return txt
+
+
 def findings(fights, known=None, extra=None, ranks=None):
     """-> list of {"key", "text", "n", "strength"} ordered by usefulness. `extra`: (key, text, minutes, weight) rows from progress.py."""
     out = []

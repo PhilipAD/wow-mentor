@@ -3043,6 +3043,7 @@ S.myDots, S.myCds = {}, {}
 function UI.comboCast(name, guid, t)                         -- he finished casting `name` (on `guid`, when it is a lasting spell)
 	t = t or now()
 	if COOLDOWN[name] then S.myCds[name] = t end
+	if name == "Rain of Fire" then S.rofCastAt = t end
 	if DUR[name] and guid then
 		local g = S.myDots[guid]; if not g then g = {}; S.myDots[guid] = g end
 		if CURSES[name] then for k in pairs(g) do if CURSES[k] then g[k] = nil end end end   -- one curse per target: the new one replaces the old
@@ -3470,6 +3471,15 @@ local function buildCombo()
 			elseif st.state == "next" then cell.glow = "#f5c518"; cell.tip = name .. ": press this next" end
 			return cell, st.state
 		end
+		local blink = floor(now() * 2) % 2 == 0                     -- half a second on, half off
+		local longFight = not (combo.predict and combo.predict.sure and (combo.predict.len == "short" or combo.predict.len == "burst"))
+		-- Rain of Fire not cast although a pack has been standing there: pulse it (again 12 seconds after each cast, when it has run out)
+		local rofDue = false
+		if combo.rof then
+			S.rofSince = S.rofSince or now()
+			local cast = (S.rofCastAt or 0) > S.rofSince
+			rofDue = now() - (cast and S.rofCastAt or S.rofSince) >= (cast and 12 or 5)
+		else S.rofSince = nil end
 		-- the picture of an enemy: class icon for a player, his own face for anything else; a click targets him
 		local function faceFor(o, size)
 			local cls = o.class and CLASS_NAME[o.class]
@@ -3488,6 +3498,12 @@ local function buildCombo()
 			local cell, state = cellFor(name, combo.states and combo.states[i], 30)
 			if live and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and (state == "next" or state == "ready") then cell.hp = { unit = "target", mode = "above", thr = thr, fallback = 1 } end
 			if name == "Rain of Fire" or name == "Hellfire" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.25, fallback = 1 }; cell.tip = name .. ": on 3 or more together; it fades when your mana is under 25%" end
+			if name == "Rain of Fire" and rofDue and state ~= "casting" then cell.glow = blink and "#ff3b30" or "#f5c518"; cell.badge = "!"; cell.badgeColor = "#ff3b30"; cell.tip = "Rain of Fire now: the pack is standing together" end
+			-- a DoT in its last 3 seconds in a fight that goes on: flash it so it is recast as it ends, not seconds later
+			local stI = combo.states and combo.states[i]
+			if longFight and stI and stI.state == "up" and stI.left <= 3 and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and not CURSES[name] then
+				cell.dim = nil; cell.glow = blink and "#ffffff" or "#f5c518"; cell.badgeColor = "#ff5a36"; cell.tip = name .. ": about to fall off, recast as it ends"
+			end
 			cells[#cells + 1] = cell
 		end
 		while #cells < 7 do cells[#cells + 1] = { type = "spacer", height = 1 } end
@@ -3569,6 +3585,7 @@ local function buildCombo()
 			end
 		end
 	end
+	if idle and not S.idleNow and not DB.noIdleSound then pcall(playSound, "ping") end      -- once, as the idle stretch begins
 	if idle then S.idleNow = idle elseif S.idleNow then                -- an episode ended: tell the mentor how long it was
 		if S.idleNow >= 3 then S.fightIdle = (S.fightIdle or 0) + S.idleNow end
 		if S.idleNow >= 3 and (S.idleSent or 0) < 60 then
@@ -4029,6 +4046,16 @@ end
 function UI.comboTick()
 	if DB.hideCombo then return end
 	local t = now()
+	do                                                         -- in or out of a dungeon: told to the mentor, who writes the run's report
+		local inst, zone = false, nil
+		pcall(function() local a, kind = IsInInstance(); inst = (a == true or a == 1) and (kind == "party" or kind == "raid"); zone = GetRealZoneText and plainStr(GetRealZoneText()) end)
+		if S.inInst == nil then S.inInst = inst
+		elseif inst ~= S.inInst then
+			S.inInst = inst
+			pcall(function() WoWFeedCoach.event(inst and "instance_entered" or "instance_left", { zone = inst and zone or S.instZone }) end)
+		end
+		if inst then S.instZone = zone end
+	end
 	do                                                         -- when the party's fight started (the first pull, by anyone)
 		local any = truthy(call(UnitAffectingCombat, "player")) or UI.groupInCombat()
 		if any and not S.groupCombatAt then
@@ -4387,9 +4414,10 @@ SlashCmdList.WFUI = function(msg)
 		say(("health reactions: curves made %d, applied %d times, failed %d%s"):format(d.made, d.applied, d.failed, d.err and (", last problem: " .. d.err) or ", no problems"))
 	elseif cmd == "idle" then
 		local a = arg:lower()
-		if a == "off" then DB.noIdle = true elseif a == "on" then DB.noIdle = nil
+		if a == "sound off" then DB.noIdleSound = true elseif a == "sound on" then DB.noIdleSound = nil
+		elseif a == "off" then DB.noIdle = true elseif a == "on" then DB.noIdle = nil
 		elseif tonumber(a) then DB.idleAt = max(1.5, min(10, tonumber(a))) end
-		say(("idle warning %s, after %s seconds without a cast (%s while moving)"):format(DB.noIdle and "off" or "on", tostring(DB.idleAt or IDLE_AT), tostring(IDLE_AT_MOVING)))
+		say(("idle warning %s, after %s seconds without a cast (%s while moving), sound %s"):format(DB.noIdle and "off" or "on", tostring(DB.idleAt or IDLE_AT), tostring(IDLE_AT_MOVING), DB.noIdleSound and "off" or "on"))
 	elseif cmd == "rescue" then
 		say(("rescued %d stack(s): their windows are expanded and brought back (/wfui reset puts positions back to the defaults)"):format(UI.rescueStacks()))
 	elseif cmd == "restore" then
