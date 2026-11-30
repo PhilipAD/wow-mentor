@@ -62,7 +62,7 @@ WoWFeedDB.ui.user.b = WoWFeedDB.ui.user.b or { done = {}, seen = {} }
 WoWFeedDB.ui.user.b.collapsed = true; WoWFeedDB.ui.user.a = WoWFeedDB.ui.user.a or { done = {}, seen = {} }; WoWFeedDB.ui.user.a.pos = { "BOTTOMLEFT", "BOTTOMLEFT", 341, 0 }
 local okr, why = UI.restorePanel("b")
 check(okr == true, "restore works: " .. tostring(why))
-check(WoWFeedDB.ui.user.a.pos == nil and not WoWFeedDB.ui.user.b.collapsed, "the moved position and the minimised state are dropped")
+check(WoWFeedDB.ui.user.a.pos and WoWFeedDB.ui.user.a.pos[1] == "CENTER" and WoWFeedDB.ui.user.a.pos[3] == 0 and WoWFeedDB.ui.user.a.pos[4] == 0 and not WoWFeedDB.ui.user.b.collapsed, "the stack is put in the middle of the screen and expanded")
 check(UI.stackActive("b"), "the restored window is the one in front")
 for i = 1, 8 do W.advance(0.1); W.runDriver(0.1) end
 check(S.panels.b.shown, "and it is on screen")

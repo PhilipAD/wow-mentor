@@ -2033,7 +2033,11 @@ function UI.restorePanel(pid)
 	local ids = st and st.ids or { pid }
 	for _, id in ipairs(ids) do
 		local u = DB.user[id]
-		if u then u.collapsed = false; u.pos = nil end                 -- the agent's position for it
+		if u then u.collapsed = false; u.pos = nil end
+	end
+	-- in the middle of the screen, where nothing else sits: the stack's host carries the position for every member
+	userFor(host or pid).pos = { "CENTER", "CENTER", 0, 0 }
+	for _, id in ipairs(ids) do
 		local Q = S.panels[id]
 		if Q and Q.data then placePanel(Q); Q.dirty = true; Q.lastActivity = now() end
 	end
@@ -2055,7 +2059,7 @@ local function runAction(a)
 	elseif a.name == "ui" then
 		if a.cmd == "restore" and a.panel then
 			local ok, why = UI.restorePanel(tostring(a.panel))
-			UI.mentorSay(ok and ("the " .. tostring(a.panel) .. " window is back, expanded, at its normal place") or ("could not restore: " .. tostring(why)))
+			UI.mentorSay(ok and ("the " .. tostring(a.panel) .. " window is back, expanded, in the middle of the screen") or ("could not restore: " .. tostring(why)))
 		elseif a.cmd == "rescue" then UI.mentorSay(("%d stack(s) expanded and brought back"):format(UI.rescueStacks()))
 		elseif a.cmd == "unstack" then UI.mentorSay(UI.unstackAll() .. " stack(s) separated") end
 	elseif a.name == "speak" then UI.speak(a.text)
@@ -4136,7 +4140,7 @@ SlashCmdList.WFUI = function(msg)
 		say(("rescued %d stack(s): their windows are expanded and brought back (/wfui reset puts positions back to the defaults)"):format(UI.rescueStacks()))
 	elseif cmd == "restore" then
 		local ok, why = UI.restorePanel(arg:lower())
-		say(ok and ("the " .. arg:lower() .. " window is back at its normal place, expanded") or ("could not restore: " .. tostring(why) .. " (windows: " .. (function() local t = {} for id in pairs(S.panels) do t[#t + 1] = id end table.sort(t) return table.concat(t, ", ") end)() .. ")"))
+		say(ok and ("the " .. arg:lower() .. " window is back in the middle of the screen, expanded") or ("could not restore: " .. tostring(why) .. " (windows: " .. (function() local t = {} for id in pairs(S.panels) do t[#t + 1] = id end table.sort(t) return table.concat(t, ", ") end)() .. ")"))
 	elseif cmd == "hit" then
 		DB.noHit = (arg:lower() == "off") and true or nil
 		local D = S.hitDiag
