@@ -931,14 +931,15 @@ end
 -- icon falls back to a fixed alpha and S.hpDiag says which step failed (/wfui hp).
 S.hpDiag = { made = 0, applied = 0, failed = 0, err = nil }
 local hpCurves = {}
-function UI.hpCurve(mode, thr)
-	local key = mode .. ":" .. tostring(thr)
+function UI.hpCurve(mode, thr, peak)
+	peak = peak or 1
+	local key = mode .. ":" .. tostring(thr) .. ":" .. tostring(peak)
 	if hpCurves[key] ~= nil then return hpCurves[key] or nil end
 	local curve
 	local ok, err = pcall(function()
 		curve = C_CurveUtil.CreateCurve()
 		if curve.SetType and Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step then curve:SetType(Enum.LuaCurveType.Step) end
-		if mode == "below" then curve:AddPoint(0, 1); curve:AddPoint(thr, 0); curve:AddPoint(1, 0)      -- shown at or under the threshold
+		if mode == "below" then curve:AddPoint(0, peak); curve:AddPoint(thr, 0); curve:AddPoint(1, 0)      -- shown at or under the threshold
 		else curve:AddPoint(0, 0.25); curve:AddPoint(thr, 1); curve:AddPoint(1, 1) end                  -- faded at or under it
 	end)
 	if not ok or not curve then S.hpDiag.err = "curve: " .. tostring(err):sub(1, 90); hpCurves[key] = false; return nil end
@@ -948,11 +949,12 @@ function UI.hpCurve(mode, thr)
 end
 function UI.hpApply(e)
 	if e.bar then return pcall(function() e.bar:SetMinMaxValues(0, UnitHealthMax(e.unit)); e.bar:SetValue(UnitHealth(e.unit)) end) end
-	local curve = UI.hpCurve(e.mode, e.thr)
+	local curve = UI.hpCurve(e.mode, e.thr, e.peak)
 	local ok, err = false, "no curve support"
-	if curve and UnitHealthPercent then
+	if curve and (e.power and UnitPowerPercent or UnitHealthPercent) then
 		ok, err = pcall(function()
-			local v = UnitHealthPercent(e.unit, true, curve)
+			local v
+			if e.power then v = UnitPowerPercent(e.unit, nil, true, curve) else v = UnitHealthPercent(e.unit, true, curve) end
 			for _, r in ipairs(e.regions) do r:SetAlpha(v) end
 		end)
 	end
@@ -970,7 +972,7 @@ function UI.hpRefresh(unit)
 end
 do
 	local hf = CreateFrame("Frame")
-	for _, ev in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "PLAYER_TARGET_CHANGED" }) do pcall(hf.RegisterEvent, hf, ev) end
+	for _, ev in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "PLAYER_TARGET_CHANGED", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER" }) do pcall(hf.RegisterEvent, hf, ev) end
 	hf:SetScript("OnEvent", function(_, ev, unit)
 		if ev == "PLAYER_TARGET_CHANGED" then UI.hpRefresh("target") elseif unit == "target" or unit == "player" then UI.hpRefresh(unit) end
 		if S.board and type(unit) == "string" and unit:sub(1, 9) == "nameplate" then
@@ -1075,8 +1077,15 @@ render.icon = function(P, c, x, w, y)
 		end
 	end
 	if c.hp then                                               -- { unit, mode = "below" | "above", thr, fallback }: alpha follows that unit's health
-		local e = { unit = c.hp.unit or "target", mode = c.hp.mode or "below", thr = c.hp.thr or 0.25, fallback = c.hp.fallback or 0, regions = { tex } }
+		local e = { unit = c.hp.unit or "target", mode = c.hp.mode or "below", thr = c.hp.thr or 0.25, fallback = c.hp.fallback or 0, power = c.hp.power, regions = { tex } }
 		if bd then e.regions[2] = bd end
+		P.hpList[#P.hpList + 1] = e
+		UI.hpApply(e)
+	end
+	if c.mask then                                             -- a cover over the icon that the game shows while that unit's health is at or under thr
+		local m = nextTex(P, "OVERLAY"); m:SetColorTexture(hex(c.mask.color or "#3a0a0a"))
+		m:SetSize(size, size); m:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y)
+		local e = { unit = c.mask.unit or "player", mode = "below", thr = c.mask.thr or 0.5, peak = c.mask.peak or 0.8, fallback = 0, regions = { m } }
 		P.hpList[#P.hpList + 1] = e
 		UI.hpApply(e)
 	end
@@ -3189,7 +3198,17 @@ local function buildCombo()
 				if #strip < 2 then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS[name], iconSize = 22, glow = "#f5c518", tip = name .. ": he is nearly dead, finish with this, no new DoTs", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 } } end
 			end
 			if knows("Shoot") then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Shoot"], iconSize = 22, tip = "Wand: free damage to finish", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 } } end
-			while #strip < 5 do strip[#strip + 1] = { type = "spacer", height = 1 } end
+			while #strip < 4 do strip[#strip + 1] = { type = "spacer", height = 1 } end
+			-- Life Tap, only when it is the right moment: mana at or under 30% (the game shows the icon), health over 55% (a red cover
+			-- hides it below that: mana is low but he cannot afford it), in a fight that will last, with at most one enemy on him.
+			local lastsLong = not (combo.predict and (combo.predict.len == "burst" or combo.predict.len == "short") and combo.predict.sure)
+			local onMe = 0
+			for _, o in ipairs(combo.others or {}) do if o.onMe then onMe = onMe + 1 end end
+			if knows("Life Tap") and lastsLong and onMe <= 1 then
+				strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Life Tap"], iconSize = 22, glow = "#4aa3ff",
+					tip = "Life Tap now: your mana is low and your health can afford it. Fights that end with mana left do not need it; a short fight is not worth the global cooldown.",
+					hp = { unit = "player", power = true, mode = "below", thr = 0.30, fallback = 0 }, mask = { unit = "player", thr = 0.55, peak = 0.8, color = "#3a0a0a" } }
+			else strip[#strip + 1] = { type = "spacer", height = 1 } end
 			-- his own health: the lifesavers light up when he is low
 			for _, sv in ipairs({ { "Healthstone", 0.4 }, { "Drain Life", 0.5 } }) do
 				local ok = (sv[1] == "Healthstone") or knows(sv[1])
@@ -3315,7 +3334,9 @@ function UI.boardBuild()
 			b:SetSize(BOARD_W, BOARD_H - 2); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(r - 1) * BOARD_H); b:RegisterForClicks("AnyUp", "AnyDown")
 			b:SetAttribute("type1", "macro"); b:SetAttribute("macrotext1", "/targetenemy")
 			b:SetAttribute("type2", "macro"); b:SetAttribute("macrotext2", "/targetenemy 1")
-			b:EnableMouse(false); if b.SetMouseClickEnabled then b:SetMouseClickEnabled(true) end
+			b:EnableMouse(false)
+			if b.SetMouseClickEnabled then b:SetMouseClickEnabled(false) end
+			if b.SetMouseMotionEnabled then b:SetMouseMotionEnabled(false) end
 			-- always there: with a show/hide rule the button was hidden before the pull, exactly when he tried it (clicks 0 in the log)
 			b:Show()
 			pcall(b.SetFrameLevel, b, (draw:GetFrameLevel() or 1) + 5)
@@ -3504,6 +3525,8 @@ function UI.boardTick()
 				-- A button that has nothing to do must not take the mouse: the click then falls through to the game world, where the
 				-- enemy's own nameplate (its click area moved onto this row, see UI.hitApply) takes it.
 				pcall(b.EnableMouse, b, nm ~= nil)
+				if b.SetMouseClickEnabled then pcall(b.SetMouseClickEnabled, b, nm ~= nil) end
+				if b.SetMouseMotionEnabled then pcall(b.SetMouseMotionEnabled, b, nm ~= nil) end
 			end
 		end
 		local P = S.panels["sys-combo"]
