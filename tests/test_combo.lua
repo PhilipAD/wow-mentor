@@ -156,6 +156,50 @@ KNOWN["Curse of Tongues"] = nil
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
 check(not seq(r):find("Tongues", 1, true), "a spell he does not know is left out")
 check(UI.comboFor({}, "Imp") == nil, "nothing engaged: no combo")
+-- under-used spells come into the row when the fight is right for them
+do
+	local saved = {}
+	for _, k in ipairs({ "Siphon Life", "Curse of the Elements", "Amplify Curse", "Rain of Fire", "Curse of Weakness", "Hellfire" }) do saved[k] = KNOWN[k]; KNOWN[k] = 1 end
+	S.combos = {}
+	-- a pack of four held by the tank in a dungeon: Rain of Fire on the pack, Elements as the curse, no Fear
+	local pk = { { name = "Naga", guid = "q0", isTarget = true, unit = "target" } }
+	for i = 1, 3 do pk[#pk + 1] = { name = "Naga", guid = "q" .. i, unit = "nameplate" .. i, partyOn = "Tank" } end
+	local g = UI.comboFor(pk, "Imp", { level = 30, group = 4, instance = true })
+	local sq = table.concat(g.seq, ">")
+	check(g.rof and sq:find("Rain of Fire", 1, true) and sq:find("Curse of the Elements", 1, true) and not sq:find("Fear", 1, true) and #g.seq <= 6, "dungeon pack: Rain of Fire and Elements: " .. sq)
+	check(g.note:find("Rain of Fire on the pack", 1, true), "the note says when")
+	check(not sq:find("Hellfire", 1, true), "never Hellfire in a group")
+	-- alone against one normal mob: none of the pack spells
+	g = UI.comboFor({ { name = "Wolf", guid = "w1" } }, "Imp", { level = 30 })
+	sq = table.concat(g.seq, ">")
+	check(not sq:find("Rain of Fire", 1, true) and not sq:find("Amplify", 1, true) and not sq:find("Siphon", 1, true), "one normal mob: no pack or long-fight spells: " .. sq)
+	-- an elite: Amplify Curse first, a curse, Siphon Life
+	g = UI.comboFor({ { name = "Ogre", guid = "o1", elite = true } }, "Imp", { level = 30 })
+	sq = table.concat(g.seq, ">")
+	check(g.seq[1] == "Amplify Curse" and sq:find("Curse of Weakness", 1, true) and sq:find("Siphon Life", 1, true), "elite: amplify, a curse, siphon: " .. sq)
+	-- alone with three on him: Hellfire is offered
+	g = UI.comboFor({ { name = "A", guid = "h1", onMe = true }, { name = "B", guid = "h2", onMe = true }, { name = "C", guid = "h3", onMe = true } }, "Imp", { level = 30 })
+	sq = table.concat(g.seq, ">")
+	check(g.rof and (sq:find("Hellfire", 1, true) or #g.seq == 6), "alone with three: Rain of Fire, Hellfire when there is room: " .. sq)
+	-- a fight that ends in seconds: nothing extra
+	S.combos = { ttk = { names = { Naga = 6 }, default = 15 } }
+	g = UI.comboFor(pk, "Imp", { level = 30, group = 4, instance = true })
+	check(not table.concat(g.seq, ">"):find("Rain of Fire", 1, true), "a pack that dies in seconds: no Rain of Fire: " .. table.concat(g.seq, ">"))
+	S.combos = {}
+	for k, v in pairs(saved) do KNOWN[k] = v end
+end
+-- the party's fight counts: idle from the first pull by anyone
+do
+	local oldU, oldE = UnitAffectingCombat, UnitExists
+	UnitExists = function(u) return u == "party1" end
+	UnitAffectingCombat = function(u) return u == "party1" end
+	check(UI.groupInCombat() == true, "a party member fighting counts")
+	local oldR = UnitInRange
+	UnitInRange = function() return false end
+	check(UI.groupInCombat() == false, "but not one far away")
+	UnitInRange = oldR
+	UnitAffectingCombat, UnitExists = oldU, oldE
+end
 -- the idle warning: nothing cast for 3 seconds in a fight
 do
 	local I = UI.idleSeconds

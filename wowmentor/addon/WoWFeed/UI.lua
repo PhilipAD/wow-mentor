@@ -3112,7 +3112,10 @@ function UI.comboFor(threats, pet, me)
 		res.seq, res.note, res.tuned = rowFor("one", { "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }, "Demon in first. Wand to finish.")
 	end
 	-- size the row to the fight: nothing that needs 15 to 24 seconds on something that dies in 8, the long-fight row on something that lasts
-	local secs, len, from = UI.comboPredict(t, quiet and 1 or n, me)
+	-- in a group the fight lasts until the whole pack is dead, not only what is on him
+	local pack = 0
+	for _, x in ipairs(all) do if not x.idle and not x.player and not x.playerPet then pack = pack + 1 end end
+	local secs, len, from = UI.comboPredict(t, quiet and 1 or (grouped and max(n, pack) or n), me)
 	res.predict = { secs = secs, len = len, from = from }
 	-- only a number with something behind it changes the row: his own kills of this mob, or friends hitting it too. His overall
 	-- average says little about one particular mob, so then the normal row stays.
@@ -3141,6 +3144,41 @@ function UI.comboFor(threats, pet, me)
 		for _, nm in ipairs(res.seq) do if nm ~= "Fear" then kept[#kept + 1] = nm end end
 		res.seq = kept
 		if n >= 2 then res.note = "Something is on you: stop casting on it and run to the tank. No Fear in a dungeon." end
+	end
+	-- The spells he under-used, each added at the moment it pays (his fights: a curse in 18 of 142 long fights, Amplify Curse in 4,
+	-- Siphon Life never, Rain of Fire in 13 of 69 pulls of 3 or more and none in his last dungeon). Never in a fight that ends in seconds.
+	if not quiet and not stronger and not t.player and len ~= "burst" then
+		res.pack = pack                                          -- every enemy in the fight, his own and the ones the tank holds
+		local short = sure and len == "short"
+		local long = (sure and len == "long") or t.elite or (me.level and t.level and (t.level < 0 or t.level >= me.level + 3)) and true or false
+		local function has(nm) for _, x in ipairs(res.seq) do if x == nm then return true end end return false end
+		local function hasCurse() for _, x in ipairs(res.seq) do if x:sub(1, 9) == "Curse of " then return true end end return false end
+		local function after(names)                              -- the place right after the last of these in the row
+			local at = 0
+			for i, x in ipairs(res.seq) do for _, nm in ipairs(names) do if x == nm then at = i end end end
+			return at + 1
+		end
+		-- Amplify Curse: free and off the global cooldown, Bane of Agony hits 50% harder; first, in a fight long enough for the bane
+		if long and knows("Amplify Curse") and has("Bane of Agony") and not has("Amplify Curse") then table.insert(res.seq, 1, "Amplify Curse") end
+		-- a curse on everything that lasts (a bane and a curse sit together): Elements in a group (more spell damage for every caster),
+		-- Weakness on a hard hitter when alone
+		if not short and not hasCurse() then
+			local curse
+			if grouped and knows("Curse of the Elements") then curse = "Curse of the Elements"
+			elseif knows("Curse of Weakness") and (long or n >= 2) then curse = "Curse of Weakness" end
+			if curse then table.insert(res.seq, math.min(#res.seq + 1, after({ "Bane of Agony", "Corruption" })), curse) end
+		end
+		-- Siphon Life: his talent, a DoT that heals him; only where its 30 seconds can run
+		if long and knows("Siphon Life") and not has("Siphon Life") then table.insert(res.seq, math.min(#res.seq + 1, after({ "Corruption" })), "Siphon Life") end
+		-- Rain of Fire on 3 or more standing together: on him alone, or held by the tank in a group. The icon fades under 25% mana.
+		if pack >= 3 and not short and knows("Rain of Fire") then
+			if not has("Rain of Fire") then table.insert(res.seq, math.min(#res.seq + 1, after({ "Bane of Agony", "Corruption" })), "Rain of Fire") end
+			res.rof = true
+			res.note = res.note .. " " .. pack .. " together: Rain of Fire on the pack once the main target has its DoTs."
+		end
+		-- Hellfire when he is alone with 3 or more around him (never in a group: it burns him and pulls threat)
+		if pack >= 3 and not grouped and not short and knows("Hellfire") and not has("Hellfire") then res.seq[#res.seq + 1] = "Hellfire" end
+		while #res.seq > 6 do table.remove(res.seq) end
 	end
 	if not quiet then                                          -- the row keeps its order; each icon shows whether it is up, cooling down or next
 		local st = UI.comboStates(res.seq, t.guid)
@@ -3232,7 +3270,18 @@ local function buildCombo()
 	pcall(function() local a, kind = IsInInstance(); inst = (a == true or a == 1) and (kind == "party" or kind == "raid") end)
 	local combo = UI.comboFor(threats, petFamily(), { level = plainNum(call(UnitLevel, "player")), shards = shards, group = group, instance = inst })
 	local rem = (not combo) and UI.comboReminders() or {}
-	if not combo and #rem == 0 then return nil end
+	-- idle counts from the moment anyone in his party (or his demon) is in the fight, not from his own first hit
+	local idle
+	if not DB.noIdle then
+		local moving = false
+		pcall(function() local sp = GetUnitSpeed("player"); moving = type(sp) == "number" and not (issecretvalue and issecretvalue(sp)) and sp > 0 end)
+		local lost = false
+		pcall(function() lost = (C_LossOfControl and C_LossOfControl.GetActiveLossOfControlDataCount and (C_LossOfControl.GetActiveLossOfControlDataCount() or 0) > 0) and true or false end)
+		local mine = truthy(call(UnitAffectingCombat, "player"))
+		local fight = mine or S.groupCombatAt ~= nil
+		idle = UI.idleSeconds(now(), S.lastCastAt, S.groupCombatAt or S.combatAt, S.myCasting ~= nil or S.myChannel, moving, fight, lost, truthy(call(UnitIsDeadOrGhost, "player")), DB.idleAt)
+	end
+	if not combo and #rem == 0 and not idle then return nil end
 	local kids = {}
 	local function add(c) kids[#kids + 1] = c end
 	if combo then
@@ -3262,6 +3311,7 @@ local function buildCombo()
 			if i > 6 then break end
 			local cell, state = cellFor(name, combo.states and combo.states[i], 30)
 			if live and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and (state == "next" or state == "ready") then cell.hp = { unit = "target", mode = "above", thr = thr, fallback = 1 } end
+			if name == "Rain of Fire" or name == "Hellfire" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.25, fallback = 1 }; cell.tip = name .. ": on 3 or more together; it fades when your mana is under 25%" end
 			cells[#cells + 1] = cell
 		end
 		while #cells < 7 do cells[#cells + 1] = { type = "spacer", height = 1 } end
@@ -3331,14 +3381,6 @@ local function buildCombo()
 		end
 	else
 		for _, r in ipairs(rem) do add({ type = "icon", spell = SPELL_IDS[r.spell], iconSize = 22, text = r.text }) end
-	end
-	local idle
-	if combo and not DB.noIdle then
-		local moving = false
-		pcall(function() local sp = GetUnitSpeed("player"); moving = type(sp) == "number" and not (issecretvalue and issecretvalue(sp)) and sp > 0 end)
-		local lost = false
-		pcall(function() lost = (C_LossOfControl and C_LossOfControl.GetActiveLossOfControlDataCount and (C_LossOfControl.GetActiveLossOfControlDataCount() or 0) > 0) and true or false end)
-		idle = UI.idleSeconds(now(), S.lastCastAt, S.combatAt, S.myCasting ~= nil or S.myChannel, moving, truthy(call(UnitAffectingCombat, "player")), lost, truthy(call(UnitIsDeadOrGhost, "player")), DB.idleAt)
 	end
 	if idle then S.idleNow = idle elseif S.idleNow then                -- an episode ended: tell the mentor how long it was
 		if S.idleNow >= 3 then S.fightIdle = (S.fightIdle or 0) + S.idleNow end
@@ -3746,7 +3788,10 @@ comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 		pcall(function() local k = UI.unitKey(unit); if type(k) ~= "string" then S.myDots[k] = nil end end)     -- the frame will be reused for another enemy
 	end
 	if unit == "player" and (e == "UNIT_SPELLCAST_CHANNEL_STOP" or e == "UNIT_SPELLCAST_FAILED" or e == "UNIT_SPELLCAST_INTERRUPTED") then S.myCasting = nil; S.myChannel = nil end
-	if e == "PLAYER_REGEN_DISABLED" then S.combatAt = now(); S.lastCastAt = nil; S.fightCasts, S.fightIdle = 0, 0 end
+	if e == "PLAYER_REGEN_DISABLED" then
+		S.combatAt = now(); S.fightCasts = 0
+		if not S.groupCombatAt then S.lastCastAt = nil; S.fightIdle = 0 end         -- the party started earlier: keep counting from then
+	end
 	if e == "PLAYER_REGEN_ENABLED" and S.combatAt then                      -- the fight's own numbers, for the line after it
 		S.lastFight = { casts = S.fightCasts or 0, secs = max(1, now() - S.combatAt), idle = (S.fightIdle or 0) + (S.idleNow or 0), at = now() }
 	end
@@ -3780,11 +3825,33 @@ comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 		end)
 	end
 	S.comboDue = min(S.comboDue or 0, now() + 0.1) end)       -- anything changed: redraw within a tenth of a second (many events collapse into one redraw)
+-- Is anyone in his party (or his demon) fighting, near enough to matter? Party members out of range (UnitInRange) do not count.
+function UI.groupInCombat()
+	for _, u in ipairs({ "pet", "party1", "party2", "party3", "party4", "partypet1", "partypet2", "partypet3", "partypet4" }) do
+		if truthy(call(UnitExists, u)) and truthy(call(UnitAffectingCombat, u)) then
+			local near = true
+			if u:sub(1, 5) == "party" then
+				local ok, r = pcall(UnitInRange, u)
+				if ok and r ~= nil and not (issecretvalue and issecretvalue(r)) then near = r and true or false end
+			end
+			if near then return true end
+		end
+	end
+	return false
+end
 function UI.comboTick()
 	if DB.hideCombo then return end
 	local t = now()
+	do                                                         -- when the party's fight started (the first pull, by anyone)
+		local any = truthy(call(UnitAffectingCombat, "player")) or UI.groupInCombat()
+		if any and not S.groupCombatAt then
+			S.groupCombatAt = t
+			if not truthy(call(UnitAffectingCombat, "player")) then S.lastCastAt = nil; S.fightIdle = 0 end
+			S.comboDue = 0
+		elseif not any then S.groupCombatAt = nil end
+	end
 	if S.comboDue and t < S.comboDue then return end
-	S.comboDue = t + ((truthy(call(UnitAffectingCombat, "player")) or truthy(call(UnitExists, "target"))) and 0.25 or 2.0)
+	S.comboDue = t + ((truthy(call(UnitAffectingCombat, "player")) or S.groupCombatAt or truthy(call(UnitExists, "target"))) and 0.25 or 2.0)
 	pcall(UI.refreshBuiltin)
 	pcall(UI.assistTick)
 	do local okb, eb = pcall(UI.boardTick); if not okb then S.boardErr = tostring(eb):sub(1, 140) end end
