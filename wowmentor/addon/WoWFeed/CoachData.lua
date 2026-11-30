@@ -155,8 +155,10 @@ function D.readDamage()
 				top[#top + 1] = strfmt("%s%s %s %s", clean(g.name), g.me and "*" or "", clean(g.class or "?"), val(g.dps and U.round1(g.dps)))
 			end
 			if rank > 0 then
+				local lf = WoWFeedUI and WoWFeedUI.state and WoWFeedUI.state.lastFight           -- casts and idle time of the fight that just ended
+				if lf and U.now() - (lf.at or 0) > 40 then lf = nil end
 				pcall(C.event, "meter_rank", { rank = rank, of = #done.group, total = done.total, dps = done.dps and U.round1(done.dps), share = sum > 0 and floor(done.total * 100 / sum + 0.5) or 0,
-					secs = done.duration and floor(done.duration), top = tconcat(top, " | ") })
+					secs = done.duration and floor(done.duration), top = tconcat(top, " | "), casts = lf and lf.casts, fight_secs = lf and floor(lf.secs), idle = lf and floor(lf.idle) })
 			end
 		end
 		-- the coach's own fight record, when it is the fight that just ended (finishFight skips empty fights, so the newest may be older)

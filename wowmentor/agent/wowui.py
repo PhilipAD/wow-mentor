@@ -1583,14 +1583,34 @@ def load_ranks():
 
 
 def rank_line(d):
-    """One short chat line for a finished group fight, from the addon's meter_rank event."""
+    """The scorecard line after a group fight: rank, damage, how he cast, and the one thing to fix. From the addon's meter_rank event."""
     from .insights import parse_top
     es = parse_top(d.get("top"))
     best = max((e["dps"] for e in es if not e["me"]), default=0)
     order = ", ".join("%s %s %.0f" % (e["name"].split(" ")[0], e["class"].title(), e["dps"]) for e in es[:4])
     mine = d.get("dps") or 0
-    gap = (" You were at %d%% of the best (%.0f)." % (round(100 * mine / best), best)) if best and mine and best > mine else (" You led the group." if es and es[0]["me"] else "")
-    return "Group fight %ss: #%s of %s, %s%% of the damage, %s DPS.%s %s" % (d.get("secs", "?"), d.get("rank"), d.get("of"), d.get("share"), mine, gap, order)
+    secs = d.get("fight_secs") or d.get("secs") or 0
+    casts, idle = d.get("casts"), d.get("idle") or 0
+    cpm = round(60.0 * casts / secs) if casts is not None and secs >= 8 else None
+    head = "Fight %ss: #%s of %s, %s%% of the damage, %s DPS" % (secs or "?", d.get("rank"), d.get("of"), d.get("share"), mine)
+    if best and mine and best > mine:
+        head += " (%d%% of the best, %.0f)" % (round(100 * mine / best), best)
+    elif es and es[0]["me"]:
+        head += " (you led)"
+    bits = []
+    if cpm is not None:
+        bits.append("casts %d a minute" % cpm)
+    if casts is not None and secs >= 8:
+        bits.append("idle %ds" % idle)
+    # the one thing to fix, most costly first (idle and cast rate are what his own fights showed matter most)
+    fix = ""
+    if secs >= 12 and idle >= 4 and secs and idle / float(secs) >= 0.1:
+        fix = " Fix: you stood idle %ds. Cast the moment the last one lands." % idle
+    elif cpm is not None and secs >= 15 and cpm < 18:
+        fix = " Fix: %d casts a minute. Your DPS jumps at 22 or more." % cpm
+    elif secs >= 15 and (d.get("rank") or 0) > 1 and best and mine < 0.7 * best:
+        fix = " Fix: keep every DoT up, then Shadow Bolt or wand, never stand still."
+    return head + ((", " + ", ".join(bits)) if bits else "") + "." + fix + " " + order
 
 
 def insights_refresh(a, C, fights, panel=True):

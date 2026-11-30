@@ -145,6 +145,14 @@ def findings(fights, known=None, extra=None, ranks=None):
         import statistics as _st
         add("castrate", "Casts a minute decide your damage: under 14 casts a minute %d DPS (%d fights, %d%% of them), 14 to 22 %d DPS, 22 or more %d DPS (%d fights). Keep casting the whole fight." % (
             round(_st.median(lo)), len(lo), round(100 * len(lo) / len(cr)), round(_st.median(mid)) if mid else 0, round(_st.median(hi)), len(hi)), len(cr), None, 80)
+    # pulling with a full mana pool: DPS in fights that start under 85% against fights that start full
+    sm = [f for f in fights if f.get("seconds", 0) >= 15 and f.get("damage", 0) > 0 and f.get("mana_start") and f.get("max_mana")]
+    lowm = [f["dps"] for f in sm if f["mana_start"] < 0.85 * f["max_mana"]]
+    fullm = [f["dps"] for f in sm if f["mana_start"] >= 0.95 * f["max_mana"]]
+    if len(lowm) >= 5 and len(fullm) >= 5:
+        import statistics as _st2
+        add("startmana", "You started %d%% of your fights under 85%% mana (%d DPS) against %d DPS when you pulled with a full pool (%d fights). Drink to full before the pull." % (
+            round(100 * len(lowm) / len(sm)), round(_st2.median(lowm)), round(_st2.median(fullm)), len(fullm)), len(sm), None, 70)
     # where he stands among the people he plays with, from the game's own damage meter
     rs = rank_summary(ranks)
     if rs:

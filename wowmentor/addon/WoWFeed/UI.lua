@@ -3264,6 +3264,7 @@ local function buildCombo()
 		idle = UI.idleSeconds(now(), S.lastCastAt, S.combatAt, S.myCasting ~= nil or S.myChannel, moving, truthy(call(UnitAffectingCombat, "player")), lost, truthy(call(UnitIsDeadOrGhost, "player")), DB.idleAt)
 	end
 	if idle then S.idleNow = idle elseif S.idleNow then                -- an episode ended: tell the mentor how long it was
+		if S.idleNow >= 3 then S.fightIdle = (S.fightIdle or 0) + S.idleNow end
 		if S.idleNow >= 3 and (S.idleSent or 0) < 60 then
 			S.idleSent = (S.idleSent or 0) + 1
 			pcall(function() WoWFeedCoach.event("idle_episode", { secs = S.idleNow }) end)
@@ -3668,7 +3669,11 @@ comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 		pcall(function() local k = UI.unitKey(unit); if type(k) ~= "string" then S.myDots[k] = nil end end)     -- the frame will be reused for another enemy
 	end
 	if unit == "player" and (e == "UNIT_SPELLCAST_CHANNEL_STOP" or e == "UNIT_SPELLCAST_FAILED" or e == "UNIT_SPELLCAST_INTERRUPTED") then S.myCasting = nil; S.myChannel = nil end
-	if e == "PLAYER_REGEN_DISABLED" then S.combatAt = now(); S.lastCastAt = nil end
+	if e == "PLAYER_REGEN_DISABLED" then S.combatAt = now(); S.lastCastAt = nil; S.fightCasts, S.fightIdle = 0, 0 end
+	if e == "PLAYER_REGEN_ENABLED" and S.combatAt then                      -- the fight's own numbers, for the line after it
+		S.lastFight = { casts = S.fightCasts or 0, secs = max(1, now() - S.combatAt), idle = (S.fightIdle or 0) + (S.idleNow or 0), at = now() }
+	end
+	if unit == "player" and e == "UNIT_SPELLCAST_SUCCEEDED" and truthy(call(UnitAffectingCombat, "player")) then S.fightCasts = (S.fightCasts or 0) + 1 end
 	if unit == "player" and (e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" or e == "UNIT_SPELLCAST_SUCCEEDED" or e == "UNIT_SPELLCAST_CHANNEL_UPDATE") then
 		S.lastCastAt = now()
 	end

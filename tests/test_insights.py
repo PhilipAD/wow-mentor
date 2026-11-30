@@ -144,6 +144,23 @@ class InsightsTests(unittest.TestCase):
         self.assertEqual(I.parse_top("A B Warlock 3.5 | C* MAGE 4")[1]["me"], True)
         self.assertIsNone(I.rank_summary(rk[:2]), "fewer than 3 fights: no claim")
 
+    def test_start_mana_finding(self):
+        mk = lambda ms, dps, i: {"kind": "pack1", "damage": 500, "seconds": 30, "kills": 1, "cpm": 20, "dps": dps, "start": 100 + i, "spells": [], "targets": [], "deaths": 0, "casts": 5, "mana_start": ms, "max_mana": 1500}
+        fs = [mk(900, 20, i) for i in range(6)] + [mk(1500, 33, 10 + i) for i in range(6)]
+        rows = {r["key"]: r["text"] for r in I.findings(fs)}
+        self.assertIn("started 50% of your fights under 85% mana (20 DPS) against 33 DPS", rows["startmana"])
+
+    def test_scorecard_line(self):
+        from wowmentor.agent import wowui as WU
+        d = {"rank": 3, "of": 5, "share": 18, "dps": 24.0, "secs": 40, "fight_secs": 40, "casts": 8, "idle": 9, "top": "Jack HUNTER 60.0 | Maho Ru WARLOCK 44.0 | Doom* WARLOCK 24.0"}
+        line = WU.rank_line(d)
+        self.assertIn("#3 of 5", line); self.assertIn("casts 12 a minute", line); self.assertIn("idle 9s", line); self.assertIn("Fix: you stood idle 9s", line)
+        d2 = dict(d, idle=1, casts=11)
+        self.assertIn("Fix: 16 casts a minute", WU.rank_line(d2))
+        d3 = dict(d, idle=0, casts=30)
+        self.assertNotIn("Fix:", WU.rank_line(dict(d3, dps=50.0, top="Jack HUNTER 52.0 | Doom* WARLOCK 50.0")))
+        self.assertIn("(you led)", WU.rank_line(dict(d3, dps=70.0, rank=1, top="Doom* WARLOCK 70.0 | Jack HUNTER 52.0")))
+
 
 if __name__ == "__main__":
     unittest.main()
