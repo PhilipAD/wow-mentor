@@ -156,6 +156,12 @@ function D.readDamage()
 			end
 			if rank > 0 then
 				local lf = WoWFeedUI and WoWFeedUI.state and WoWFeedUI.state.lastFight           -- casts and idle time of the fight that just ended
+				pcall(function()                                                              -- for the line the combo window shows between pulls
+					local bn, bd
+					for _, g in ipairs(done.group) do if not g.me and (not bd or (g.dps or 0) > bd) then bn, bd = g.name, g.dps end end
+					WoWFeedUI.state.lastRank = { rank = rank, of = #done.group, dps = done.dps and U.round1(done.dps), best = bd and U.round1(bd), bestName = bn and tostring(bn):match("^(%S+)"),
+						idle = lf and U.now() - (lf.at or 0) <= 40 and floor(lf.idle) or nil, at = U.now() }
+				end)
 				if lf and U.now() - (lf.at or 0) > 40 then lf = nil end
 				pcall(C.event, "meter_rank", { rank = rank, of = #done.group, total = done.total, dps = done.dps and U.round1(done.dps), share = sum > 0 and floor(done.total * 100 / sum + 0.5) or 0,
 					secs = done.duration and floor(done.duration), top = tconcat(top, " | "), casts = lf and lf.casts, fight_secs = lf and floor(lf.secs), idle = lf and floor(lf.idle) })

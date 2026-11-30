@@ -311,5 +311,14 @@ check(txt:find("Buff: Demon Armor", 1, true) and txt:find("Summon your demon", 1
 for i = 1, 30 do W.advance(0.1); W.runDriver(0.1) end
 local P = S.panels["sys-combo"]
 check(P and P.data and P.data.title == "Before you pull" and #S.errors == 0, "reminder panel shows out of combat: " .. table.concat(S.errors, " | "))
+-- between pulls: the drink prompt and where he stood in the last group fight
+S.lastRank = { rank = 3, of = 5, dps = 35.4, best = 57.1, bestName = "Jack", idle = 6, at = GetTime() }
+S.comboDue = 0
+for i = 1, 30 do W.advance(0.1); W.runDriver(0.1) end
+local PP = S.panels["sys-combo"]
+local tx = ""
+for _, c in ipairs(PP.data.children) do tx = tx .. (c.text or "") .. "|" end
+check(tx:find("Drink to full before the pull", 1, true) and tx:find("Last fight: #3 of 5, 35.4 DPS", 1, true) and tx:find("best: Jack 57.1", 1, true) and tx:find("idle 6s", 1, true), "between pulls: " .. tx)
+check(#S.errors == 0, "no errors: " .. table.concat(S.errors, " | "))
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("combo ok\n")

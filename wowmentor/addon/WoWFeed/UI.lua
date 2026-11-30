@@ -1081,7 +1081,8 @@ render.icon = function(P, c, x, w, y)
 		if bd then e.regions[2] = bd end
 		P.hpList[#P.hpList + 1] = e
 		UI.hpApply(e)
-	end
+		P.hpLast = e
+	else P.hpLast = nil end
 	if c.mask then                                             -- a cover over the icon that the game shows while that unit's health is at or under thr
 		local m = nextTex(P, "OVERLAY"); m:SetColorTexture(hex(c.mask.color or "#3a0a0a"))
 		m:SetSize(size, size); m:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y)
@@ -1094,6 +1095,7 @@ render.icon = function(P, c, x, w, y)
 		local fsz = c.size or P.t.size
 		local fs = nextFS(P); setFont(fs, P, fsz); fs:SetTextColor(hex(c.color or P.t.text)); fs:SetPoint("TOPLEFT", P.body, "TOPLEFT", x + size + 6, -y)
 		th = measure(fs, w - size - 6, expand(c.text), fsz)
+		if P.hpLast and c.hp and c.hp.withText then P.hpLast.regions[#P.hpLast.regions + 1] = fs; UI.hpApply(P.hpLast) end
 		if secRow then
 			local okW, tw = pcall(fs.GetStringWidth, fs)
 			secRow:SetSize(min(w, size + 6 + ((okW and tonumber(tw)) or 0)), max(size, th))
@@ -3454,7 +3456,8 @@ local function buildCombo()
 		local fight = mine or S.groupCombatAt ~= nil
 		idle = UI.idleSeconds(now(), S.lastCastAt, S.groupCombatAt or S.combatAt, S.myCasting ~= nil or S.myChannel, moving, fight, lost, truthy(call(UnitIsDeadOrGhost, "player")), DB.idleAt)
 	end
-	if not combo and #rem == 0 and not idle then return nil end
+	local between = (not combo) and S.lastRank and now() - (S.lastRank.at or 0) < 900 and truthy(call(UnitExists, "party1"))
+	if not combo and #rem == 0 and not idle and not between then return nil end
 	local kids = {}
 	local function add(c) kids[#kids + 1] = c end
 	if combo then
@@ -3554,6 +3557,17 @@ local function buildCombo()
 		end
 	else
 		for _, r in ipairs(rem) do add({ type = "icon", spell = SPELL_IDS[r.spell], iconSize = 22, text = r.text }) end
+		if not truthy(call(UnitAffectingCombat, "player")) and not truthy(call(UnitIsDeadOrGhost, "player")) then
+			-- his fights that started under 85% mana did less damage: drink first. Only drawn by the game while mana is under 85%.
+			add({ type = "icon", texture = "INV_Drink_07", iconSize = 22, text = "[c=#4aa3ff]Drink to full before the pull[/c]", hp = { unit = "player", power = true, mode = "below", thr = 0.85, fallback = 0, withText = true } })
+			local lr = S.lastRank
+			if lr and now() - (lr.at or 0) < 900 then
+				local col = (lr.rank == 1) and "#5bd37a" or ((lr.rank <= 2) and "#f5c518" or "#ff5a36")
+				add({ type = "text", size = 11, text = strfmt("[c=%s]Last fight: #%d of %d, %s DPS[/c]%s", col, lr.rank, lr.of, tostring(lr.dps or "?"),
+					(lr.rank > 1 and lr.best) and strfmt("  (best: %s %s)", tostring(lr.bestName or "?"), tostring(lr.best)) or "  (you led)") })
+				if lr.idle and lr.idle >= 3 then add({ type = "text", size = 10, muted = true, text = strfmt("You stood idle %ds in it. Cast from the first pull.", lr.idle) }) end
+			end
+		end
 	end
 	if idle then S.idleNow = idle elseif S.idleNow then                -- an episode ended: tell the mentor how long it was
 		if S.idleNow >= 3 then S.fightIdle = (S.fightIdle or 0) + S.idleNow end
