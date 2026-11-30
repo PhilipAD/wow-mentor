@@ -192,9 +192,10 @@ def dungeon_report(ranks, t0, t1, zone=None):
         txt += " You led the group (next: %s %.0f)." % (top[0][0].split(" ")[0], top[1])
     if cpm is not None:
         txt += " Casts a minute %.0f." % cpm
-    if secs:
+    measured = any(r.get("idle") is not None for r in rows)      # older records carry no idle or cast counts
+    if secs and measured:
         txt += " Idle %ds (%d%% of the fighting)." % (idle, round(100.0 * idle / secs))
-    if secs and idle / float(secs) >= 0.08:
+    if secs and measured and idle / float(secs) >= 0.08:
         txt += " Biggest fix: the idle time."
     elif cpm is not None and cpm < 20:
         txt += " Biggest fix: cast faster, 22 a minute or more."
