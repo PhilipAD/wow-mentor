@@ -156,6 +156,26 @@ KNOWN["Curse of Tongues"] = nil
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
 check(not seq(r):find("Tongues", 1, true), "a spell he does not know is left out")
 check(UI.comboFor({}, "Imp") == nil, "nothing engaged: no combo")
+-- which spell is going on which enemy: while casting, and for a moment after it lands
+do
+	S.myCasting, S.myCastKey, S.lastCast = "Corruption", "mobA", nil
+	local sp, ph = UI.castOn("mobA")
+	check(sp == "Corruption" and ph == "casting", "casting on the enemy it was aimed at")
+	check(UI.castOn("mobB") == nil and UI.castOn(nil) == nil, "no other enemy, and nothing without a key")
+	S.myCasting = nil
+	UI.comboCast("Shadow Bolt", "mobB")
+	sp, ph = UI.castOn("mobB")
+	check(sp == "Shadow Bolt" and ph == "landed", "just landed on mobB")
+	check(UI.castOn("mobA") == nil, "and not on mobA")
+	W.advance(1.5)
+	check(UI.castOn("mobB") == nil, "the mark fades after a moment")
+	UI.comboCast("Demon Armor", nil)
+	check(S.lastCast.spell == "Shadow Bolt", "a cast with no enemy does not move the mark")
+	-- target switched mid-cast: the mark stays on the enemy it was aimed at
+	S.myCasting, S.myCastKey = "Immolate", "mobA"
+	check(select(1, UI.castOn("mobA")) == "Immolate" and UI.castOn("mobB") == nil, "stays on the original enemy after a target switch")
+	S.myCasting, S.myCastKey, S.lastCast = nil, nil, nil
+end
 -- under-used spells come into the row when the fight is right for them
 do
 	local saved = {}

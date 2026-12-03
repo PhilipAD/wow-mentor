@@ -1038,6 +1038,15 @@ render.icon = function(P, c, x, w, y)
 		local tk = nextTex(P, "OVERLAY"); tk:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
 		tk:SetSize(floor(size * 0.6), floor(size * 0.6)); tk:SetPoint("BOTTOMRIGHT", tex, "BOTTOMRIGHT", 4, -4)
 	end
+	if c.over and c.over.spell then                            -- the spell being cast on this one, small, in the corner of its picture
+		local sp = c.over.texture or spellTexture(SPELL_IDS[c.over.spell]) or spellTexture(c.over.spell)
+		if sp then
+			local ob = nextTex(P, "OVERLAY"); ob:SetColorTexture(hex(c.over.color or "#f5c518")); local os = max(12, floor(size * 0.62))
+			ob:SetSize(os + 2, os + 2); ob:SetPoint("BOTTOMRIGHT", tex, "BOTTOMRIGHT", 4, -4)
+			local ot = nextTex(P, "OVERLAY"); ot:SetDrawLayer("OVERLAY", 2); ot:SetTexture(sp); ot:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+			ot:SetSize(os, os); ot:SetPoint("CENTER", ob, "CENTER", 0, 0)
+		end
+	end
 	if c.badge then                                            -- a short mark on the icon itself: seconds left
 		local bf = nextFS(P); pcall(bf.SetFont, bf, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", max(9, floor(size * 0.48)), "OUTLINE")
 		bf:SetWordWrap(false); bf:SetJustifyH("CENTER"); bf:SetJustifyV("MIDDLE"); bf:SetTextColor(hex(c.badgeColor or "#ffffff"))
@@ -3040,8 +3049,19 @@ local DUR = { ["Bane of Agony"] = 24, ["Corruption"] = 18, ["Immolate"] = 15, ["
 local COOLDOWN = { ["Amplify Curse"] = 180, ["Death Coil"] = 120, ["Howl of Terror"] = 40, ["Shadowburn"] = 15, ["Curse of Doom"] = 60 }
 local CURSES = { ["Curse of Weakness"] = true, ["Curse of Tongues"] = true, ["Curse of Recklessness"] = true, ["Curse of the Elements"] = true, ["Curse of Doom"] = true }
 S.myDots, S.myCds = {}, {}
+-- Who is he casting on? casting: the spell in progress and the enemy it was aimed at when it started (he may switch target mid-cast and it
+-- still lands there). landed: the same for 1.2 seconds after it went off, so an instant spell is seen too.
+function UI.castOn(key)
+	if key == nil then return nil end
+	if S.myCasting and S.myCastKey == key then return S.myCasting, "casting" end
+	local lc = S.lastCast
+	if lc and lc.key == key and now() - lc.at < 1.2 then return lc.spell, "landed" end
+	return nil
+end
+local CAST_COLOR = { casting = "#f5c518", landed = "#5fd35f" }
 function UI.comboCast(name, guid, t)                         -- he finished casting `name` (on `guid`, when it is a lasting spell)
 	t = t or now()
+	if guid ~= nil then S.lastCast = { spell = name, key = guid, at = t } end
 	if COOLDOWN[name] then S.myCds[name] = t end
 	if name == "Rain of Fire" then S.rofCastAt = t end
 	if DUR[name] and guid then
@@ -3387,7 +3407,7 @@ function UI.comboFor(threats, pet, me)
 				onParty = (not o.onMe and not o.onPet) and o.onParty or nil, partyOn = (not o.onMe and not o.onPet and not o.onParty) and o.partyOn or nil, casting = o.casting }
 		end
 	end
-	res.main = { unit = t.unit, name = t.name, class = t.class, player = t.player }
+	res.main = { unit = t.unit, name = t.name, class = t.class, player = t.player, guid = t.guid }
 	-- every enemy player in view gets a face he can click to target: engaged ones first, then the ones only watching
 	local function face(o)
 		res.players[#res.players + 1] = { name = o.name, class = o.class, level = o.level, action = o.action, seq = (o ~= t) and o.seq or nil, states = o.states, unit = o.unit, isTarget = o.isTarget, idle = o.idle, onMe = o.onMe,
@@ -3469,6 +3489,9 @@ local function buildCombo()
 			elseif st.state == "cd" then cell.dim = true; cell.tick = true; cell.badge = (st.left >= 60) and (tostring(floor(st.left / 60 + 0.5)) .. "m") or tostring(floor(st.left + 0.5)); cell.badgeColor = "#ff5a36"; cell.tip = name .. ": on cooldown"
 			elseif st.state == "casting" then cell.glow = "#ffffff"; cell.tip = name .. ": casting now"
 			elseif st.state == "next" then cell.glow = "#f5c518"; cell.tip = name .. ": press this next" end
+			-- just cast on the target: green for a moment, so an instant spell is seen going off
+			local lc = S.lastCast
+			if st.state ~= "casting" and lc and lc.spell == name and combo.main and lc.key == combo.main.guid and now() - lc.at < 1.2 then cell.glow = "#5fd35f"; cell.tip = name .. ": just cast on the target" end
 			return cell, st.state
 		end
 		local blink = floor(now() * 2) % 2 == 0                     -- half a second on, half off
@@ -3483,8 +3506,11 @@ local function buildCombo()
 		-- the picture of an enemy: class icon for a player, his own face for anything else; a click targets him
 		local function faceFor(o, size)
 			local cls = o.class and CLASS_NAME[o.class]
-			return { type = "icon", iconSize = size, targets = o.name and { o.name } or nil, tip = o.name,
+			local face = { type = "icon", iconSize = size, targets = o.name and { o.name } or nil, tip = o.name,
 				texture = cls and ("ClassIcon_" .. cls) or ((not o.unit) and "Ability_DualWield" or "INV_Misc_QuestionMark"), portrait = (not cls) and o.unit or nil }
+			local sp, phase = UI.castOn(o.guid)                    -- which spell is going on this one right now
+			if sp then face.over = { spell = sp, color = CAST_COLOR[phase] }; face.glow = CAST_COLOR[phase]; face.tip = (o.name or "") .. ": " .. sp end
+			return face
 		end
 		local cells = {}
 		if combo.main then cells[1] = faceFor(combo.main, 30) end
@@ -3701,9 +3727,14 @@ function UI.boardBuild()
 			row.bg = draw:CreateTexture(nil, "BACKGROUND"); row.bg:SetColorTexture(0, 0, 0, 0); row.bg:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.bg:SetSize(BOARD_W, BOARD_H - 2)
 			row.edge = draw:CreateTexture(nil, "BORDER"); row.edge:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.edge:SetSize(26, 26)
 			row.face = draw:CreateTexture(nil, "ARTWORK"); row.face:SetPoint("TOPLEFT", draw, "TOPLEFT", 1, y - 1); row.face:SetSize(24, 24)
+			-- the spell going on this enemy: a coloured frame round its picture and the spell's own icon in the corner of it
+			row.castEdge = draw:CreateTexture(nil, "BORDER", nil, 3); row.castEdge:SetPoint("TOPLEFT", row.face, "TOPLEFT", -3, 3); row.castEdge:SetSize(30, 30); row.castEdge:SetAlpha(0)
+			row.castBack = draw:CreateTexture(nil, "OVERLAY", nil, 1); row.castBack:SetColorTexture(0, 0, 0, 1); row.castBack:SetSize(16, 16); row.castBack:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", 3, -3); row.castBack:Hide()
+			row.castIcon = draw:CreateTexture(nil, "OVERLAY", nil, 2); row.castIcon:SetSize(14, 14); row.castIcon:SetPoint("CENTER", row.castBack, "CENTER", 0, 0); row.castIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93); row.castIcon:Hide()
 			for k = 1, 4 do
 				local ic = {}
 				ic.tex = draw:CreateTexture(nil, "ARTWORK"); ic.tex:SetSize(22, 22); ic.tex:SetPoint("TOPLEFT", draw, "TOPLEFT", 32 + (k - 1) * 26, y - 2); ic.tex:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+				ic.glow = draw:CreateTexture(nil, "BORDER", nil, 2); ic.glow:SetPoint("TOPLEFT", ic.tex, "TOPLEFT", -2, 2); ic.glow:SetSize(26, 26); ic.glow:SetAlpha(0)
 				ic.tick = draw:CreateTexture(nil, "OVERLAY"); ic.tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready"); ic.tick:SetSize(13, 13); ic.tick:SetPoint("BOTTOMRIGHT", ic.tex, "BOTTOMRIGHT", 4, -4)
 				ic.fs = draw:CreateFontString(nil, "OVERLAY"); pcall(ic.fs.SetFont, ic.fs, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "OUTLINE"); ic.fs:SetPoint("CENTER", ic.tex, "CENTER", 0, 0)
 				row.icons[k] = ic
@@ -4020,9 +4051,22 @@ function UI.boardTick()
 			row.face:SetAlpha(1)
 			row.note:SetText(info.onMe and "[on you]" or (info.casting and "cast" or ""))
 			local st = UI.comboStates(seq, info.guid, info.plate)
+			-- what is being cast on this enemy right now (or was, a moment ago)
+			local csp, cph = UI.castOn(info.guid)
+			if csp then
+				local tx = spellTexture(SPELL_IDS[csp]) or spellTexture(csp)
+				local pulse = (cph == "landed") or (floor(now() * 3) % 2 == 0)
+				row.castEdge:SetColorTexture(hex(CAST_COLOR[cph])); row.castEdge:SetAlpha(pulse and 1 or 0.45)
+				if tx then row.castIcon:SetTexture(tx); row.castIcon:Show(); row.castBack:Show() else row.castIcon:Hide(); row.castBack:Hide() end
+				row.note:SetText(csp .. (cph == "landed" and " done" or "..."))
+			else
+				row.castEdge:SetAlpha(0); row.castIcon:Hide(); row.castBack:Hide()
+			end
 			for k = 1, 4 do
 				local ic, name = row.icons[k], seq[k]
 				local x = name and st[k]
+				ic.glow:SetAlpha(0)
+				if name and csp and name == csp then ic.glow:SetColorTexture(hex(CAST_COLOR[cph])); ic.glow:SetAlpha((cph == "landed" or floor(now() * 3) % 2 == 0) and 1 or 0.45) end
 				ic.tex:SetShown(name ~= nil)
 				if name then
 					ic.tex:SetTexture(spellTexture(SPELL_IDS[name]) or "Interface\\Icons\\INV_Misc_QuestionMark")
@@ -4034,7 +4078,8 @@ function UI.boardTick()
 				else ic.tick:Hide(); ic.fs:SetText("") end
 			end
 		else
-			for k = 1, 4 do local ic = row.icons[k]; ic.tex:Hide(); ic.tick:Hide(); ic.fs:SetText("") end
+			for k = 1, 4 do local ic = row.icons[k]; ic.tex:Hide(); ic.tick:Hide(); ic.fs:SetText(""); ic.glow:SetAlpha(0) end
+			row.castEdge:SetAlpha(0); row.castIcon:Hide(); row.castBack:Hide()
 			for m = 1, 5 do row.tags[m]:SetAlpha(0) end
 		end
 	end
