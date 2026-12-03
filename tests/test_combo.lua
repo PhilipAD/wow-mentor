@@ -25,7 +25,7 @@ check(r.title == "Elite" and seq(r):find("^Amplify Curse>Bane of Agony>Curse of 
 r = UI.comboFor({ mob, { name = "Gnoll Two", guid = "b", onMe = true } }, "Imp")
 check(r.title == "2 enemies" and r.others[1].action == "Fear" and r.others[1].name == "Gnoll Two", "two: Fear on the second")
 r = UI.comboFor({ mob, { name = "B", guid = "b" }, { name = "C", guid = "c", onPet = true } }, "Imp")
-check(r.title == "3 enemies" and r.others[1].action == "Fear" and r.others[2].action == "Corruption" and r.others[2].onPet, "three: one Fear, Corruption on the rest")
+check(r.title == "3 enemies" and r.others[1].action == "Fear" and r.others[2].action == "Bane of Agony" and r.others[2].onPet, "three: one Fear, Bane of Agony first on the rest")
 r = UI.comboFor({ mob, { name = "B", guid = "b" }, { name = "C", guid = "c" }, { name = "D", guid = "d" } }, "Imp")
 check(r.title:find("too many", 1, true), "four: says too many")
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
@@ -121,7 +121,9 @@ AuraUtil = nil
 UI.comboCast("Corruption", "mobB")
 r = UI.comboFor({ mob, { name = "Other", guid = "mobB", unit = "nameplate2", onMe = true } }, "Imp", { level = 28 })
 local bs = r.others[1]
-check(bs.seq[2] == "Corruption" and bs.states[2].state == "up" and bs.states[3].state == "ready", "the other enemy's row shows Corruption ticked without targeting it: " .. bs.states[2].state)
+local ci
+for i, nme in ipairs(bs.seq) do if nme == "Corruption" then ci = i end end
+check(ci and bs.states[ci].state == "up" and bs.states[ci == 1 and 2 or 1].state == "ready", "the other enemy's row shows Corruption ticked without targeting it: " .. tostring(ci and bs.states[ci].state))
 -- casting Immolate on a second enemy does not hide the first enemy's Immolate timer
 S.myDots, S.myCds = {}, {}
 UI.comboCast("Immolate", "mobA")
@@ -149,7 +151,7 @@ check(seq(r) == "Corruption>Bane of Agony>Shadow Bolt" and r.tuned and r.note:fi
 S.combos = {}
 KNOWN.Seduction = 1
 r = UI.comboFor({ mob, { name = "Bandit", guid = "h", humanoid = true }, { name = "Wolf", guid = "w" } }, "Succubus")
-check(r.others[1].action == "Seduction" and r.others[2].action == "Corruption", "Succubus with Seduction: seduce the humanoid")
+check(r.others[1].action == "Seduction" and r.others[2].action == "Bane of Agony", "Succubus with Seduction: seduce the humanoid")
 r = UI.comboFor({ mob, { name = "Wolf", guid = "w" } }, "Succubus")
 check(r.others[1].action ~= "Seduction", "Seduction is never suggested on a beast")
 KNOWN["Curse of Tongues"] = nil
@@ -285,8 +287,8 @@ end
 -- every other enemy has his own small row and a picture; one a party member is hitting says so
 r = UI.comboFor({ mob, { name = "Add", guid = "ad", unit = "nameplate3", onMe = true }, { name = "Tanked", guid = "tk", unit = "party1target", partyOn = "Bob" } }, "Imp", { level = 28 })
 check(r.main and r.main.name == "Gnoll" and #r.others == 2, "main picture and two other rows")
-check(r.others[1].seq[1] == "Fear" and r.others[1].seq[2] == "Corruption" and r.others[1].unit == "nameplate3" and r.others[1].states[1].state == "ready", "the second enemy: Fear then Corruption, no gold frame")
-check(r.others[2].seq[1] == "Corruption" and r.others[2].partyOn == "Bob", "the one a party member is on: DoTs, and it says who is on it")
+check(r.others[1].seq[1] == "Fear" and r.others[1].seq[2] == "Bane of Agony" and r.others[1].unit == "nameplate3" and r.others[1].states[1].state == "ready", "the second enemy: Fear then Corruption, no gold frame")
+check(r.others[2].seq[1] == "Bane of Agony" and r.others[2].partyOn == "Bob", "the one a party member is on: DoTs, and it says who is on it")
 -- the row is sized to how long the fight will last
 S.combos = { ttk = { names = { ["Sickly Deer"] = 6, ["Stone Giant"] = 40 }, default = 15 } }
 local secs, len, from = UI.comboPredict({ name = "Sickly Deer" }, 1, { level = 28 })

@@ -3063,14 +3063,14 @@ local CLASS_NAME = { MAGE = "Mage", PRIEST = "Priest", WARLOCK = "Warlock", SHAM
 -- Curse of Recklessness makes the target immune to Fear, so it is never in a row with Fear; Fear reaches only 20 yards.
 local PVP_COMBO = {
 	MAGE = { { "Bane of Agony", "Corruption", "Curse of Tongues", "Searing Pain", "Fear" }, "Instants first. Bait Counterspell with Searing Pain, then Fear. No Shadow Bolt." },
-	PRIEST = { { "Curse of Tongues", "Corruption", "Bane of Agony", "Fear", "Drain Mana" }, "Dispel strips DoTs, never the curse: reapply. Fear after his Scream." },
-	WARLOCK = { { "Fear", "Curse of Tongues", "Corruption", "Bane of Agony", "Drain Life" }, "Whoever Fears first wins. Tongues slows his Fear." },
-	SHAMAN = { { "Curse of Tongues", "Corruption", "Bane of Agony", "Searing Pain", "Fear" }, "Bait Earth Shock with Searing Pain. Fear only with no Tremor Totem down." },
-	DRUID = { { "Corruption", "Bane of Agony", "Curse of Tongues", "Fear", "Drain Life" }, "DoTs tick through every form. Tongues slows his heals." },
-	HUNTER = { { "Corruption", "Bane of Agony", "Curse of Weakness", "Fear", "Drain Life" }, "Run into him: inside 8 yards he cannot shoot and your Fear reaches." },
-	ROGUE = { { "Will to Survive", "Fear", "Corruption", "Bane of Agony", "Curse of Weakness", "Drain Life" }, "Break the stun, Fear at once. DoTs stop him vanishing." },
-	WARRIOR = { { "Curse of Weakness", "Corruption", "Bane of Agony", "Fear", "Drain Life" }, "Fear after Berserker Rage ends (10 sec). Weakness cuts his hits." },
-	PALADIN = { { "Corruption", "Bane of Agony", "Curse of Tongues", "Fear", "Drain Life" }, "Fear freely: his only interrupt is the stun. DoT again after the bubble." },
+	PRIEST = { { "Curse of Tongues", "Bane of Agony", "Corruption", "Fear", "Drain Mana" }, "Dispel strips DoTs, never the curse: reapply. Fear after his Scream." },
+	WARLOCK = { { "Fear", "Curse of Tongues", "Bane of Agony", "Corruption", "Drain Life" }, "Whoever Fears first wins. Tongues slows his Fear." },
+	SHAMAN = { { "Curse of Tongues", "Bane of Agony", "Corruption", "Searing Pain", "Fear" }, "Bait Earth Shock with Searing Pain. Fear only with no Tremor Totem down." },
+	DRUID = { { "Bane of Agony", "Corruption", "Curse of Tongues", "Fear", "Drain Life" }, "DoTs tick through every form. Tongues slows his heals." },
+	HUNTER = { { "Bane of Agony", "Corruption", "Curse of Weakness", "Fear", "Drain Life" }, "Run into him: inside 8 yards he cannot shoot and your Fear reaches." },
+	ROGUE = { { "Will to Survive", "Fear", "Bane of Agony", "Corruption", "Curse of Weakness", "Drain Life" }, "Break the stun, Fear at once. DoTs stop him vanishing." },
+	WARRIOR = { { "Curse of Weakness", "Bane of Agony", "Corruption", "Fear", "Drain Life" }, "Fear after Berserker Rage ends (10 sec). Weakness cuts his hits." },
+	PALADIN = { { "Bane of Agony", "Corruption", "Curse of Tongues", "Fear", "Drain Life" }, "Fear freely: his only interrupt is the stun. DoT again after the bubble." },
 }
 local function onlyKnown(list)
 	local out = {}
@@ -3284,7 +3284,7 @@ function UI.comboFor(threats, pet, me)
 	local t = threats[1]
 	if not t then                                              -- only an enemy player's pet or totem in view: its owner is close
 		if not pets[1] then return nil end
-		return { title = "Enemy pet in view", seq = onlyKnown({ "Fear", "Corruption", "Bane of Agony" }), note = pets[1].name .. " belongs to an enemy player. Its owner is close: look around.",
+		return { title = "Enemy pet in view", seq = onlyKnown({ "Fear", "Bane of Agony", "Corruption" }), note = pets[1].name .. " belongs to an enemy player. Its owner is close: look around.",
 			others = {}, players = {}, pets = pets }
 	end
 	-- In a group the pack belongs to the tank: only the target and what is on him or his demon decide the row, and the rest is
@@ -3331,12 +3331,12 @@ function UI.comboFor(threats, pet, me)
 	local filler = { "Drain Life", "Shadow Bolt", "Shoot" }
 	if stronger then
 		res.title = "Stronger player: get away"
-		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Bane of Agony" }), "Fear and leave. Do not trade with him."
+		res.seq, res.note = onlyKnown({ "Fear", "Bane of Agony", "Corruption" }), "Fear and leave. Do not trade with him."
 	elseif players >= 2 then
 		res.title = players .. " players"
-		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Bane of Agony", "Drain Life" }), "Fear the nearest, Corruption on each, move toward guards or leave."
+		res.seq, res.note = onlyKnown({ "Fear", "Bane of Agony", "Corruption", "Drain Life" }), "Fear the nearest, Corruption on each, move toward guards or leave."
 	elseif t.player then
-		local c = PVP_COMBO[t.class or ""] or { { "Corruption", "Bane of Agony", "Fear", "Drain Life" }, "DoT, Fear, drain." }
+		local c = PVP_COMBO[t.class or ""] or { { "Bane of Agony", "Corruption", "Fear", "Drain Life" }, "DoT, Fear, drain." }
 		res.title = (quiet and "Player nearby" or "Player") .. (t.class and CLASS_NAME[t.class] and (": " .. CLASS_NAME[t.class]) or "") .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
 		res.seq, res.note, res.tuned = rowFor("pvp:" .. (t.class or "?"), c[1], c[2])
 	elseif n >= 4 then
@@ -3344,7 +3344,7 @@ function UI.comboFor(threats, pet, me)
 		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Rain of Fire", "Drain Life" }), "Fear one, DoT the rest, back away. Leave if it turns."
 	elseif n == 3 then
 		res.title = "3 enemies"
-		res.seq, res.note, res.tuned = rowFor("three", { "Fear", "Corruption", "Bane of Agony", "Rain of Fire" }, "Fear one. Corruption on each. Rain of Fire if they stand together.")
+		res.seq, res.note, res.tuned = rowFor("three", { "Fear", "Bane of Agony", "Corruption", "Rain of Fire" }, "Fear one. Corruption on each. Rain of Fire if they stand together.")
 	elseif n == 2 then
 		res.title = "2 enemies"
 		res.seq, res.note, res.tuned = rowFor("two", { "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }, "DoT this one, " .. cc .. " the other, demon on this one.")
@@ -3436,17 +3436,17 @@ function UI.comboFor(threats, pet, me)
 	end
 	res.wantShard = (not t.player) and me.shards == 0
 	if not t.player and me.shards == 0 and knows("Drain Soul") then res.seq[#res.seq + 1] = "Drain Soul"; res.note = res.note .. " Last hit with Drain Soul: you have no shard." end
-	-- what each other enemy gets: the first one is crowd controlled, the rest get Corruption
+	-- what each other enemy gets: the first one is crowd controlled, the rest get the Bane of Agony first
 	local ccUsed = me.instance and true or false                -- no Fear in a dungeon: a feared mob runs into the next pack
 	for i = 2, #threats do
 		local o = threats[i]
 		local act
 		if not ccUsed and not o.player and (cc ~= "Seduction" or o.humanoid) then act, ccUsed = cc, true
 		elseif not ccUsed and o.player and knows("Fear") then act, ccUsed = "Fear", true
-		else act = knows("Corruption") and "Corruption" or nil end
+		else act = (knows("Bane of Agony") and "Bane of Agony") or (knows("Corruption") and "Corruption") or nil end
 		-- his own small row: the control first, then the DoTs (nothing after Seduction: damage breaks it)
 		local oseq = { act }
-		if act ~= "Seduction" then for _, x in ipairs(onlyKnown({ "Corruption", "Bane of Agony", "Immolate" })) do if x ~= act and #oseq < 4 then oseq[#oseq + 1] = x end end end
+		if act ~= "Seduction" then for _, x in ipairs(onlyKnown({ "Bane of Agony", "Corruption", "Immolate" })) do if x ~= act and #oseq < 4 then oseq[#oseq + 1] = x end end end
 		local ost = UI.comboStates(oseq, o.guid, o.unit)
 		for _, x in ipairs(ost) do if x.state == "next" then x.state = "ready" end end      -- only the main row says what to press next
 		o.action, o.seq, o.states = act, oseq, ost
@@ -4100,7 +4100,7 @@ function UI.boardTick()
 	local top = truthy(call(UnitExists, "party1")) and BOARD_ROWS or 2
 	for _, r in pairs(f.slotOf) do if r > top then top = r end end
 	if top ~= (S.boardMax or 0) then S.boardMax = top; S.comboDue = 0 end
-	local seq = onlyKnown(inst and { "Corruption", "Bane of Agony", "Immolate" } or { "Fear", "Corruption", "Bane of Agony", "Immolate" })
+	local seq = onlyKnown(inst and { "Bane of Agony", "Corruption", "Immolate" } or { "Fear", "Bane of Agony", "Corruption", "Immolate" })
 	for r = 1, BOARD_ROWS do
 		local row, info = f.row[r], rows[r]
 		local show = info ~= nil
