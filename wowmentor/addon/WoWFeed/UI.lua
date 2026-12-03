@@ -3759,36 +3759,138 @@ function UI.boardAssign(slotOf, enemies, canMove, homeOf)
 	return rows
 end
 -- Native click redirection (Midnight 12.0.5+, in this client's own API list): a nameplate's click area can be re-anchored onto any
--- region. A click on that region is then a click on the nameplate, handled by the game itself, so it targets exactly that enemy in
--- combat too. The game lets addons do it out of combat and, in combat, only on the tick a unit is first given the nameplate
--- (CanChangeHitTestPoints). Documented (wiki, Blizzard API docs) but reported unreliable on Forever by another addon author
--- (Blizzard forum, 8 Nov), so this records what the game does and /wfui hit off switches it off.
-S.hitRow = setmetatable({}, { __mode = "k" })
-S.hitDiag = { set = 0, cant = 0, cleared = 0, hoverYes = 0, hoverNo = 0 }
-function UI.hitApply(f)
+-- region, and a click on that region is then a click on the nameplate, handled by the game itself, so it targets exactly that enemy.
+-- Rules the game sets (Blizzard API docs and Blizzard_NamePlateUnitFrame.lua): an addon may change a click area out of combat, on the
+-- tick a plate is first given its unit, and in the same tick as Blizzard's own reset of it; and Blizzard resets every plate's click area
+-- whenever its setup refreshes (any nameplate option or CVar change, a change of "show only name" and so on) without any event.
+-- So the binding is made like this and kept true:
+--   * every hostile plate is bound ONCE to its own plain region (one per nameplate number); a bound plate is never bound to a row slot;
+--   * the region is what moves: it sits exactly on the plate's default click area (the same box Blizzard uses), and over the enemy's row
+--     while that enemy has one. Moving a plain region is allowed in combat, so no allowed tick is needed to follow the rows;
+--   * a post-hook on each plate's UpdateHitTestArea puts the binding back in the very tick Blizzard resets it, and every update tick
+--     checks with GetHitTestPoints that it is still ours;
+--   * a plate recycled for another unit goes back to its default box at once (the region follows the token, not the old enemy).
+S.hitReg, S.hitAt = {}, {}
+S.hitBoundReg = setmetatable({}, { __mode = "k" })
+S.hitHooked = setmetatable({}, { __mode = "k" })
+S.hitState = setmetatable({}, { __mode = "k" })
+S.hitDiag = { bound = 0, rebound = 0, resets = 0, resetRefused = 0, refused = 0, lost = 0, hooks = 0, hoverYes = 0, hoverNo = 0, intactRows = 0, rowsNow = 0 }
+function UI.hitRegion(tok)
+	local reg = S.hitReg[tok]
+	if not reg then
+		reg = CreateFrame("Frame", nil, UIParent)
+		reg:SetSize(1, 1); reg:EnableMouse(false); reg:Show()
+		S.hitReg[tok] = reg
+	end
+	return reg
+end
+-- where region `tok` sits: on row r, or on the plate's own default click area (Blizzard's box: the health bar plus 10 each side and half its height above and below)
+function UI.hitPlace(f, tok, plate, r)
+	local reg = UI.hitRegion(tok)
+	local key = r and ("row" .. r) or ("plate:" .. tostring(plate))
+	if S.hitAt[tok] == key then return reg, true end
+	local ok = pcall(function()
+		reg:ClearAllPoints()
+		if r then
+			local bg = f.row[r].bg
+			reg:SetPoint("TOPLEFT", bg, "TOPLEFT", 0, 0); reg:SetPoint("BOTTOMRIGHT", bg, "BOTTOMRIGHT", 0, 0)
+		else
+			local hb = plate.UnitFrame and plate.UnitFrame.HealthBarsContainer and plate.UnitFrame.HealthBarsContainer.healthBar
+			if hb then
+				local h = hb:GetHeight()
+				h = (type(h) == "number" and not (issecretvalue and issecretvalue(h))) and h or 12
+				reg:SetPoint("TOPLEFT", hb, "TOPLEFT", -10, h / 2); reg:SetPoint("BOTTOMRIGHT", hb, "BOTTOMRIGHT", 10, -h / 2)
+			else
+				reg:SetAllPoints(plate)
+			end
+		end
+	end)
+	if ok then S.hitAt[tok] = key end
+	return reg, ok
+end
+function UI.hitBind(plate, reg)
+	local okc, can = pcall(plate.CanChangeHitTestPoints, plate)
+	if not (okc and can) then return false end
+	local ok, err = pcall(plate.SetAllHitTestPoints, plate, reg)
+	if not ok then S.hitDiag.err = "set: " .. tostring(err):sub(1, 90); return false end
+	S.hitBoundReg[plate] = reg
+	return true
+end
+-- is `reg` still this plate's click area? (Blizzard may have reset it)
+function UI.hitIntact(plate, reg)
+	local ok, pts = pcall(plate.GetHitTestPoints, plate)
+	if not ok or type(pts) ~= "table" then return S.hitBoundReg[plate] == reg end       -- unreadable: trust the record
+	local p = pts[1]
+	return type(p) == "table" and p.relativeTo == reg
+end
+-- Blizzard has just reset this plate's click area: put ours back, in the same tick (the one moment the game allows it in combat)
+function UI.hitRebind(plate)
 	if DB.noHit then return end
+	local reg = S.hitBoundReg[plate]
+	if not reg then return end
 	local D = S.hitDiag
+	D.resets = D.resets + 1
+	local okc, can = pcall(plate.CanChangeHitTestPoints, plate)
+	if okc and can and pcall(plate.SetAllHitTestPoints, plate, reg) then D.rebound = D.rebound + 1
+	else D.resetRefused = D.resetRefused + 1 end
+end
+function UI.hitHook(plate)
+	if S.hitHooked[plate] ~= nil then return end
+	local uf = plate.UnitFrame
+	if uf and type(uf.UpdateHitTestArea) == "function" and hooksecurefunc then
+		local ok = pcall(hooksecurefunc, uf, "UpdateHitTestArea", function() UI.hitRebind(plate) end)
+		S.hitHooked[plate] = ok and true or false
+		if ok then S.hitDiag.hooks = S.hitDiag.hooks + 1 end
+	else
+		S.hitHooked[plate] = false
+	end
+end
+function UI.hitApply(f)
+	local D = S.hitDiag
+	if DB.noHit then                                                 -- switched off: nothing new is bound, and a plate already bound goes back to its own default box
+		for tok = 1, 40 do
+			local plate
+			pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit("nameplate" .. tok) end)
+			if plate ~= nil and S.hitBoundReg[plate] then UI.hitPlace(f, tok, plate, nil) end
+		end
+		return
+	end
+	local intact = {}                                                -- row -> true while that row's plate is bound to our region
 	for tok = 1, 40 do
+		local unit = "nameplate" .. tok
 		local r = f.slotOf[tok]
 		local plate
-		pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit("nameplate" .. tok) end)
+		pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit) end)
 		if plate ~= nil and not (issecretvalue and issecretvalue(plate)) then
-			if D.api == nil then D.api = (plate.SetAllHitTestPoints ~= nil and plate.CanChangeHitTestPoints ~= nil) end
+			if D.api == nil then D.api = (plate.SetAllHitTestPoints ~= nil and plate.CanChangeHitTestPoints ~= nil and plate.GetHitTestPoints ~= nil) end
 			if D.api then
-				local okc, can = pcall(plate.CanChangeHitTestPoints, plate)
-				if okc and can then
-					if r and S.hitRow[plate] ~= r then
-						local ok, err = pcall(plate.SetAllHitTestPoints, plate, f.row[r].bg)
-						if ok then S.hitRow[plate] = r; D.set = D.set + 1 else D.err = "set: " .. tostring(err):sub(1, 90) end
-					elseif not r and S.hitRow[plate] then
-						local ok = pcall(plate.ClearAllHitTestPoints, plate)
-						if ok then S.hitRow[plate] = nil; D.cleared = D.cleared + 1 end
+				UI.hitHook(plate)
+				local friend = truthy(call(UnitExists, unit)) and tri(call(UnitIsFriend, "player", unit)) == true
+				-- hostile plates, plates with a row, and plates already bound (a recycled one keeps following its token)
+				if (not friend) or r or S.hitBoundReg[plate] then
+					local reg, placed = UI.hitPlace(f, tok, plate, r)
+					if placed then
+						if UI.hitIntact(plate, reg) then
+							if r then intact[r] = true end
+							S.hitState[plate] = "ok"
+						else
+							local had = S.hitBoundReg[plate] ~= nil
+							if UI.hitBind(plate, reg) then
+								D.bound = D.bound + 1; if had then D.lost = D.lost + 1 end
+								S.hitState[plate] = "ok"
+								if r then intact[r] = true end
+							elseif S.hitState[plate] ~= "refused" then
+								S.hitState[plate] = "refused"; D.refused = D.refused + 1          -- counted once per spell of being refused, not per tick
+							end
+						end
 					end
-				elseif okc and r and S.hitRow[plate] ~= r then D.cant = D.cant + 1
-				elseif not okc then D.err = "can: " .. tostring(can):sub(1, 90) end
+				end
 			end
 		end
 	end
+	D.rowsNow, D.intactRows = 0, 0
+	for r = 1, BOARD_ROWS do if f.row[r].hpUnit then D.rowsNow = D.rowsNow + 1; if intact[r] then D.intactRows = D.intactRows + 1 end end end
+	S.hitIntactRow = intact
 	-- where the pointer is, and whether the game calls that enemy the mouseover (proof that the redirect works)
 	local over
 	for r = 1, BOARD_ROWS do
@@ -3798,7 +3900,9 @@ function UI.hitApply(f)
 	S.hitHover = over
 	if over then
 		local ex = tri(call(UnitExists, "mouseover"))
-		if ex == true then D.hoverYes = D.hoverYes + 1 elseif ex == false then D.hoverNo = D.hoverNo + 1 end
+		if intact[over] then                                         -- only a bound row says anything about the redirect
+			if ex == true then D.hoverYes = D.hoverYes + 1 elseif ex == false then D.hoverNo = D.hoverNo + 1 end
+		end
 		f.row[over].hl:SetAlpha(1)
 	end
 	for r = 1, BOARD_ROWS do if r ~= over then f.row[r].hl:SetAlpha(0) end end
@@ -3948,7 +4052,8 @@ function UI.boardTick()
 		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
 	do
 		local D = S.hitDiag
-		S.boardDiag = S.boardDiag .. (" | hit-test api %s, set %d, refused %d, cleared %d, pointer on a row: mouseover yes %d no %d%s"):format(D.api == nil and "untested" or (D.api and "yes" or "NO"), D.set, D.cant, D.cleared, D.hoverYes, D.hoverNo, D.err and (", " .. D.err) or "")
+		S.boardDiag = S.boardDiag .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
+			D.api == nil and "untested" or (D.api and "yes" or "NO"), D.bound, D.intactRows, D.rowsNow, D.lost, D.resets, D.rebound, D.resetRefused, D.refused, D.hooks, D.hoverYes, D.hoverNo, D.err and (", " .. D.err) or "")
 	end
 	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
 	if n > 0 and now() - (S.boardSendAt or -100) > 20 and (S.boardSent or 0) < 150 then
@@ -3981,7 +4086,7 @@ for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_R
 	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
 comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 	if e == "PLAYER_REGEN_ENABLED" then pcall(UI.radarRange) end
-	if e == "NAME_PLATE_UNIT_ADDED" and S.board then pcall(UI.boardTick) end
+	if (e == "NAME_PLATE_UNIT_ADDED" or e == "NAME_PLATE_UNIT_REMOVED") and S.board then pcall(UI.boardTick) end
 	if e == "PLAYER_TARGET_CHANGED" and S.hitHover then
 		S.boardClicks = (S.boardClicks or 0) + 1
 		S.boardClickRow, S.boardClickAt, S.boardWasRow = S.hitHover, now(), S.boardTargetRow
@@ -4426,7 +4531,8 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "hit" then
 		DB.noHit = (arg:lower() == "off") and true or nil
 		local D = S.hitDiag
-		say(("nameplate click redirect %s: api %s, set %d, refused %d, cleared %d, pointer-on-row mouseover yes %d no %d%s"):format(DB.noHit and "off" or "on", D.api == nil and "untested" or (D.api and "yes" or "NO"), D.set, D.cant, D.cleared, D.hoverYes, D.hoverNo, D.err and (" (" .. D.err .. ")") or ""))
+		say(("nameplate click redirect %s: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets %d (put back %d), refused %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(DB.noHit and "off" or "on", D.api == nil and "untested" or (D.api and "yes" or "NO"),
+			D.bound, D.intactRows, D.rowsNow, D.lost, D.resets, D.rebound, D.refused, D.hooks, D.hoverYes, D.hoverNo, D.err and (" (" .. D.err .. ")") or ""))
 	elseif cmd == "unstack" then say(UI.unstackAll() .. " stacked window group(s) separated")
 	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
