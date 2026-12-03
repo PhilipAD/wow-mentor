@@ -2569,30 +2569,59 @@ do
 		if S.gearSeenDirty then pcall(UI.gearMergeSeen); pcall(UI.refreshBuiltin) end
 	end)
 end
+-- Cache key for an exact auction link: the link without its unique ID (the 9th field, which differs per auction while the item and its
+-- random suffix stay the same), so the same "of the Channeler" staff is rated once however many copies are listed.
+function UI.gearKey(link)
+	local body = link:match("item:[^|]+") or link
+	local parts, n = {}, 0
+	for f in (body .. ":"):gmatch("([^:]*):") do n = n + 1; parts[n] = f end
+	if n >= 9 then parts[9] = ""; return tconcat(parts, ":") end
+	return body
+end
+-- Work is spent by time, not by count: about 7 ms of each frame, so a fast stretch costs nothing and a slow one never freezes the game.
+-- Without a clock (tests) it falls back to n auctions per call.
+UI.VARIANT_BUDGET_MS, UI.VARIANT_MAX = 7, 6000
 function UI.gearVariantStep(n)
 	local G = S.gear
 	local FLB = rawget(_G, "ForeverLevelingBiS_API")
 	local AH = C_AuctionHouse
 	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
 	if not (FLB and AH and AH.GetReplicateItemInfo and AH.GetReplicateItemLink and instant) then G.state, G.doneAt = "done", now(); return end
-	for _ = 1, n do
+	local clockMs = rawget(_G, "debugprofilestop")
+	local T = G.timing
+	if not T then
+		T = { rows = 0, keys = 0, rated = 0, cached = 0, filtered = 0, frames = 0, ratedMs = 0, t0 = now() }
+		G.timing = T
+		G.priceCap = max((plainNum(call(GetMoney)) or 0) * 10, 50000)            -- a price he will not pay for a long time is not rated at all
+	end
+	T.frames = T.frames + 1
+	local started = clockMs and clockMs()
+	local done = 0
+	local maxN = clockMs and UI.VARIANT_MAX or n
+	while done < maxN do
+		if started and (done % 32 == 0) and clockMs() - started > UI.VARIANT_BUDGET_MS then break end
+		done = done + 1
 		if G.repI >= G.repN then
 			-- merge: one entry per exact link, at its cheapest buyout
-			for link, v in pairs(G.byLink) do if v then
+			for key, v in pairs(G.byLink) do if v then
 				G.rated = G.rated + 1
 				G.variants = (G.variants or 0) + 1
 				local list = G.cands[v.slot]; if not list then list = {}; G.cands[v.slot] = list end
-				list[#list + 1] = { id = v.id, link = link, gain = v.gain, price = v.price }
+				list[#list + 1] = { id = v.id, link = v.link, gain = v.gain, price = v.price }
 				local cur = G.best[v.slot]
-				if not cur or v.gain > cur.gain then G.best[v.slot] = { id = v.id, link = link, gain = v.gain, price = v.price } end
+				if not cur or v.gain > cur.gain then G.best[v.slot] = { id = v.id, link = v.link, gain = v.gain, price = v.price } end
 			end end
 			G.byLink = nil
+			T.secs = now() - T.t0
 			G.state, G.doneAt = "done", now()
 			pcall(UI.gearMergeSeen)
+			pcall(function() WoWFeedCoach.event("ah_gear_timing", { rows = T.rows, keys = T.keys, rated = T.rated, cached = T.cached, filtered = T.filtered,
+				frames = T.frames, secs = floor(T.secs * 100 + 0.5) / 100, rate_ms = floor(T.ratedMs * 10 + 0.5) / 10 }) end)
 			return
 		end
 		local i = G.repI
 		G.repI = i + 1
+		T.rows = T.rows + 1
 		local okL, link = pcall(AH.GetReplicateItemLink, i)
 		link = okL and plainStr(link) or nil
 		if link then
@@ -2600,18 +2629,33 @@ function UI.gearVariantStep(n)
 			local buyout, count, id = plainNum(r[11]), plainNum(r[4]) or 1, plainNum(r[18])
 			local usable = r[6]                                    -- the auction house's own "you can use this" (class, proficiency, level)
 			if issecretvalue and issecretvalue(usable) then usable = nil end
-			if r[1] and id and buyout and buyout > 0 and usable ~= false and UI.gearLevelOk(link) then
-				local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
-				local slot = ok and GEAR_SLOT[equipLoc or ""]
-				if slot and (classID == 4 or classID == 2) then
-					local unit = buyout / max(1, count)
-					local seen = G.byLink[link]
+			if r[1] and id and buyout and buyout > 0 and usable ~= false then
+				local unit = buyout / max(1, count)
+				if unit > G.priceCap then T.filtered = T.filtered + 1
+				else
+					local key = UI.gearKey(link)
+					local seen = G.byLink[key]
 					if seen then
+						T.cached = T.cached + 1
 						if unit < seen.price then seen.price = unit end
 					elseif seen == nil then
-						local okg, gain = pcall(FLB.GetGain, link)
-						gain = okg and plainNum(gain) or nil
-						if gain and gain > 0 then G.byLink[link] = { id = id, slot = slot, gain = gain, price = unit } else G.byLink[link] = false end
+						if UI.gearLevelOk(link) then
+							local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
+							local slot = ok and GEAR_SLOT[equipLoc or ""]
+							if slot and (classID == 4 or classID == 2) then
+								T.keys = T.keys + 1
+								local t1 = clockMs and clockMs()
+								local okg, gain = pcall(FLB.GetGain, link)
+								if t1 then T.ratedMs = T.ratedMs + (clockMs() - t1) end
+								T.rated = T.rated + 1
+								gain = okg and plainNum(gain) or nil
+								if gain and gain > 0 then G.byLink[key] = { id = id, slot = slot, gain = gain, price = unit, link = link } else G.byLink[key] = false end
+							else
+								G.byLink[key] = false
+							end
+						else
+							G.byLink[key] = false
+						end
 					end
 				end
 			end
@@ -2788,6 +2832,10 @@ local function buildAhGear()
 			add({ type = "text", size = 11, text = strfmt("[c=#5bd37a]Buy list: %d item%s for %s[/c] (%d%% of your gold).", buyN, buyN == 1 and "" or "s", coin(buyCost), floor(buyCost / max(money, 1) * 100 + 0.5)) })
 		else
 			add({ type = "text", size = 11, muted = true, text = "Nothing here is worth buying right now." })
+		end
+		local T = G.timing
+		if T and T.secs then
+			add({ type = "text", size = 10, muted = true, text = strfmt("Random-stat scan: %d auctions in %.1f s (%d distinct items rated, %d repeats skipped, %d too dear to bother).", T.rows, T.secs, T.rated, T.cached, T.filtered) })
 		end
 		local okT, clock = pcall(function() return date("%H:%M") end)
 		add({ type = "text", size = 10, muted = true, text = strfmt("Updated %s. It rates again by itself after a new scan, new prices, or when your gear, gold or spec changes.", okT and clock or "now") })

@@ -1,5 +1,6 @@
 -- Gear upgrades at the auction house: rates the Crafter's Journal scan with Forever Leveling BiS, best per slot, shown only at the AH.
 package.path = "tests/?.lua;" .. package.path
+debugprofilestop = function() return os.clock() * 1000 end
 local W = require("wowstub")
 W.install()
 dofile("wowmentor/addon/WoWFeed/JSON.lua")
@@ -103,6 +104,23 @@ do
 		if link:find("of the Channeler", 1, true) then return 27.4 end
 		if link:find("of the Boar", 1, true) then return -3 end
 		return oldGain(link)
+	end
+	-- the same staff listed three times with different unique IDs is rated once; one priced far beyond his gold is not rated at all
+	do
+		local calls = 0
+		local g = ForeverLevelingBiS_API.GetGain
+		ForeverLevelingBiS_API.GetGain = function(link) calls = calls + 1; return g(link) end
+		rep[#rep + 1] = { link = "|cff1eff00|Hitem:7:::::::1111:30:::1:1:99:|h[Acrobatic Staff of the Channeler]|h|r", id = 7, buyout = 800, count = 1 }
+		rep[#rep + 1] = { link = "|cff1eff00|Hitem:7:::::::2222:30:::1:1:99:|h[Acrobatic Staff of the Channeler]|h|r", id = 7, buyout = 650, count = 1 }
+		rep[#rep + 1] = { link = "|cff1eff00|Hitem:7::::::::30:::1:1:77:|h[Acrobatic Staff of the Owl]|h|r", id = 7, buyout = 99999999, count = 1 }
+		W.fire("AUCTION_HOUSE_SHOW")
+		UI.gearInvalidate("test")
+		for i = 1, 80 do W.advance(0.1); W.runDriver(0.1); W.runTickers() end
+		local Tm = S.gear.timing
+		check(Tm and Tm.rows == #rep and Tm.cached >= 3 and Tm.filtered == 1, "timing: repeats skipped and the far-too-dear row left out: " .. tostring(Tm and (Tm.cached .. "/" .. Tm.filtered)))
+		check(S.gear.best.Weapon and S.gear.best.Weapon.price == 650, "the cheapest copy wins across unique IDs: " .. tostring(S.gear.best.Weapon and S.gear.best.Weapon.price))
+		ForeverLevelingBiS_API.GetGain = g
+		for i = #rep, #rep - 2, -1 do rep[i] = nil end
 	end
 	W.fire("AUCTION_HOUSE_SHOW")
 	UI.gearInvalidate("test")
