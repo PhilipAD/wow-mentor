@@ -3986,6 +3986,51 @@ function UI.hitApply(f)
 	end
 	for r = 1, BOARD_ROWS do if r ~= over then f.row[r].hl:SetAlpha(0) end end
 end
+
+-- A left click on a row (redirect mode) is followed for half a second: did the target land on that row's enemy? If it never does
+-- (4 tries, none landed, the game never called the enemy the mouseover) the rows go back to the name buttons, between fights.
+do
+	local rf = CreateFrame("Frame")
+	pcall(rf.RegisterEvent, rf, "GLOBAL_MOUSE_DOWN")
+	rf:SetScript("OnEvent", function(_, e, button)
+		if button ~= "LeftButton" or not S.board then return end
+		local r = S.hitHover
+		if not r then return end
+		local foci = {}
+		pcall(function()
+			local list = GetMouseFoci and GetMouseFoci() or { GetMouseFocus and GetMouseFocus() }
+			for _, fr in ipairs(list or {}) do
+				local okn, nm = pcall(fr.GetName, fr)
+				foci[#foci + 1] = (okn and plainStr(nm)) or "unnamed"
+			end
+		end)
+		S.rowTry = { row = r, at = now(), foci = table.concat(foci, ","), mode = DB.rowMode or "redirect" }
+		C_Timer.After(0.5, function()
+			local t = S.rowTry
+			if not t then return end
+			local landed = S.boardTargetRow
+			t.landed = landed
+			S.rowTries = S.rowTries or { n = 0, hit = 0 }
+			if t.mode == "redirect" then
+				S.rowTries.n = S.rowTries.n + 1
+				if landed == t.row then S.rowTries.hit = S.rowTries.hit + 1 end
+				local D = S.hitDiag
+				if S.rowTries.n >= 4 and S.rowTries.hit == 0 and (D.hoverYes or 0) == 0 then
+					DB.rowMode = "buttons"; S.rowTries = nil
+					pcall(UI.mentorSay, "Clicking a row did not reach its enemy (4 tries). The rows use their name buttons again. /wfui rows redirect to try again.")
+				end
+			end
+			S.boardLast = ("%s | click on row %d (mode %s, mouse on: %s) landed on row %s"):format(S.boardLast or "", t.row, t.mode, t.foci ~= "" and t.foci or "?", tostring(landed or "none"))
+			S.boardSendAt = 0
+		end)
+	end)
+end
+function UI.rowsMode(arg)
+	arg = (arg or ""):lower()
+	if arg == "buttons" or arg == "redirect" then DB.rowMode = arg; S.rowTries = nil end
+	pcall(function() if S.board then for r = 1, BOARD_ROWS do S.board.btn[r].wfWant = nil end end end)       -- applied again at the next calm moment
+	UI.mentorSay("enemy rows: " .. (DB.rowMode or "redirect") .. (((DB.rowMode or "redirect") == "redirect") and " (a click goes to the enemy's own nameplate: exact, also with two of the same name)" or " (a click targets the enemy by name)") .. ". Applies between fights.")
+end
 function UI.boardTick()
 	local f = S.board or UI.boardBuild()
 	if not f then return end
@@ -4020,8 +4065,11 @@ function UI.boardTick()
 			-- A row acts only when it can do the job: exact, by name, where the game shows the name (open world). Where it cannot
 			-- (dungeons hide enemy names and the game ignores clicks aimed at a nameplate or a mouseover) the row does nothing
 			-- instead of stepping to some other enemy. Exact picks there come from the strip beside the window.
-			if b.wfAimName ~= nm then
-				b.wfAimName = nm
+			local want = (DB.rowMode == "buttons") and nm or nil          -- default: no button at all, the click goes to the enemy's own nameplate (exact)
+			if b.wfWant ~= (want or false) then
+				b.wfWant = want or false
+				b.wfAimName = want
+				nm = want
 				if nm then
 					pcall(b.SetAttribute, b, "type1", "macro"); pcall(b.SetAttribute, b, "macrotext1", "/targetexact " .. nm)
 					pcall(b.SetAttribute, b, "type2", nil)
@@ -4180,7 +4228,7 @@ for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_R
 comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 	if e == "PLAYER_REGEN_ENABLED" then pcall(UI.radarRange) end
 	if (e == "NAME_PLATE_UNIT_ADDED" or e == "NAME_PLATE_UNIT_REMOVED") and S.board then pcall(UI.boardTick) end
-	if e == "PLAYER_TARGET_CHANGED" and S.hitHover then
+	if e == "PLAYER_TARGET_CHANGED" and S.hitHover and not (S.rowTry and now() - S.rowTry.at < 0.6) then
 		S.boardClicks = (S.boardClicks or 0) + 1
 		S.boardClickRow, S.boardClickAt, S.boardWasRow = S.hitHover, now(), S.boardTargetRow
 		S.boardLast = ("native hit-test: pointer on row %d when the target changed, mouseover unit %s"):format(S.hitHover, truthy(call(UnitExists, "mouseover")) and "yes" or "no")
@@ -4610,6 +4658,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "hp" then
 		local d = S.hpDiag
 		say(("health reactions: curves made %d, applied %d times, failed %d%s"):format(d.made, d.applied, d.failed, d.err and (", last problem: " .. d.err) or ", no problems"))
+	elseif cmd == "rows" then UI.rowsMode(arg)
 	elseif cmd == "dungeonaddons" then
 		local ok = UI.dungeonAddons(true)
 		say(ok and "Forever Dungeon Routes: position in dungeons and the fading route line are on." or "Forever Dungeon Routes is not loaded (restart the game once after installing it).")
