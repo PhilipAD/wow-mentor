@@ -2615,6 +2615,7 @@ function UI.gearVariantStep(n)
 			T.secs = now() - T.t0
 			G.state, G.doneAt = "done", now()
 			pcall(UI.gearMergeSeen)
+			pcall(UI.gearSnapshot)
 			pcall(function() WoWFeedCoach.event("ah_gear_timing", { rows = T.rows, keys = T.keys, rated = T.rated, cached = T.cached, filtered = T.filtered,
 				frames = T.frames, secs = floor(T.secs * 100 + 0.5) / 100, rate_ms = floor(T.ratedMs * 10 + 0.5) / 10 }) end)
 			return
@@ -2685,6 +2686,7 @@ function UI.gearScanStep(n)
 			if nrep > 0 then G.state, G.repI, G.repN, G.byLink = "variants", 0, nrep, {}; return end
 			G.state, G.doneAt = "done", now()
 			pcall(UI.gearMergeSeen)
+			pcall(UI.gearSnapshot)
 			return
 		end
 		local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
@@ -2708,7 +2710,43 @@ function UI.gearScanStep(n)
 end
 -- Something the ratings depend on changed (gear worn, spec or weights, a new scan, new prices): rate again, shortly, once.
 function UI.gearInvalidate(why)
+	-- Re-rating on every change of gear, gold or prices made the panel jump while he was reading it. The rating is made when he opens the
+	-- auction house and when a new scan arrives (at most every 90 s); anything else only marks it stale: /wfui gear rate to refresh.
+	local G = S.gear
+	if why ~= "scan" and why ~= "open" and why ~= "manual" then S.gearStale = why; return end
+	if why == "scan" and G and G.doneAt and now() - G.doneAt < 90 then return end
 	S.gearDirtyAt, S.gearWhy = now(), why
+end
+-- every finished rating is kept (the best and two alternatives per slot), also across /reload, so he can read the previous one later
+function UI.gearSnapshot()
+	local G = S.gear
+	if not (G and G.state == "done") then return end
+	local snap = { at = (rawget(_G, "time") and time() or 0), money = plainNum(call(GetMoney)) or 0, slots = {} }
+	for slot, b in pairs(G.best or {}) do
+		local e = { best = { id = b.id, link = b.link, gain = b.gain, price = b.price }, alts = {} }
+		local list = {}
+		for _, c in ipairs((G.cands and G.cands[slot]) or {}) do if (c.link or c.id) ~= (b.link or b.id) then list[#list + 1] = c end end
+		table.sort(list, function(a, c) if a.gain ~= c.gain then return a.gain > c.gain end return a.price < c.price end)
+		for i = 1, min(3, #list) do e.alts[i] = { id = list[i].id, link = list[i].link, gain = list[i].gain, price = list[i].price } end
+		snap.slots[slot] = e
+	end
+	local T = G.timing
+	if T and T.secs then snap.scan = { rows = T.rows, secs = T.secs, rated = T.rated, cached = T.cached, filtered = T.filtered } end
+	DB.gearHist = DB.gearHist or {}
+	table.insert(DB.gearHist, 1, snap)
+	while #DB.gearHist > 6 do table.remove(DB.gearHist) end
+	S.gearView, S.gearStale = nil, nil
+end
+function UI.gearView(arg)
+	arg = (arg or ""):lower()
+	local h = DB.gearHist or {}
+	if arg == "rate" then S.gearForce = true; UI.gearInvalidate("manual"); UI.mentorSay("rating the auction house again"); return end
+	if arg == "latest" then S.gearView = nil
+	elseif arg == "previous" or arg == "old" or arg == "history" then S.gearView = (#h >= 2) and 2 or nil
+	elseif S.gearView then S.gearView = nil
+	else S.gearView = (#h >= 2) and 2 or nil end
+	UI.mentorSay(S.gearView and ("auction gear: showing the previous rating (" .. #h .. " kept). /wfui gear latest to go back.") or ("auction gear: showing the latest rating." .. (#h >= 2 and " /wfui gear previous for the one before." or "")))
+	pcall(UI.refreshBuiltin)
 end
 local function newestScanTime()
 	local cj, newest = rawget(_G, "CraftersJournalDB"), 0
@@ -2738,7 +2776,7 @@ local function livePrice(id, fallback)
 	return fallback
 end
 function UI.gearWindow(open)
-	if open then pcall(UI.gearScanStart) end
+	if open then S.gearForce = true; S.gearView = nil; pcall(UI.gearScanStart) end
 	pcall(UI.refreshBuiltin)
 end
 -- The verdict for one upgrade, from two numbers: the gain (Forever Leveling BiS, percent) and the price as a share of his gold.
@@ -2777,17 +2815,37 @@ local function itemLabel(id, link)
 end
 local function buildAhGear()
 	if not (S.winOpen and S.winOpen.auction) then return nil end
-	local G = S.gear
+	local live = S.gear
+	local G, state = live, live.state
+	local hist = DB.gearHist or {}
 	local kids = {}
 	local function add(c) kids[#kids + 1] = c end
+	-- what is on screen: the live rating when it is finished; an earlier one when he asked for it, or while the new one is still being made
+	local showSnap, note
+	local busy = (state == "scanning" or state == "variants" or state == "idle")
+	if S.gearView and hist[S.gearView] then showSnap = hist[S.gearView]
+	elseif busy and hist[1] then showSnap = hist[1]; note = "Re-rating in the background; this is the last rating." end
+	if showSnap then
+		local best, cands = {}, {}
+		for slot, e in pairs(showSnap.slots or {}) do best[slot] = e.best; cands[slot] = e.alts end
+		G = { best = best, cands = cands, needNames = false, variants = 0, browsed = 0 }
+		state = "done"
+		local ago = (rawget(_G, "time") and showSnap.at and showSnap.at > 0) and floor((time() - showSnap.at) / 60) or nil
+		add({ type = "text", size = 10, muted = true, text = (S.gearView and "Earlier rating" or "Last rating") .. (ago and strfmt(" from %d min ago", ago) or "") .. (note and (". " .. note) or ". /wfui gear latest for the newest.") })
+	elseif state == "done" and #hist >= 2 then
+		add({ type = "text", size = 10, muted = true, text = "/wfui gear previous shows the rating before this one." })
+	end
+	if state == "done" and S.gearStale and not showSnap then
+		add({ type = "text", size = 10, muted = true, text = "Gear, gold or prices changed since this rating. /wfui gear rate to refresh it." })
+	end
 	G.needNames = false
-	if G.state == "noflb" then
+	if state == "noflb" then
 		add({ type = "text", text = "Forever Leveling BiS is not loaded, so items cannot be rated.", muted = true })
-	elseif G.state == "noscan" then
+	elseif state == "noscan" then
 		add({ type = "text", text = "No auction scan yet. Type /cj scan and keep this window open." })
-	elseif G.state == "scanning" then
+	elseif state == "scanning" then
 		add({ type = "text", text = strfmt("Rating the scan: %d of %d items...", min(G.i, G.total), G.total), muted = true })
-	elseif G.state == "variants" then
+	elseif state == "variants" then
 		add({ type = "text", text = strfmt("Rating random-stat items: %d of %d auctions...", min(G.repI or 0, G.repN or 0), G.repN or 0), muted = true })
 	else
 		local money = plainNum(call(GetMoney)) or 0
@@ -2833,7 +2891,7 @@ local function buildAhGear()
 		else
 			add({ type = "text", size = 11, muted = true, text = "Nothing here is worth buying right now." })
 		end
-		local T = G.timing
+		local T = (not showSnap) and G.timing or (showSnap and showSnap.scan)
 		if T and T.secs then
 			add({ type = "text", size = 10, muted = true, text = strfmt("Random-stat scan: %d auctions in %.1f s (%d distinct items rated, %d repeats skipped, %d too dear to bother).", T.rows, T.secs, T.rated, T.cached, T.filtered) })
 		end
@@ -2843,6 +2901,7 @@ local function buildAhGear()
 			(((G.variants or 0) + (G.browsed or 0)) > 0 and strfmt("Random-stat items (of the Owl and so on): %d rated from this visit's scan, %d from what you browsed.", G.variants or 0, G.browsed or 0)
 				or "Random-stat items (of the Owl and so on) are rated from exact auctions: run the Crafter's Journal scan this visit, or search or browse for an item, and they join this list.") })
 	end
+	live.needNames = G.needNames
 	return { id = "sys-ahgear", title = "Gear upgrades at the auction house", anchor = "TOP", x = 400, y = -110, w = 320, fontSize = 11, bgAlpha = 0.7, accent = "#5bd37a", pin = true,
 		visibility = { window = "auction" }, children = kids }
 end
@@ -4659,6 +4718,7 @@ SlashCmdList.WFUI = function(msg)
 		local d = S.hpDiag
 		say(("health reactions: curves made %d, applied %d times, failed %d%s"):format(d.made, d.applied, d.failed, d.err and (", last problem: " .. d.err) or ", no problems"))
 	elseif cmd == "rows" then UI.rowsMode(arg)
+	elseif cmd == "gear" then UI.gearView(arg)
 	elseif cmd == "dungeonaddons" then
 		local ok = UI.dungeonAddons(true)
 		say(ok and "Forever Dungeon Routes: position in dungeons and the fading route line are on." or "Forever Dungeon Routes is not loaded (restart the game once after installing it).")

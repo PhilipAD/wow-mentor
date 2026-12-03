@@ -70,6 +70,7 @@ W.fire("GET_ITEM_INFO_RECEIVED", 3, true)
 check(body():find("Item3", 1, true) and not body():find("loading", 1, true), "the name appears when the game delivers it")
 -- it rates again by itself: a new scan, a gear change, and gold changes the verdicts at once
 CraftersJournalDB.scans.newer = { time = 900, items = { [1] = { minUnit = 100 } } }
+S.gear.doneAt = (S.gear.doneAt or 0) - 200  -- the last rating is older than the 90 s minimum
 for i = 1, 60 do W.advance(0.1); W.runDriver(0.1) end
 check(S.gear.scanT == 900 and S.gear.best.Head and S.gear.best.Head.id == 1 and S.gear.best.Ring == nil, "a newer scan is picked up and rated without reopening the window")
 local gains = { [1] = 9 }
@@ -77,7 +78,11 @@ ForeverLevelingBiS_API.GetGain = function(link) return gains[tonumber(link:match
 gains[1] = 20
 W.fire("PLAYER_EQUIPMENT_CHANGED")
 for i = 1, 60 do W.advance(0.1); W.runDriver(0.1) end
-check(S.gear.best.Head.gain == 20, "a gear change rates again")
+check(S.gear.best.Head.gain ~= 20 and S.gearStale, "a gear change only marks the rating stale (no re-rating while he reads)")
+UI.gearView("rate")
+for i = 1, 60 do W.advance(0.1); W.runDriver(0.1) end
+check(S.gear.best.Head.gain == 20, "/wfui gear rate rates again")
+check(#(WoWFeedDB.ui.gearHist or {}) >= 1, "finished ratings are stored in the saved history")
 check(body():find("BUY", 1, true), "cheap and good is BUY")
 GetMoney = function() return 120 end
 W.fire("PLAYER_MONEY")
