@@ -4610,6 +4610,9 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "hp" then
 		local d = S.hpDiag
 		say(("health reactions: curves made %d, applied %d times, failed %d%s"):format(d.made, d.applied, d.failed, d.err and (", last problem: " .. d.err) or ", no problems"))
+	elseif cmd == "dungeonaddons" then
+		local ok = UI.dungeonAddons(true)
+		say(ok and "Forever Dungeon Routes: position in dungeons and the fading route line are on." or "Forever Dungeon Routes is not loaded (restart the game once after installing it).")
 	elseif cmd == "idle" then
 		local a = arg:lower()
 		if a == "sound off" then DB.noIdleSound = true elseif a == "sound on" then DB.noIdleSound = nil
@@ -4652,9 +4655,20 @@ function UI.guidelimeInline()
 	end)
 	return ok
 end
+-- Forever Dungeon Routes: his position in dungeons is switched on (gear menu, "My position in dungeons"), and the route line fades up to the
+-- last boss ticked so the way still to go stands out. Once; his own choice afterwards is left alone (/wfui dungeonaddons to apply again).
+function UI.dungeonAddons(force)
+	if DB.dungeonCfgVer == 1 and not force then return false end
+	local db = rawget(_G, "ForeverDungeonRoutesDB")
+	if type(db) ~= "table" then return false end
+	db.locate, db.locateOptIn, db.fadeWalked = true, true, true
+	DB.dungeonCfgVer = 1
+	return true
+end
 ticker:SetScript("OnEvent", function()
 	bindDB()
 	pcall(UI.guidelimeInline)
+	C_Timer.After(5, function() pcall(UI.dungeonAddons) end)
 	C_Timer.After(4, function() pcall(UI.radarRange) end)
 	C_Timer.After(2.5, function()
 		local ok, err = pcall(bootInbound)

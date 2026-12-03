@@ -145,5 +145,13 @@ do
 	C_Item.GetItemInfo = oldInfo
 	check(UI.gearConsider("item:7::::::::::::1:77", 7, 250, false) == false, "one the auction house says he cannot use is refused")
 end
+-- Forever Dungeon Routes is set up once: position on, route fading
+do
+	ForeverDungeonRoutesDB = { locate = false, locateOptIn = true }
+	check(UI.dungeonAddons() == true and ForeverDungeonRoutesDB.locate == true and ForeverDungeonRoutesDB.fadeWalked == true, "dungeon routes set up")
+	ForeverDungeonRoutesDB.locate = false
+	check(UI.dungeonAddons() == false and ForeverDungeonRoutesDB.locate == false, "his later choice is left alone")
+	check(UI.dungeonAddons(true) == true and ForeverDungeonRoutesDB.locate == true, "/wfui dungeonaddons applies it again")
+end
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("ahgear ok\n")
