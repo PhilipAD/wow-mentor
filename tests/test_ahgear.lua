@@ -174,5 +174,26 @@ do
 	for _, c in ipairs(S.panels["sys-ahgear"].data.children) do txt = txt .. (c.text or "") .. "|" end
 	check(txt:find("RATING", 1, true) and not txt:find("300 of 1000", 1, true), "it redrew by itself, no close and reopen: " .. txt)
 end
+-- items the game has not loaded yet are asked for and retried far longer than 3 times; what was checked per slot is shown
+do
+	local prev = ForeverLevelingBiS_API.GetGain
+	local still = 8
+	local reqs = 0
+	C_Item.RequestLoadItemDataByID = function() reqs = reqs + 1 end
+	ForeverLevelingBiS_API.GetGain = function(link)
+		local id = tonumber(link:match("item:(%d+)"))
+		if id == 6 and still > 0 then still = still - 1; return nil, true end
+		return prev(link)
+	end
+	CraftersJournalDB.scans.newer2 = { time = 2000, items = CraftersJournalDB.scans.new.items }
+	S.winOpen = S.winOpen or {}; S.winOpen.auction = true
+	S.gearForce = true
+	UI.gearScanStart()
+	for i = 1, 600 do W.advance(0.1); W.runDriver(0.1) end
+	check(S.gear.state == "done" and S.gear.best.Legs and S.gear.best.Legs.id == 6, "an item still loading after 8 tries is rated in the end: " .. tostring(S.gear.state))
+	check(reqs >= 1, "the game is asked to load the item")
+	check(S.gear.slotN and S.gear.slotN.Head and S.gear.slotN.Head >= 2 and S.gear.slotN.Chest == 1, "what was checked per slot is counted, also what was no better")
+	ForeverLevelingBiS_API.GetGain = prev
+end
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("ahgear ok\n")

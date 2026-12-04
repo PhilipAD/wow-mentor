@@ -2693,10 +2693,23 @@ function UI.gearScanStep(n)
 		G.i = G.i + 1
 		local id = G.ids[G.i]
 		if not id then
-			if #G.pending > 0 and (G.retries or 0) < 3 then           -- item data was still loading: ask those again shortly
-				G.ids, G.pending, G.i, G.retries, G.wait = G.pending, {}, 0, (G.retries or 0) + 1, now() + 1.5
+			-- Item data the game has not loaded yet cannot be rated (Forever Leveling BiS answers "still loading"). The old rule gave up after
+			-- three tries, about 5 seconds, and dropped everything still unloaded, so a scan of thousands of items was rated on the few the client
+			-- already knew: only a handful of slots ever showed an upgrade. Now each one is asked for from the game and tried again for as
+			-- long as the number still loading keeps falling (12 rounds, 2 s apart, more while it keeps falling, at most 30), and what is left is reported.
+			local left = #G.pending
+			if left > 0 and (G.retries or 0) < 30 and (G.retries or 0) < 12 + (G.progressRounds or 0) then
+				if G.lastLeft and left < G.lastLeft then G.progressRounds = (G.progressRounds or 0) + 2 end
+				G.lastLeft = left
+				if C_Item and C_Item.RequestLoadItemDataByID then
+					G.asked = G.asked or {}
+					for _, pid in ipairs(G.pending) do if not G.asked[pid] then G.asked[pid] = true; pcall(C_Item.RequestLoadItemDataByID, pid) end end
+				end
+				G.ids, G.pending, G.i, G.retries, G.wait = G.pending, {}, 0, (G.retries or 0) + 1, now() + 2
+				G.total, G.round = #G.ids, G.retries
 				return
 			end
+			G.unloaded = left
 			if C_Item and C_Item.RequestLoadItemDataByID then for _, b in pairs(G.best) do pcall(C_Item.RequestLoadItemDataByID, b.id) end end
 			local nrep = 0
 			pcall(function() nrep = plainNum(C_AuctionHouse.GetNumReplicateItems()) or 0 end)
@@ -2713,7 +2726,12 @@ function UI.gearScanStep(n)
 			local okg, gain, loading = pcall(FLB.GetGain, "item:" .. id)
 			if okg and loading then
 				G.pending[#G.pending + 1] = id
-			elseif okg and plainNum(gain) and gain > 0 and UI.gearLevelOk(id) then
+			else
+				if okg and plainNum(gain) then       -- what was checked in each slot, also what was no better (shown, so a quiet slot can be trusted)
+					G.slotN = G.slotN or {}; G.slotN[slot] = (G.slotN[slot] or 0) + 1
+				end
+			end
+			if okg and not loading and plainNum(gain) and gain > 0 and UI.gearLevelOk(id) then
 				G.rated = G.rated + 1
 				local price = plainNum(G.prices[id] and G.prices[id].minUnit) or 0
 				local cur = G.best[slot]
@@ -2847,7 +2865,8 @@ local function buildAhGear()
 	if busy then
 		local dots = string.rep(".", 1 + floor(now() * 2) % 3)
 		local done, total, what
-		if state == "scanning" then done, total, what = min(live.i or 0, live.total or 0), live.total or 0, "items of the scan"
+		if state == "scanning" and (live.round or 0) > 0 then done, total, what = min(live.i or 0, live.total or 0), live.total or 0, "items the game is still loading (round " .. live.round .. ")"
+		elseif state == "scanning" then done, total, what = min(live.i or 0, live.total or 0), live.total or 0, "items of the scan"
 		elseif state == "variants" then done, total, what = min(live.repI or 0, live.repN or 0), live.repN or 0, "random-stat auctions"
 		end
 		local el = live.startAt and floor(now() - live.startAt) or nil
@@ -2921,6 +2940,14 @@ local function buildAhGear()
 			end
 		end
 		if #none > 0 then add({ type = "text", size = 11, muted = true, text = "None: " .. tconcat(none, ", ") }) end
+		if live.slotN and not showSnap then   -- how many items were really checked per slot: a quiet slot is a checked slot, not a missed one
+			local parts = {}
+			for _, slot in ipairs(GEAR_ORDER) do if live.slotN[slot] then parts[#parts + 1] = slot .. " " .. live.slotN[slot] end end
+			if #parts > 0 then add({ type = "text", size = 10, muted = true, text = "Items checked: " .. tconcat(parts, ", ") .. "." }) end
+		end
+		if (live.unloaded or 0) > 0 and not showSnap then
+			add({ type = "text", size = 10, text = strfmt("[c=#f5c518]%d items were still not loaded by the game and could not be rated.[/c] /wfui gear rate tries again once they have loaded.", live.unloaded) })
+		end
 		add({ type = "divider" })
 		if buyN > 0 then
 			add({ type = "text", size = 11, text = strfmt("[c=#5bd37a]Buy list: %d item%s for %s[/c] (%d%% of your gold).", buyN, buyN == 1 and "" or "s", coin(buyCost), floor(buyCost / max(money, 1) * 100 + 0.5)) })
