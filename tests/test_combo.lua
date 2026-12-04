@@ -198,7 +198,7 @@ do
 	-- an elite: Amplify Curse first, a curse, Siphon Life
 	g = UI.comboFor({ { name = "Ogre", guid = "o1", elite = true } }, "Imp", { level = 30 })
 	sq = table.concat(g.seq, ">")
-	check(g.seq[1] == "Amplify Curse" and sq:find("Curse of Weakness", 1, true) and sq:find("Siphon Life", 1, true), "elite: amplify, a curse, siphon: " .. sq)
+	check(g.seq[1] == "Amplify Curse" and sq:find("Curse of ", 1, true) and sq:find("Siphon Life", 1, true), "elite: amplify, a curse, siphon: " .. sq)
 	-- alone with three on him: Hellfire is offered
 	g = UI.comboFor({ { name = "A", guid = "h1", onMe = true }, { name = "B", guid = "h2", onMe = true }, { name = "C", guid = "h3", onMe = true } }, "Imp", { level = 30 })
 	sq = table.concat(g.seq, ">")
@@ -342,5 +342,17 @@ local tx = ""
 for _, c in ipairs(PP.data.children) do tx = tx .. (c.text or "") .. "|" end
 check(tx:find("Drink to full before the pull", 1, true) and tx:find("Last fight: #3 of 5, 35.4 DPS", 1, true) and tx:find("best: Jack 57.1", 1, true) and tx:find("idle 6s", 1, true), "between pulls: " .. tx)
 check(#S.errors == 0, "no errors: " .. table.concat(S.errors, " | "))
+-- which curse goes on which enemy
+do
+	local known = function() return true end
+	local function pick(o, ctx) ctx.known = ctx.known or known; local c = UI.pickCurse(o, ctx); return c end
+	check(pick({ name = "Scarlet Diviner", casting = "Heal" }, { grouped = true, long = true, n = 1 }) == "Curse of Tongues", "a casting mob gets Tongues")
+	check(pick({ name = "Scarlet Gallant", npcClass = "WARRIOR", onMe = true }, { grouped = false, long = false, n = 1 }) == "Curse of Weakness", "a warrior hitting him gets Weakness")
+	check(pick({ name = "Boss", elite = true }, { grouped = true, long = true, n = 1, physical = 3, casters = 0, fear = false }) == "Curse of Recklessness", "an elite with a physical party gets Recklessness")
+	check(pick({ name = "Boss", elite = true }, { grouped = true, long = true, n = 1, physical = 3, casters = 0, fear = true }) == "Curse of the Elements", "no Recklessness when Fear is in the row")
+	check(pick({ name = "Mob" }, { grouped = true, long = true, n = 1, physical = 1, casters = 2 }) == "Curse of the Elements", "casters in the party: Elements")
+	check(pick({ name = "Mob", casting = "Heal" }, { grouped = true, long = true, short = true, n = 1 }) == nil, "no curse on something that dies in seconds")
+	check(pick({ name = "Mob" }, { grouped = true, long = true, n = 1, known = function(nm) return nm ~= "Curse of the Elements" end }) == nil, "a curse he does not know is never chosen")
+end
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("combo ok\n")

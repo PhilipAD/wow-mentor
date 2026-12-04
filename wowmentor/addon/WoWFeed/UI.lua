@@ -948,7 +948,10 @@ function UI.hpCurve(mode, thr, peak)
 	return curve
 end
 function UI.hpApply(e)
-	if e.bar then return pcall(function() e.bar:SetMinMaxValues(0, UnitHealthMax(e.unit)); e.bar:SetValue(UnitHealth(e.unit)) end) end
+	if e.bar then
+		if e.power then return pcall(function() e.bar:SetMinMaxValues(0, UnitPowerMax(e.unit)); e.bar:SetValue(UnitPower(e.unit)) end) end
+		return pcall(function() e.bar:SetMinMaxValues(0, UnitHealthMax(e.unit)); e.bar:SetValue(UnitHealth(e.unit)) end)
+	end
 	local curve = UI.hpCurve(e.mode, e.thr, e.peak)
 	local ok, err = false, "no curve support"
 	if curve and (e.power and UnitPowerPercent or UnitHealthPercent) then
@@ -988,7 +991,7 @@ render.hpbar = function(P, c, x, w, y)
 	b:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y); b:SetSize(w, c.height or 5)
 	b:SetStatusBarColor(hex(c.color or "#c0392b")); b.back:SetColorTexture(0, 0, 0, 0.6)
 	local unit = c.unit or "target"
-	local e = { unit = unit, bar = b }                          -- refilled on every health event of that unit (UI.hpRefresh)
+	local e = { unit = unit, bar = b, power = c.power }         -- refilled on every health (or power) event of that unit (UI.hpRefresh)
 	P.hpList[#P.hpList + 1] = e
 	UI.hpApply(e)
 	if c.mark then
@@ -3005,7 +3008,15 @@ local function unitInfo(u)
 	local okG, guid = pcall(UnitGUID, u)
 	local isPlayer = truthy(call(UnitIsPlayer, u))
 	local isPet = (not isPlayer) and truthy(call(UnitPlayerControlled, u))
-	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil,
+	local npcClass = (not isPlayer) and okC and plainStr(classFile) or nil
+	local castNow = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u)))
+	if castNow and not isPlayer and okN and plainStr(nm) then       -- remembered by name: this one casts (a caster or a healer), also next time
+		DB.mobKinds = DB.mobKinds or {}
+		local k = DB.mobKinds[plainStr(nm)] or { c = 0 }
+		if k.c < 50 then k.c = k.c + 1 end
+		DB.mobKinds[plainStr(nm)] = k
+	end
+	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil, npcClass = npcClass,
 		elite = okK and (kind == "elite" or kind == "rareelite" or kind == "worldboss") or false, humanoid = okT and plainStr(ctype) == "Humanoid" or false,
 		realGuid = okG and plainStr(guid) or nil, guid = (UI.unitKey(u)), level = plainNum(call(UnitLevel, u)), playerPet = isPet or nil,
 		casting = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u))), onParty = UI.partyTargetOf(u),
@@ -3284,6 +3295,54 @@ function UI.comboNow(t)
 	end
 	return nil
 end
+-- Which curse goes on which enemy. In this client one Bane and one Curse of his own sit on a target together, so the curse is a
+-- separate choice from the DoTs (Wowhead and Warcraft Wiki Forever, WoW Forever DB):
+--   Tongues      casting 60% slower, 30 s: casters and healers (it also stops a healer from saving the pack)
+--   Weakness     -37 physical damage per hit, 2 min: melee that hits him or his demon, when no tank holds it
+--   Recklessness -505 armor, 2 min, but the target ignores Fear and does not flee: only where his party hits physically and he is
+--                not using Fear (dungeons never use it)
+--   Elements     +10% magic damage taken (4/6/8/10% by rank), 5 min: his own DoTs are magic, so it also helps him; the default for
+--                a long fight, best with casters in the group
+--   Exhaustion   a talent slow, only for players and runners; not chosen here
+-- Pure: everything comes in through o (the enemy) and ctx.
+local CASTER_CLASSES = { MAGE = true, PRIEST = true, WARLOCK = true, SHAMAN = true, DRUID = true }
+local MELEE_CLASSES = { WARRIOR = true, ROGUE = true, PALADIN = true, HUNTER = true }
+function UI.pickCurse(o, ctx)
+	local knownF = ctx.known or function() return true end
+	local function ok(nm) return knownF(nm) end
+	if ctx.short then return nil end
+	local kind = DB and DB.mobKinds and DB.mobKinds[o.name or ""]
+	local caster = (o.casting ~= nil) or (kind and (kind.c or 0) >= 2) or (o.npcClass and CASTER_CLASSES[o.npcClass] and not MELEE_CLASSES[o.npcClass]) or false
+	local hitsMe = o.onMe or o.onPet
+	local melee = (o.npcClass and MELEE_CLASSES[o.npcClass]) or (not caster and hitsMe)
+	if caster and ok("Curse of Tongues") and (ctx.long or (ctx.n or 1) >= 1) and (o.casting or ctx.long or (kind and (kind.c or 0) >= 4)) then
+		return "Curse of Tongues", "casts: Tongues slows its spells by 60%"
+	end
+	if melee and hitsMe and ok("Curse of Weakness") and (not ctx.grouped or o.onMe) then
+		return "Curse of Weakness", "hits you: Weakness cuts every blow"
+	end
+	if ctx.grouped and (ctx.physical or 0) >= 2 and (ctx.physical or 0) > (ctx.casters or 0) and not ctx.fear and ok("Curse of Recklessness") and (o.elite or ctx.long) then
+		return "Curse of Recklessness", "your party hits physically: -505 armor"
+	end
+	if (ctx.long or o.elite or ctx.grouped) and ok("Curse of the Elements") then
+		return "Curse of the Elements", "+10% magic damage: your DoTs too" .. (((ctx.casters or 0) >= 1) and " and your casters'" or "")
+	end
+	if melee and hitsMe and ok("Curse of Weakness") then return "Curse of Weakness", "hits you: Weakness cuts every blow" end
+	return nil
+end
+-- who is in his party: how many hit with weapons and how many with spells
+function UI.partyMix()
+	local phys, cast = 0, 0
+	for i = 1, 4 do
+		local u = "party" .. i
+		if truthy(call(UnitExists, u)) then
+			local okc, _, cf = pcall(UnitClass, u)
+			cf = okc and plainStr(cf) or nil
+			if cf and MELEE_CLASSES[cf] then phys = phys + 1 elseif cf and (CASTER_CLASSES[cf]) then cast = cast + 1 end
+		end
+	end
+	return phys, cast
+end
 -- rows the mentor sent (measured from his fights) replace the built-in row of that situation
 local function rowFor(key, seq, note)
 	local o = S.combos and S.combos[key]
@@ -3465,11 +3524,16 @@ function UI.comboFor(threats, pet, me)
 		if long and knows("Amplify Curse") and has("Bane of Agony") and not has("Amplify Curse") then table.insert(res.seq, 1, "Amplify Curse") end
 		-- a curse on everything that lasts (a bane and a curse sit together): Elements in a group (more spell damage for every caster),
 		-- Weakness on a hard hitter when alone
-		if not short and not hasCurse() then
-			local curse
-			if grouped and knows("Curse of the Elements") then curse = "Curse of the Elements"
-			elseif knows("Curse of Weakness") and (long or n >= 2) then curse = "Curse of Weakness" end
-			if curse then table.insert(res.seq, math.min(#res.seq + 1, after({ "Bane of Agony", "Corruption" })), curse) end
+		-- one curse, chosen for this enemy (UI.pickCurse); a curse that the row came with is replaced by the right one
+		if not short then
+			local phys, casters = UI.partyMix()
+			local curse, why = UI.pickCurse(t, { grouped = grouped, long = long, n = n, short = short, physical = phys, casters = casters, known = knows, fear = has("Fear") })
+			if curse then
+				for i = #res.seq, 1, -1 do if CURSES[res.seq[i]] and res.seq[i] ~= curse then table.remove(res.seq, i) end end
+				if not has(curse) then table.insert(res.seq, math.min(#res.seq + 1, after({ "Bane of Agony", "Corruption" })), curse) end
+				res.curse, res.curseWhy = curse, why
+				res.note = res.note .. " " .. curse:gsub("^Curse of ", "") .. ": " .. why .. "."
+			end
 		end
 		-- Siphon Life: his talent, a DoT that heals him; only where its 30 seconds can run
 		if long and knows("Siphon Life") and not has("Siphon Life") then table.insert(res.seq, math.min(#res.seq + 1, after({ "Corruption" })), "Siphon Life") end
@@ -3506,6 +3570,14 @@ function UI.comboFor(threats, pet, me)
 		-- his own small row: the control first, then the DoTs (nothing after Seduction: damage breaks it)
 		local oseq = { act }
 		if act ~= "Seduction" then for _, x in ipairs(onlyKnown({ "Bane of Agony", "Corruption", "Immolate" })) do if x ~= act and #oseq < 4 then oseq[#oseq + 1] = x end end end
+		-- its own curse, when its kind calls for one (a caster: Tongues; something hitting him: Weakness); never over a Fear
+		if act ~= "Seduction" and act ~= "Fear" and not o.player then
+			local oc = UI.pickCurse(o, { grouped = grouped, long = (res.predict and res.predict.len == "long") or false, n = n, short = (res.predict and res.predict.sure and (res.predict.len == "short" or res.predict.len == "burst")) or false, known = knows, fear = false })
+			if oc and (o.casting or o.onMe or o.onPet or (DB.mobKinds and DB.mobKinds[o.name or ""])) and oc ~= "Curse of the Elements" and oc ~= "Curse of Recklessness" then
+				table.insert(oseq, math.min(3, #oseq + 1), oc)
+				while #oseq > 4 do table.remove(oseq) end
+			end
+		end
 		local ost = UI.comboStates(oseq, o.guid, o.unit)
 		for _, x in ipairs(ost) do if x.state == "next" then x.state = "ready" end end      -- only the main row says what to press next
 		o.action, o.seq, o.states = act, oseq, ost
@@ -3657,7 +3729,7 @@ local function buildCombo()
 			local onMe = 0
 			for _, o in ipairs(combo.others or {}) do if o.onMe then onMe = onMe + 1 end end
 			if knows("Life Tap") and lastsLong and onMe <= 1 then
-				strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Life Tap"], iconSize = 22, glow = "#4aa3ff",
+				strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Life Tap"], iconSize = 28, glow = "#4aa3ff",
 					tip = "Life Tap now: your mana is low and your health can afford it. Fights that end with mana left do not need it; a short fight is not worth the global cooldown.",
 					hp = { unit = "player", power = true, mode = "below", thr = 0.30, fallback = 0 }, mask = { unit = "player", thr = 0.55, peak = 0.8, color = "#3a0a0a" } }
 			else strip[#strip + 1] = { type = "spacer", height = 1 } end
@@ -3670,6 +3742,9 @@ local function buildCombo()
 		end
 		-- The other enemies, one row each, inside this window. Everything above this point has a fixed height on purpose: the rows
 		-- carry click-to-target buttons, and the game does not let those move during a fight.
+		-- his own health and mana, always in the same place so a glance is enough (the height is fixed, like the rest above the rows)
+		add({ type = "hpbar", unit = "player", height = 8, color = "#3fae49" })
+		add({ type = "hpbar", unit = "player", power = true, height = 8, color = "#3a7bd5" })
 		add({ type = "board", rows = S.boardMax or 0 })
 		if combo.now then
 			add({ type = "icon", spell = combo.now.spell and SPELL_IDS[combo.now.spell] or nil, texture = combo.now.texture, iconSize = 26, text = "[c=#ff5a36]" .. combo.now.text .. "[/c]" })
