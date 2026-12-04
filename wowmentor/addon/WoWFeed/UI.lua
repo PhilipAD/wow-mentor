@@ -2499,7 +2499,7 @@ function UI.gearScanStart()
 	end
 	local ids = {}
 	for id, r in pairs(items) do if type(id) == "number" and type(r) == "table" and plainNum(r.minUnit) then ids[#ids + 1] = id end end
-	S.gear = { state = "scanning", ids = ids, i = 0, total = #ids, prices = items, best = {}, pending = {}, scanT = newest, rated = 0, startAt = now() }
+	S.gear = { state = "scanning", ids = ids, i = 0, total = #ids, prices = items, best = {}, pending = {}, scanT = newest, rated = 0, startAt = now(), baseN = #ids }
 	return true
 end
 -- Random-stat items ("of the Channeler", "of the Owl"). Crafter's Journal stores prices by base item only, so the suffix, and with it
@@ -2714,6 +2714,7 @@ function UI.gearScanStep(n)
 			local nrep = 0
 			pcall(function() nrep = plainNum(C_AuctionHouse.GetNumReplicateItems()) or 0 end)
 			G.cands = G.cands or {}
+			G.nrep = nrep
 			if nrep > 0 then G.state, G.repI, G.repN, G.byLink = "variants", 0, nrep, {}; return end
 			G.state, G.doneAt = "done", now()
 			pcall(UI.gearMergeSeen)
@@ -2871,7 +2872,10 @@ local function buildAhGear()
 		end
 		local el = live.startAt and floor(now() - live.startAt) or nil
 		if what and total > 0 then
-			add({ type = "text", size = 11, text = strfmt("[c=#f5c518]RATING%s[/c] %d of %d %s (%d%%)%s", dots, done, total, what, floor(100 * done / total), el and (", " .. el .. " s") or "") })
+			add({ type = "text", size = 11, text = strfmt("[c=#f5c518]STEP %d OF 2%s[/c] %d of %d %s (%d%%)%s", state == "variants" and 2 or 1, dots, done, total, what, floor(100 * done / total), el and (", " .. el .. " s") or "") })
+			if state == "scanning" and (live.round or 0) == 0 then
+				add({ type = "text", size = 10, muted = true, text = strfmt("Step 1: each different item once, at its cheapest auction. Step 2: every single auction, for the random-stat ones (of the Owl and so on).") })
+			end
 			add({ type = "meter", height = 5, value = done / total, color = "#f5c518" })
 		else
 			add({ type = "text", size = 11, text = "[c=#f5c518]STARTING" .. dots .. "[/c] reading the auction scan" })
@@ -2955,8 +2959,13 @@ local function buildAhGear()
 			add({ type = "text", size = 11, muted = true, text = "Nothing here is worth buying right now." })
 		end
 		local T = (not showSnap) and G.timing or (showSnap and showSnap.scan)
+		if not showSnap and live.baseN then
+			add({ type = "text", size = 10, muted = true, text = strfmt("Step 1: %d different items rated, each at its cheapest auction%s.", live.baseN, (live.nrep and live.nrep > 0) and strfmt(" (together they are %d auctions)", live.nrep) or "") })
+		end
 		if T and T.secs then
-			add({ type = "text", size = 10, muted = true, text = strfmt("Random-stat scan: %d auctions in %.1f s (%d distinct items rated, %d repeats skipped, %d too dear to bother).", T.rows, T.secs, T.rated, T.cached, T.filtered) })
+			add({ type = "text", size = 10, muted = true, text = strfmt("Step 2, random-stat: all %d auctions read in %.1f s (%d different exact items rated, %d repeats skipped, %d too dear to bother).", T.rows, T.secs, T.rated, T.cached, T.filtered) })
+		elseif not showSnap and live.baseN and (live.nrep or 0) == 0 then
+			add({ type = "text", size = 10, text = "[c=#f5c518]Step 2, random-stat, did not run: the game holds no auction list right now.[/c] Run /cj scan and keep this window open, then /wfui gear rate." })
 		end
 		local okT, clock = pcall(function() return date("%H:%M") end)
 		add({ type = "text", size = 10, muted = true, text = strfmt("Updated %s. It rates when you open the auction house and after a new scan; /wfui gear rate rates now. Gold changes only change the verdicts.", okT and clock or "now") })

@@ -167,12 +167,12 @@ do
 	local P = S.panels["sys-ahgear"]
 	local txt = ""
 	for _, c in ipairs(P and P.data and P.data.children or {}) do txt = txt .. (c.text or "") .. "|" end
-	check(txt:find("RATING", 1, true) and txt:find("300 of 1000", 1, true) and txt:find("30%%"), "working line with the count: " .. txt)
+	check(txt:find("STEP 1 OF 2", 1, true) and txt:find("300 of 1000", 1, true) and txt:find("30%%"), "working line with the count: " .. txt)
 	S.gear.i = 700
 	for i = 1, 12 do W.advance(0.1); W.runDriver(0.1) end
 	txt = ""
 	for _, c in ipairs(S.panels["sys-ahgear"].data.children) do txt = txt .. (c.text or "") .. "|" end
-	check(txt:find("RATING", 1, true) and not txt:find("300 of 1000", 1, true), "it redrew by itself, no close and reopen: " .. txt)
+	check(txt:find("STEP 1 OF 2", 1, true) and not txt:find("300 of 1000", 1, true), "it redrew by itself, no close and reopen: " .. txt)
 end
 -- items the game has not loaded yet are asked for and retried far longer than 3 times; what was checked per slot is shown
 do
