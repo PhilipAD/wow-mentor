@@ -1709,7 +1709,13 @@ driver:SetScript("OnUpdate", function(_, dt)
 		local before = S.gear.state
 		pcall(UI.gearScanStep, 60)
 		S.gearTick = (S.gearTick or 0) + 1
-		if S.gear.state ~= before or S.gearTick % 10 == 0 then pcall(UI.refreshBuiltin) end
+		if S.gear.state ~= before or S.gearTick % 10 == 0 then pcall(UI.refreshBuiltin) end   -- (the panel itself also redraws twice a second)
+	end
+	-- the auction gear panel redraws by itself twice a second while the auction house is open (progress, "rated 12 s ago"), so nothing
+	-- has to be closed and reopened to see what it is doing; an unchanged panel costs nothing (the drawing is skipped)
+	if S.winOpen and S.winOpen.auction and now() - (S.gearBeat or 0) >= 0.5 then
+		S.gearBeat = now()
+		if UI.refreshGearPanel then pcall(UI.refreshGearPanel) end
 	end
 	pcall(UI.gearTick)
 	pcall(UI.comboTick)
@@ -2455,6 +2461,7 @@ local function refreshBuiltin()
 	end
 end
 UI.refreshBuiltin = refreshBuiltin
+function UI.refreshGearPanel() for _, spec in ipairs(BUILTINS) do if spec.id == "sys-ahgear" then pcall(refreshOne, spec) end end end
 
 ---------------------------------------------------------------- gear upgrades on the auction house (built in the game, shown only there)
 -- Every item in Crafter's Journal's newest auction scan is rated with Forever Leveling BiS (the same gain its tooltip shows for the
@@ -2492,7 +2499,7 @@ function UI.gearScanStart()
 	end
 	local ids = {}
 	for id, r in pairs(items) do if type(id) == "number" and type(r) == "table" and plainNum(r.minUnit) then ids[#ids + 1] = id end end
-	S.gear = { state = "scanning", ids = ids, i = 0, total = #ids, prices = items, best = {}, pending = {}, scanT = newest, rated = 0 }
+	S.gear = { state = "scanning", ids = ids, i = 0, total = #ids, prices = items, best = {}, pending = {}, scanT = newest, rated = 0, startAt = now() }
 	return true
 end
 -- Random-stat items ("of the Channeler", "of the Owl"). Crafter's Journal stores prices by base item only, so the suffix, and with it
@@ -2835,7 +2842,25 @@ local function buildAhGear()
 	local showSnap, note
 	local busy = (state == "scanning" or state == "variants" or state == "idle")
 	if S.gearView and hist[S.gearView] then showSnap = hist[S.gearView]
-	elseif busy and hist[1] then showSnap = hist[1]; note = "Re-rating in the background; this is the last rating." end
+	elseif busy and hist[1] then showSnap = hist[1]; note = "The new rating is being made (above); this one is the previous." end
+	-- a working line that always says what the rating is doing right now, with a bar, how long it has run and a moving dot
+	if busy then
+		local dots = string.rep(".", 1 + floor(now() * 2) % 3)
+		local done, total, what
+		if state == "scanning" then done, total, what = min(live.i or 0, live.total or 0), live.total or 0, "items of the scan"
+		elseif state == "variants" then done, total, what = min(live.repI or 0, live.repN or 0), live.repN or 0, "random-stat auctions"
+		end
+		local el = live.startAt and floor(now() - live.startAt) or nil
+		if what and total > 0 then
+			add({ type = "text", size = 11, text = strfmt("[c=#f5c518]RATING%s[/c] %d of %d %s (%d%%)%s", dots, done, total, what, floor(100 * done / total), el and (", " .. el .. " s") or "") })
+			add({ type = "meter", height = 5, value = done / total, color = "#f5c518" })
+		else
+			add({ type = "text", size = 11, text = "[c=#f5c518]STARTING" .. dots .. "[/c] reading the auction scan" })
+		end
+	elseif state == "done" and live.doneAt and not S.gearView then
+		local T = live.timing
+		add({ type = "text", size = 10, text = strfmt("[c=#5bd37a]RATED[/c] %d s ago%s", floor(now() - live.doneAt), (T and T.secs) and strfmt(" (took %.1f s, %d auctions)", T.secs, T.rows or 0) or "") , muted = true })
+	end
 	if showSnap then
 		local best, cands = {}, {}
 		for slot, e in pairs(showSnap.slots or {}) do best[slot] = e.best; cands[slot] = e.alts end
@@ -2907,7 +2932,7 @@ local function buildAhGear()
 			add({ type = "text", size = 10, muted = true, text = strfmt("Random-stat scan: %d auctions in %.1f s (%d distinct items rated, %d repeats skipped, %d too dear to bother).", T.rows, T.secs, T.rated, T.cached, T.filtered) })
 		end
 		local okT, clock = pcall(function() return date("%H:%M") end)
-		add({ type = "text", size = 10, muted = true, text = strfmt("Updated %s. It rates again by itself after a new scan, new prices, or when your gear, gold or spec changes.", okT and clock or "now") })
+		add({ type = "text", size = 10, muted = true, text = strfmt("Updated %s. It rates when you open the auction house and after a new scan; /wfui gear rate rates now. Gold changes only change the verdicts.", okT and clock or "now") })
 		add({ type = "text", size = 10, muted = true, text = "BUY: clear gain for under a tenth of your gold. CHEAP WIN: small gain, pocket change. WORTH IT: 3% or more for under 15% of your gold. When the best item for a slot is not a buy, the line under it is the biggest upgrade that is. BIG, PRICEY: 10% or more but a quarter or more of your gold. TOO DEAR: over 60% of your gold. " ..
 			(((G.variants or 0) + (G.browsed or 0)) > 0 and strfmt("Random-stat items (of the Owl and so on): %d rated from this visit's scan, %d from what you browsed.", G.variants or 0, G.browsed or 0)
 				or "Random-stat items (of the Owl and so on) are rated from exact auctions: run the Crafter's Journal scan this visit, or search or browse for an item, and they join this list.") })

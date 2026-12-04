@@ -158,5 +158,21 @@ do
 	check(UI.dungeonAddons() == false and ForeverDungeonRoutesDB.locate == false, "his later choice is left alone")
 	check(UI.dungeonAddons(true) == true and ForeverDungeonRoutesDB.locate == true, "/wfui dungeonaddons applies it again")
 end
+-- the panel says what it is doing and redraws by itself while the auction house stays open
+do
+	S.winOpen = S.winOpen or {}
+	S.winOpen.auction = true
+	S.gear = { state = "scanning", i = 300, total = 1000, best = {}, startAt = GetTime() - 5 }
+	UI.refreshGearPanel()
+	local P = S.panels["sys-ahgear"]
+	local txt = ""
+	for _, c in ipairs(P and P.data and P.data.children or {}) do txt = txt .. (c.text or "") .. "|" end
+	check(txt:find("RATING", 1, true) and txt:find("300 of 1000", 1, true) and txt:find("30%%"), "working line with the count: " .. txt)
+	S.gear.i = 700
+	for i = 1, 12 do W.advance(0.1); W.runDriver(0.1) end
+	txt = ""
+	for _, c in ipairs(S.panels["sys-ahgear"].data.children) do txt = txt .. (c.text or "") .. "|" end
+	check(txt:find("RATING", 1, true) and not txt:find("300 of 1000", 1, true), "it redrew by itself, no close and reopen: " .. txt)
+end
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("ahgear ok\n")
