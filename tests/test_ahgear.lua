@@ -137,6 +137,15 @@ do
 	local t2 = ""
 	for _, c in ipairs(S.panels["sys-ahgear"].data.children) do t2 = t2 .. (c.text or "") .. "\n" end
 	check(t2:find("Acrobatic Staff of the Channeler", 1, true) and t2:find("+27%", 1, true), "shown with its full name and gain: " .. t2)
+	check(WoWFeedDB.ui.gearVar and #WoWFeedDB.ui.gearVar.list >= 1, "step 2 is saved")
+	do
+		local keepRep = {}
+		for i = 1, #rep do keepRep[i] = rep[i]; rep[i] = nil end            -- the game dropped its list (a /reload)
+		S.gearForce = true; UI.gearInvalidate("manual")
+		for i = 1, 80 do W.advance(0.1); W.runDriver(0.1); W.runTickers() end
+		check(S.gear.state == "done" and S.gear.best.Weapon and S.gear.best.Weapon.link == LINK and S.gear.timing and S.gear.timing.saved, "with the list gone the saved step 2 is used")
+		for i = 1, #keepRep do rep[i] = keepRep[i] end
+	end
 	-- what he browses joins the list too: a browse row has no link, so one is built from the item and its suffix
 	C_AuctionHouse.GetBrowseResults = function() return { { itemKey = { itemID = 7, itemSuffix = 77 }, minPrice = 300 } } end
 	ForeverLevelingBiS_API.GetGain = function(link) if link == "item:7::::::::::::1:77" then return 40 end return 1 end

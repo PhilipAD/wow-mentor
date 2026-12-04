@@ -2631,6 +2631,17 @@ function UI.gearVariantStep(n)
 			end end
 			G.byLink = nil
 			T.secs = now() - T.t0
+			-- kept across /reload and the 15-minute scan cooldown: the game drops its auction list on reload, so without this the work is lost
+			pcall(function()
+				local keep = {}
+				for slot, list in pairs(G.cands) do
+					local sorted = {}
+					for _, c in ipairs(list) do if c.link then sorted[#sorted + 1] = c end end
+					table.sort(sorted, function(a, c) if a.gain ~= c.gain then return a.gain > c.gain end return a.price < c.price end)
+					for i = 1, min(80, #sorted) do local c = sorted[i]; keep[#keep + 1] = { slot = slot, id = c.id, link = c.link, gain = c.gain, price = c.price } end
+				end
+				DB.gearVar = { scanT = G.scanT, rows = T.rows, secs = T.secs, rated = T.rated, cached = T.cached, filtered = T.filtered, list = keep }
+			end)
 			G.state, G.doneAt = "done", now()
 			pcall(UI.gearMergeSeen)
 			pcall(UI.gearSnapshot)
@@ -2716,6 +2727,17 @@ function UI.gearScanStep(n)
 			G.cands = G.cands or {}
 			G.nrep = nrep
 			if nrep > 0 then G.state, G.repI, G.repN, G.byLink = "variants", 0, nrep, {}; return end
+			local sv = DB.gearVar
+			if type(sv) == "table" and sv.scanT == G.scanT and type(sv.list) == "table" then
+				for _, v in ipairs(sv.list) do
+					local list = G.cands[v.slot]; if not list then list = {}; G.cands[v.slot] = list end
+					list[#list + 1] = { id = v.id, link = v.link, gain = v.gain, price = v.price }
+					G.rated = G.rated + 1; G.variants = (G.variants or 0) + 1
+					local cur = G.best[v.slot]
+					if not cur or v.gain > cur.gain then G.best[v.slot] = { id = v.id, link = v.link, gain = v.gain, price = v.price } end
+				end
+				G.timing = { rows = sv.rows, secs = sv.secs, rated = sv.rated, cached = sv.cached, filtered = sv.filtered, saved = true }
+			end
 			G.state, G.doneAt = "done", now()
 			pcall(UI.gearMergeSeen)
 			pcall(UI.gearSnapshot)
@@ -2963,9 +2985,9 @@ local function buildAhGear()
 			add({ type = "text", size = 10, muted = true, text = strfmt("Step 1: %d different items rated, each at its cheapest auction%s.", live.baseN, (live.nrep and live.nrep > 0) and strfmt(" (together they are %d auctions)", live.nrep) or "") })
 		end
 		if T and T.secs then
-			add({ type = "text", size = 10, muted = true, text = strfmt("Step 2, random-stat: all %d auctions read in %.1f s (%d different exact items rated, %d repeats skipped, %d too dear to bother).", T.rows, T.secs, T.rated, T.cached, T.filtered) })
+			add({ type = "text", size = 10, muted = true, text = strfmt("Step 2, random-stat: all %d auctions read%s in %.1f s (%d different exact items rated, %d repeats skipped, %d too dear to bother).", T.rows, T.saved and " (saved from the scan)" or "", T.secs, T.rated, T.cached, T.filtered) })
 		elseif not showSnap and live.baseN and (live.nrep or 0) == 0 then
-			add({ type = "text", size = 10, text = "[c=#f5c518]Step 2, random-stat, did not run: the game holds no auction list right now.[/c] Run /cj scan and keep this window open, then /wfui gear rate." })
+			add({ type = "text", size = 10, text = "[c=#f5c518]Step 2, random-stat, did not run: the game dropped its auction list (a /reload or closing the auction house clears it) and none was saved for this scan.[/c] After the scan cooldown, run /cj scan and keep this window open: step 2 then runs by itself and is saved." })
 		end
 		local okT, clock = pcall(function() return date("%H:%M") end)
 		add({ type = "text", size = 10, muted = true, text = strfmt("Updated %s. It rates when you open the auction house and after a new scan; /wfui gear rate rates now. Gold changes only change the verdicts.", okT and clock or "now") })
