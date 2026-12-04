@@ -4063,14 +4063,14 @@ do
 				foci[#foci + 1] = (okn and plainStr(nm)) or "unnamed"
 			end
 		end)
-		S.rowTry = { row = r, at = now(), foci = table.concat(foci, ","), mode = DB.rowMode or "redirect" }
+		S.rowTry = { row = r, at = now(), foci = table.concat(foci, ","), mode = DB.rowMode or "auto" }
 		C_Timer.After(0.5, function()
 			local t = S.rowTry
 			if not t then return end
 			local landed = S.boardTargetRow
 			t.landed = landed
 			S.rowTries = S.rowTries or { n = 0, hit = 0 }
-			if t.mode == "redirect" then
+			if false then
 				S.rowTries.n = S.rowTries.n + 1
 				if landed == t.row then S.rowTries.hit = S.rowTries.hit + 1 end
 				local D = S.hitDiag
@@ -4086,13 +4086,14 @@ do
 end
 function UI.rowsMode(arg)
 	arg = (arg or ""):lower()
-	if arg == "buttons" or arg == "redirect" then DB.rowMode = arg; S.rowTries = nil end
+	if arg == "buttons" or arg == "redirect" or arg == "auto" then DB.rowMode = arg; S.rowTries = nil end
 	pcall(function() if S.board then for r = 1, BOARD_ROWS do S.board.btn[r].wfWant = nil end end end)       -- applied again at the next calm moment
-	UI.mentorSay("enemy rows: " .. (DB.rowMode or "redirect") .. (((DB.rowMode or "redirect") == "redirect") and " (a click goes to the enemy's own nameplate: exact, also with two of the same name)" or " (a click targets the enemy by name)") .. ". Applies between fights.")
+	UI.mentorSay("enemy rows: " .. (DB.rowMode or "auto") .. (((DB.rowMode or "auto") == "redirect") and " (every click goes to the enemy's own nameplate)" or ((DB.rowMode == "buttons") and " (a click targets the enemy by name, duplicates too)" or " (a click targets the enemy by its name when the name is unique; otherwise through its nameplate)")) .. ". Applies between fights.")
 end
 function UI.boardTick()
 	local f = S.board or UI.boardBuild()
 	if not f then return end
+	if DB.rowModeVer ~= 2 then DB.rowMode, DB.rowModeVer = nil, 2 end      -- once: the new default (name button when unique, redirect otherwise)
 	local inCombat = truthy(call(InCombatLockdown))
 	-- the enemies of this fight that have a nameplate, by nameplate number
 	local enemies, n = {}, 0
@@ -4117,6 +4118,13 @@ function UI.boardTick()
 	pcall(UI.hitApply, f)
 	if not inCombat then
 		-- aim each row's click at its enemy by name, where the game shows the name
+		-- how many rows carry each name: a name shared by two rows cannot pick the right one, so those rows are left to the redirect
+		local nameCount = {}
+		for r = 1, BOARD_ROWS do
+			local info = rows[r]
+			local n0 = info and info.name ~= "Enemy" and cleanName(info.name) or nil
+			if n0 and n0 ~= "" then nameCount[n0] = (nameCount[n0] or 0) + 1 end
+		end
 		for r = 1, BOARD_ROWS do
 			local info, b = rows[r], f.btn[r]
 			local nm = info and info.name ~= "Enemy" and cleanName(info.name) or nil
@@ -4124,7 +4132,13 @@ function UI.boardTick()
 			-- A row acts only when it can do the job: exact, by name, where the game shows the name (open world). Where it cannot
 			-- (dungeons hide enemy names and the game ignores clicks aimed at a nameplate or a mouseover) the row does nothing
 			-- instead of stepping to some other enemy. Exact picks there come from the strip beside the window.
-			local want = (DB.rowMode == "buttons") and nm or nil          -- default: no button at all, the click goes to the enemy's own nameplate (exact)
+			-- Measured in his fights (all in combat): the nameplate redirect lands on the wrong enemy (the pointer on row 4, the target
+			-- became row 1's enemy) and the game never reports the enemy as the mouseover. A name button aimed before the pull is exact
+			-- and works in combat. So: a row whose name is unique gets its name button; only nameless or duplicate rows use the redirect.
+			-- /wfui rows redirect: the redirect only. /wfui rows buttons: a button for every named row, duplicates too.
+			local want = nm
+			if want and DB.rowMode == "redirect" then want = nil end
+			if want and DB.rowMode ~= "buttons" and (nameCount[want] or 0) > 1 then want = nil end
 			if b.wfWant ~= (want or false) then
 				b.wfWant = want or false
 				b.wfAimName = want
