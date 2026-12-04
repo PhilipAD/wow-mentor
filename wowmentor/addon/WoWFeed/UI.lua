@@ -3852,30 +3852,6 @@ local function buildCombo()
 		end
 		-- The other enemies, one row each, inside this window. Everything above this point has a fixed height on purpose: the rows
 		-- carry click-to-target buttons, and the game does not let those move during a fight.
-		-- his own health and mana, always in the same place so a glance is enough (the height is fixed, like the rest above the rows)
-		add({ type = "hpbar", unit = "player", height = 8, color = "#3fae49" })
-		add({ type = "hpbar", unit = "player", power = true, height = 8, color = "#3a7bd5" })
-		do   -- idle meter: fills while he is not casting (green under 1 s, gold under 2, red from 2 s) and one line of the fight so far
-			local t0 = S.groupCombatAt or S.combatAt
-			local fighting = (truthy(call(UnitAffectingCombat, "player")) or S.groupCombatAt ~= nil) and t0 ~= nil
-			local gap = 0
-			if fighting and not (S.myCasting ~= nil or S.myChannel) then gap = now() - max(S.lastCastAt or 0, t0) end
-			add({ type = "meter", height = 5, value = gap / 3, color = gap >= 2 and "#ff3b30" or (gap >= 1 and "#f5c518" or "#5fd35f") })
-			local line = " "
-			if fighting then
-				local el = max(1, now() - t0)
-				local idleT = (S.fightIdle or 0) + (S.idleNow or 0)
-				local bits = { strfmt("idle %d%%", floor(100 * min(1, idleT / el) + 0.5)), strfmt("%d casts/min", floor((S.fightCasts or 0) / el * 60 + 0.5)) }
-				local mp, mm = plainNum(call(UnitPower, "player", 0)), plainNum(call(UnitPowerMax, "player", 0))
-				if mp and mm and mm > 0 then
-					local r = mp / mm
-					if r < 0.25 then bits[#bits + 1] = "[c=#4aa3ff]low mana: Life Tap, drink after[/c]"
-					elseif r > 0.6 and el > 20 then bits[#bits + 1] = "[c=#5fd35f]mana to spare: cast more[/c]" end
-				end
-				line = table.concat(bits, "  .  ")
-			end
-			add({ type = "text", size = 10, muted = true, text = line })
-		end
 		add({ type = "board", rows = S.boardMax or 0 })
 		if combo.now then
 			add({ type = "icon", spell = combo.now.spell and SPELL_IDS[combo.now.spell] or nil, texture = combo.now.texture, iconSize = 26, text = "[c=#ff5a36]" .. combo.now.text .. "[/c]" })
@@ -3909,6 +3885,31 @@ local function buildCombo()
 		if (combo.more or 0) > 0 then add({ type = "text", size = 10, muted = true, text = "and " .. combo.more .. " more in the fight" }) end
 		if combo.pets and #combo.pets > 0 and #(combo.players or {}) == 0 then
 			add({ type = "icon", texture = "Ability_Hunter_BeastCall", iconSize = 20, targets = { combo.pets[1].name }, text = "[c=#f5c518]Enemy pet: " .. combo.pets[1].name .. "[/c]" })
+		end
+		add({ type = "divider" })
+		-- his own health and mana, at the bottom of the window, below the enemy rows
+		add({ type = "hpbar", unit = "player", height = 8, color = "#3fae49" })
+		add({ type = "hpbar", unit = "player", power = true, height = 8, color = "#3a7bd5" })
+		do   -- idle meter: fills while he is not casting (green under 1 s, gold under 2, red from 2 s) and one line of the fight so far
+			local t0 = S.groupCombatAt or S.combatAt
+			local fighting = (truthy(call(UnitAffectingCombat, "player")) or S.groupCombatAt ~= nil) and t0 ~= nil
+			local gap = 0
+			if fighting and not (S.myCasting ~= nil or S.myChannel) then gap = now() - max(S.lastCastAt or 0, t0) end
+			add({ type = "meter", height = 5, value = gap / 3, color = gap >= 2 and "#ff3b30" or (gap >= 1 and "#f5c518" or "#5fd35f") })
+			local line = " "
+			if fighting then
+				local el = max(1, now() - t0)
+				local idleT = (S.fightIdle or 0) + (S.idleNow or 0)
+				local bits = { strfmt("idle %d%%", floor(100 * min(1, idleT / el) + 0.5)), strfmt("%d casts/min", floor((S.fightCasts or 0) / el * 60 + 0.5)) }
+				local mp, mm = plainNum(call(UnitPower, "player", 0)), plainNum(call(UnitPowerMax, "player", 0))
+				if mp and mm and mm > 0 then
+					local r = mp / mm
+					if r < 0.25 then bits[#bits + 1] = "[c=#4aa3ff]low mana: Life Tap, drink after[/c]"
+					elseif r > 0.6 and el > 20 then bits[#bits + 1] = "[c=#5fd35f]mana to spare: cast more[/c]" end
+				end
+				line = table.concat(bits, "  .  ")
+			end
+			add({ type = "text", size = 10, muted = true, text = line })
 		end
 	else
 		for _, r in ipairs(rem) do add({ type = "icon", spell = SPELL_IDS[r.spell], iconSize = 22, text = r.text }) end
