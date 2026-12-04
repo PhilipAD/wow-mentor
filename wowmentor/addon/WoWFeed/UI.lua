@@ -1000,6 +1000,14 @@ render.hpbar = function(P, c, x, w, y)
 	end
 	return (c.height or 5) + 3
 end
+-- a plain filled bar (0 to 1) drawn from a number the window already holds (the idle meter)
+render.meter = function(P, c, x, w, y)
+	local b = nextBar(P)
+	b:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y); b:SetSize(w, c.height or 5)
+	b:SetStatusBarColor(hex(c.color or "#5fd35f")); b.back:SetColorTexture(0, 0, 0, 0.6)
+	b:SetMinMaxValues(0, 1); b:SetValue(max(0, min(1, c.value or 0)))
+	return (c.height or 5) + 3
+end
 render.icon = function(P, c, x, w, y)
 	local size = c.iconSize or 24
 	local qd = P.questDone or { ids = {}, names = {}, alive = {} }
@@ -3645,6 +3653,13 @@ local function buildCombo()
 	pcall(function() local a, kind = IsInInstance(); inst = (a == true or a == 1) and (kind == "party" or kind == "raid") end)
 	local combo = UI.comboFor(threats, petFamily(), { level = plainNum(call(UnitLevel, "player")), shards = shards, group = group, instance = inst })
 	local rem = (not combo) and UI.comboReminders() or {}
+	if combo and combo.players and #combo.players > 0 and not inst and now() - (S.pvpWarnAt or 0) > 90 then      -- an enemy player in view, out in the world
+		local pl = combo.players[1]
+		S.pvpWarnAt = now()
+		pcall(UI.mentorSay, strfmt("Enemy player in view: %s%s%s. %s", tostring(pl.name), pl.class and CLASS_NAME[pl.class] and (" the " .. CLASS_NAME[pl.class]) or "", (pl.level and pl.level > 0) and (" lvl " .. pl.level) or " (lvl ??: probably much stronger)",
+			(pl.history and pl.history.deaths and pl.history.deaths > 0) and "He has killed you before." or "Keep Fear and a Healthstone ready."))
+		if not DB.noIdleSound then pcall(playSound, "ping") end
+	end
 	-- idle counts from the moment anyone in his party (or his demon) is in the fight, not from his own first hit
 	local idle
 	if not DB.noIdle then
@@ -3656,7 +3671,8 @@ local function buildCombo()
 		local fight = mine or S.groupCombatAt ~= nil
 		idle = UI.idleSeconds(now(), S.lastCastAt, S.groupCombatAt or S.combatAt, S.myCasting ~= nil or S.myChannel, moving, fight, lost, truthy(call(UnitIsDeadOrGhost, "player")), DB.idleAt)
 	end
-	local between = (not combo) and S.lastRank and now() - (S.lastRank.at or 0) < 900 and truthy(call(UnitExists, "party1"))
+	local deathNote = S.deathNote and now() - S.deathNote.at < 120 and S.deathNote.text or nil
+	local between = (not combo) and ((S.lastRank and now() - (S.lastRank.at or 0) < 900 and truthy(call(UnitExists, "party1"))) or deathNote)
 	if not combo and #rem == 0 and not idle and not between then return nil end
 	local kids = {}
 	local function add(c) kids[#kids + 1] = c end
@@ -3681,7 +3697,7 @@ local function buildCombo()
 			S.rofSince = S.rofSince or now()
 			local cast = (S.rofCastAt or 0) > S.rofSince
 			rofDue = now() - (cast and S.rofCastAt or S.rofSince) >= (cast and 12 or 5)
-		else S.rofSince = nil end
+		else S.rofSince, S.rofPinged = nil, nil end
 		-- the picture of an enemy: class icon for a player, his own face for anything else; a click targets him
 		local function faceFor(o, size)
 			local cls = o.class and CLASS_NAME[o.class]
@@ -3703,10 +3719,14 @@ local function buildCombo()
 			local cell, state = cellFor(name, combo.states and combo.states[i], 30)
 			if live and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and (state == "next" or state == "ready") then cell.hp = { unit = "target", mode = "above", thr = thr, fallback = 1 } end
 			if name == "Rain of Fire" or name == "Hellfire" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.25, fallback = 1 }; cell.tip = name .. ": on 3 or more together; it fades when your mana is under 25%" end
+			-- Siphon Life and Drain Soul give the least damage per mana: they fade under 40% mana, when mana is better spent elsewhere
+			if name == "Siphon Life" or name == "Drain Soul" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.40, fallback = 1 }; cell.tip = name .. ": low damage per mana, only while mana is above 40%" end
+			if name == "Rain of Fire" and rofDue and not S.rofPinged then S.rofPinged = true; if not DB.noIdleSound then pcall(playSound, "ping") end end
 			if name == "Rain of Fire" and rofDue and state ~= "casting" then cell.glow = blink and "#ff3b30" or "#f5c518"; cell.badge = "!"; cell.badgeColor = "#ff3b30"; cell.tip = "Rain of Fire now: the pack is standing together" end
 			-- a DoT in its last 3 seconds in a fight that goes on: flash it so it is recast as it ends, not seconds later
 			local stI = combo.states and combo.states[i]
-			if longFight and stI and stI.state == "up" and stI.left <= 3 and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and not CURSES[name] then
+			-- Immolate has a 2 second cast, so it flashes earlier: recast it so the new one lands as the old one ends
+			if longFight and stI and stI.state == "up" and stI.left <= (name == "Immolate" and 4.5 or 3) and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and not CURSES[name] then
 				cell.dim = nil; cell.glow = blink and "#ffffff" or "#f5c518"; cell.badgeColor = "#ff5a36"; cell.tip = name .. ": about to fall off, recast as it ends"
 			end
 			cells[#cells + 1] = cell
@@ -3734,17 +3754,45 @@ local function buildCombo()
 					hp = { unit = "player", power = true, mode = "below", thr = 0.30, fallback = 0 }, mask = { unit = "player", thr = 0.55, peak = 0.8, color = "#3a0a0a" } }
 			else strip[#strip + 1] = { type = "spacer", height = 1 } end
 			-- his own health: the lifesavers light up when he is low
-			for _, sv in ipairs({ { "Healthstone", 0.4 }, { "Drain Life", 0.5 } }) do
+			for _, sv in ipairs({ { "Healthstone", 0.5 }, { "Drain Life", 0.6 } }) do
 				local ok = (sv[1] == "Healthstone") or knows(sv[1])
 				strip[#strip + 1] = ok and { type = "icon", spell = SPELL_IDS[sv[1]], iconSize = 22, glow = "#ff5a36", tip = sv[1] .. ": your health is low", hp = { unit = "player", mode = "below", thr = sv[2], fallback = 0 } } or { type = "spacer", height = 1 }
 			end
 			add({ type = "row", gap = 4, children = strip })
+			-- the next enemy's first DoT, lit as soon as this one is nearly dead: the gap between mobs was the biggest idle loss.
+			-- The row always takes the same height so the rows below do not move in a fight.
+			local nx = combo.others and combo.others[1]
+			if nx and nx.action and SPELL_IDS[nx.action] then
+				add({ type = "icon", spell = SPELL_IDS[nx.action], iconSize = 22, glow = "#5fd35f", text = "[c=#5fd35f]Next: " .. nx.action .. " on " .. tostring(nx.name):gsub(" x%d+$", "") .. "[/c]",
+					tip = "This one is nearly dead: start the next enemy now", hp = { unit = "target", mode = "below", thr = min(0.4, thr + 0.12), fallback = 0, withText = true } })
+			else add({ type = "spacer", height = 25 }) end
 		end
 		-- The other enemies, one row each, inside this window. Everything above this point has a fixed height on purpose: the rows
 		-- carry click-to-target buttons, and the game does not let those move during a fight.
 		-- his own health and mana, always in the same place so a glance is enough (the height is fixed, like the rest above the rows)
 		add({ type = "hpbar", unit = "player", height = 8, color = "#3fae49" })
 		add({ type = "hpbar", unit = "player", power = true, height = 8, color = "#3a7bd5" })
+		do   -- idle meter: fills while he is not casting (green under 1 s, gold under 2, red from 2 s) and one line of the fight so far
+			local t0 = S.groupCombatAt or S.combatAt
+			local fighting = (truthy(call(UnitAffectingCombat, "player")) or S.groupCombatAt ~= nil) and t0 ~= nil
+			local gap = 0
+			if fighting and not (S.myCasting ~= nil or S.myChannel) then gap = now() - max(S.lastCastAt or 0, t0) end
+			add({ type = "meter", height = 5, value = gap / 3, color = gap >= 2 and "#ff3b30" or (gap >= 1 and "#f5c518" or "#5fd35f") })
+			local line = " "
+			if fighting then
+				local el = max(1, now() - t0)
+				local idleT = (S.fightIdle or 0) + (S.idleNow or 0)
+				local bits = { strfmt("idle %d%%", floor(100 * min(1, idleT / el) + 0.5)), strfmt("%d casts/min", floor((S.fightCasts or 0) / el * 60 + 0.5)) }
+				local mp, mm = plainNum(call(UnitPower, "player", 0)), plainNum(call(UnitPowerMax, "player", 0))
+				if mp and mm and mm > 0 then
+					local r = mp / mm
+					if r < 0.25 then bits[#bits + 1] = "[c=#4aa3ff]low mana: Life Tap, drink after[/c]"
+					elseif r > 0.6 and el > 20 then bits[#bits + 1] = "[c=#5fd35f]mana to spare: cast more[/c]" end
+				end
+				line = table.concat(bits, "  .  ")
+			end
+			add({ type = "text", size = 10, muted = true, text = line })
+		end
 		add({ type = "board", rows = S.boardMax or 0 })
 		if combo.now then
 			add({ type = "icon", spell = combo.now.spell and SPELL_IDS[combo.now.spell] or nil, texture = combo.now.texture, iconSize = 26, text = "[c=#ff5a36]" .. combo.now.text .. "[/c]" })
@@ -3784,18 +3832,26 @@ local function buildCombo()
 		if not truthy(call(UnitAffectingCombat, "player")) and not truthy(call(UnitIsDeadOrGhost, "player")) then
 			-- his fights that started under 85% mana did less damage: drink first. Only drawn by the game while mana is under 85%.
 			add({ type = "icon", texture = "INV_Drink_07", iconSize = 22, text = "[c=#4aa3ff]Drink to full before the pull[/c]", hp = { unit = "player", power = true, mode = "below", thr = 0.85, fallback = 0, withText = true } })
+			if deathNote then add({ type = "text", size = 11, text = "[c=#ff5a36]" .. deathNote .. "[/c]" }) end
 			local lr = S.lastRank
 			if lr and now() - (lr.at or 0) < 900 then
 				local col = (lr.rank == 1) and "#5bd37a" or ((lr.rank <= 2) and "#f5c518" or "#ff5a36")
 				add({ type = "text", size = 11, text = strfmt("[c=%s]Last fight: #%d of %d, %s DPS[/c]%s", col, lr.rank, lr.of, tostring(lr.dps or "?"),
 					(lr.rank > 1 and lr.best) and strfmt("  (best: %s %s)", tostring(lr.bestName or "?"), tostring(lr.best)) or "  (you led)") })
 				if lr.idle and lr.idle >= 3 then add({ type = "text", size = 10, muted = true, text = strfmt("You stood idle %ds in it. Cast from the first pull.", lr.idle) }) end
+				local rh = S.rankHist
+				if rh and #rh >= 2 then   -- the live damage meter is hidden in combat, so the gap to the best player is shown per fight, over the last 5
+					local n, sum, bsum, led = 0, 0, 0, 0
+					for i = max(1, #rh - 4), #rh do local r = rh[i]; if r.dps and r.best then n = n + 1; sum = sum + r.dps; bsum = bsum + r.best; if r.rank == 1 then led = led + 1 end end end
+					if n >= 2 then add({ type = "text", size = 10, muted = true, text = strfmt("Last %d fights: you %d DPS, best %d (gap %d). You led %d.", n, floor(sum / n + 0.5), floor(bsum / n + 0.5), floor((bsum - sum) / n + 0.5), led) }) end
+				end
 			end
 		end
 	end
 	if idle and not S.idleNow and not DB.noIdleSound then pcall(playSound, "ping") end      -- once, as the idle stretch begins
 	if idle then S.idleNow = idle elseif S.idleNow then                -- an episode ended: tell the mentor how long it was
 		if S.idleNow >= 3 then S.fightIdle = (S.fightIdle or 0) + S.idleNow end
+		if S.idleNow >= 3 and S.idleNow > (S.fightGap or 0) then S.fightGap, S.fightGapAt = S.idleNow, max(0, now() - S.idleNow - (S.groupCombatAt or S.combatAt or now())) end
 		if S.idleNow >= 3 and (S.idleSent or 0) < 60 then
 			S.idleSent = (S.idleSent or 0) + 1
 			pcall(function() WoWFeedCoach.event("idle_episode", { secs = S.idleNow }) end)
@@ -3806,6 +3862,46 @@ local function buildCombo()
 		visibility = { combat = "show", mouseover = false }, children = kids }
 end
 UI.registerBuiltin({ id = "sys-combo", key = "combo", hide = "hideCombo", build = buildCombo })
+-- After a fight: one line on how it went (idle, casts, the longest gap); at 50% health with a Healthstone, once; after a death, who and what;
+
+function UI.fightLine(f)
+	if not f or f.secs < 15 then return end
+	local idle = f.idle or 0
+	local msg = strfmt("Fight %ds: %d casts/min, idle %ds (%d%%)", floor(f.secs), floor((f.casts or 0) / f.secs * 60 + 0.5), floor(idle), floor(100 * min(1, idle / f.secs) + 0.5))
+	if f.gap and f.gap >= 3 then msg = msg .. strfmt(", longest gap %ds at %d:%02d in", f.gap, floor(f.gapAt / 60), floor(f.gapAt % 60)) end
+	pcall(UI.mentorSay, msg .. ((idle / f.secs) > 0.10 and ". Target: under 10%." or ". Good."))
+end
+do
+	local xf = CreateFrame("Frame")
+	for _, e in ipairs({ "PLAYER_DEAD", "UNIT_HEALTH", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" }) do pcall(xf.RegisterEvent, xf, e) end
+	xf:SetScript("OnEvent", function(_, e, unit)
+		if e == "PLAYER_REGEN_DISABLED" then S.hsPinged = nil end
+		if e == "PLAYER_REGEN_ENABLED" then pcall(UI.fightLine, S.lastFight) end
+		if e == "UNIT_HEALTH" and unit == "player" and not S.hsPinged and truthy(call(UnitAffectingCombat, "player")) then
+			local hp, mx = plainNum(call(UnitHealth, "player")), plainNum(call(UnitHealthMax, "player"))
+			if hp and mx and mx > 0 and hp / mx <= 0.5 and hp > 0 then
+				local cnt = (C_Item and C_Item.GetItemCount) or GetItemCount
+				local have = 0
+				for _, id in ipairs({ 5512, 19004, 19005, 5511, 19006, 19007, 5509, 19008, 19009, 5510, 19010, 19011, 9421, 19012, 19013 }) do local okc, c = pcall(cnt, id); have = have + ((okc and plainNum(c)) or 0) end
+				S.hsPinged = true
+				if have > 0 and not DB.noIdleSound then pcall(playSound, "ping"); pcall(UI.mentorSay, "Health at half: use your Healthstone now.") end
+			end
+		end
+		if e == "PLAYER_DEAD" then
+			C_Timer.After(2.2, function()
+				local d = WoWFeedCoach and WoWFeedCoach.S and WoWFeedCoach.S.pendingDeath
+				if not d then return end
+				local who = d.killer and d.killer.name or "something"
+				local bits = {}
+				for i, h in ipairs(d.last_hits or {}) do if i <= 3 then bits[#bits + 1] = (h.spell or "hit") .. (h.amount and (" " .. h.amount) or "") end end
+				local pvp = type(who) == "string" and who:find("-", 1, true) ~= nil
+				local text = "Died to " .. tostring(who) .. (#bits > 0 and (" (" .. table.concat(bits, ", ") .. ")") or "") .. (pvp and ". A player: leave the area, or Fear first and Healthstone at half." or ".")
+				S.deathNote = { text = text, at = now() }
+				pcall(UI.mentorSay, text)
+			end)
+		end
+	end)
+end
 -- Click-to-target that works in combat. The game forbids an addon to create, move or re-aim a click-to-target button during a
 -- fight, so the faces inside the combo window can only be aimed between fights. This strip is different: its buttons are made
 -- once and each is aimed for good at a unit that changes by itself ("whatever party member 2 is attacking", "what my demon is
@@ -4388,10 +4484,10 @@ comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
 	if unit == "player" and (e == "UNIT_SPELLCAST_CHANNEL_STOP" or e == "UNIT_SPELLCAST_FAILED" or e == "UNIT_SPELLCAST_INTERRUPTED") then S.myCasting = nil; S.myChannel = nil end
 	if e == "PLAYER_REGEN_DISABLED" then
 		S.combatAt = now(); S.fightCasts = 0
-		if not S.groupCombatAt then S.lastCastAt = nil; S.fightIdle = 0 end         -- the party started earlier: keep counting from then
+		if not S.groupCombatAt then S.lastCastAt = nil; S.fightIdle = 0; S.fightGap, S.fightGapAt = nil, nil end         -- the party started earlier: keep counting from then
 	end
 	if e == "PLAYER_REGEN_ENABLED" and S.combatAt then                      -- the fight's own numbers, for the line after it
-		S.lastFight = { casts = S.fightCasts or 0, secs = max(1, now() - S.combatAt), idle = (S.fightIdle or 0) + (S.idleNow or 0), at = now() }
+		S.lastFight = { casts = S.fightCasts or 0, secs = max(1, now() - S.combatAt), idle = (S.fightIdle or 0) + (S.idleNow or 0), at = now(), gap = S.fightGap, gapAt = S.fightGapAt }
 	end
 	if unit == "player" and e == "UNIT_SPELLCAST_SUCCEEDED" and truthy(call(UnitAffectingCombat, "player")) then S.fightCasts = (S.fightCasts or 0) + 1 end
 	if unit == "player" and (e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" or e == "UNIT_SPELLCAST_SUCCEEDED" or e == "UNIT_SPELLCAST_CHANNEL_UPDATE") then

@@ -342,6 +342,47 @@ local tx = ""
 for _, c in ipairs(PP.data.children) do tx = tx .. (c.text or "") .. "|" end
 check(tx:find("Drink to full before the pull", 1, true) and tx:find("Last fight: #3 of 5, 35.4 DPS", 1, true) and tx:find("best: Jack 57.1", 1, true) and tx:find("idle 6s", 1, true), "between pulls: " .. tx)
 check(#S.errors == 0, "no errors: " .. table.concat(S.errors, " | "))
+-- rolling gap to the best player, over the last fights
+S.rankHist = { { rank = 2, dps = 80, best = 96 }, { rank = 1, dps = 90, best = 85 }, { rank = 3, dps = 70, best = 100 } }
+S.comboDue = 0
+for i = 1, 30 do W.advance(0.1); W.runDriver(0.1) end
+tx = ""
+for _, c in ipairs(S.panels["sys-combo"].data.children) do tx = tx .. (c.text or "") .. "|" end
+check(tx:find("Last 3 fights: you 80 DPS, best 94 (gap 14). You led 1.", 1, true), "rolling gap line: " .. tx)
+-- a death shows who and what, between pulls
+S.deathNote = { text = "Died to Frostbane-Joey (Cheap Shot 100)", at = GetTime() }
+S.comboDue = 0
+for i = 1, 30 do W.advance(0.1); W.runDriver(0.1) end
+tx = ""
+for _, c in ipairs(S.panels["sys-combo"].data.children) do tx = tx .. (c.text or "") .. "|" end
+check(tx:find("Died to Frostbane-Joey", 1, true), "death line shows between pulls: " .. tx)
+-- a live fight: the idle meter, the stats line, the next-enemy cue and the bars are all there, and nothing errors
+do
+	local oldT, oldF, oldC = UI.comboThreats, UI.comboFor, UnitAffectingCombat
+	UI.comboThreats = function() return { { name = "Mob", guid = "m1", unit = "target", isTarget = true } } end
+	UI.comboFor = function()
+		return { title = "Two enemies", seq = { "Bane of Agony", "Corruption", "Immolate" }, note = "n", predict = { secs = 30, len = "long", sure = true, from = "your kills" },
+			states = { { state = "up", left = 3 }, { state = "ready" }, { state = "next" } }, main = { unit = "target", name = "Mob", guid = "m1" },
+			others = { { name = "Second x2", action = "Bane of Agony", seq = { "Bane of Agony" }, states = { { state = "ready" } } } }, players = {}, pets = {} }
+	end
+	UnitAffectingCombat = function() return true end
+	S.combatAt, S.lastCastAt, S.fightCasts, S.fightIdle = GetTime() - 30, GetTime() - 2.5, 20, 6
+	S.comboDue = 0
+	for i = 1, 30 do W.advance(0.1); W.runDriver(0.1) end
+	local kinds, txt2 = {}, ""
+	for _, c in ipairs(S.panels["sys-combo"].data.children) do kinds[c.type] = (kinds[c.type] or 0) + 1; txt2 = txt2 .. (c.text or "") .. "|" end
+	check((kinds.meter or 0) == 1 and (kinds.hpbar or 0) >= 3, "idle meter and the three bars are in the live window")
+	check(txt2:find("idle ", 1, true) and txt2:find("casts/min", 1, true), "the fight line: " .. txt2)
+	local hasNext = false
+	for _, c in ipairs(S.panels["sys-combo"].data.children) do if c.type == "icon" and c.text and c.text:find("Next: Bane of Agony on Second", 1, true) then hasNext = true end end
+	check(hasNext, "the next enemy's DoT is offered")
+	check(#S.errors == 0, "no errors in the live fight: " .. table.concat(S.errors, " | "))
+	UI.comboThreats, UI.comboFor, UnitAffectingCombat = oldT, oldF, oldC
+	S.combatAt, S.lastCastAt = nil, nil
+end
+-- after-fight line does not fail
+check(pcall(UI.fightLine, { casts = 20, secs = 40, idle = 8, at = GetTime(), gap = 5, gapAt = 12 }), "fightLine runs")
+check(#S.errors == 0, "no errors after the new lines: " .. table.concat(S.errors, " | "))
 -- which curse goes on which enemy
 do
 	local known = function() return true end

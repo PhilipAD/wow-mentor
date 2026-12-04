@@ -161,6 +161,10 @@ function D.readDamage()
 					for _, g in ipairs(done.group) do if not g.me and (not bd or (g.dps or 0) > bd) then bn, bd = g.name, g.dps end end
 					WoWFeedUI.state.lastRank = { rank = rank, of = #done.group, dps = done.dps and U.round1(done.dps), best = bd and U.round1(bd), bestName = bn and tostring(bn):match("^(%S+)"),
 						idle = lf and U.now() - (lf.at or 0) <= 40 and floor(lf.idle) or nil, at = U.now() }
+					local st = WoWFeedUI.state
+					st.rankHist = st.rankHist or {}
+					st.rankHist[#st.rankHist + 1] = { rank = rank, dps = done.dps and U.round1(done.dps), best = bd and U.round1(bd) }
+					while #st.rankHist > 10 do table.remove(st.rankHist, 1) end
 				end)
 				if lf and U.now() - (lf.at or 0) > 40 then lf = nil end
 				pcall(C.event, "meter_rank", { rank = rank, of = #done.group, total = done.total, dps = done.dps and U.round1(done.dps), share = sum > 0 and floor(done.total * 100 / sum + 0.5) or 0,
