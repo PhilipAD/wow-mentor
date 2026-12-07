@@ -1223,6 +1223,7 @@ local function sItemWatch()
 	local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 	local getStats = (C_Item and C_Item.GetItemStats) or GetItemStats
 	local getCount = (C_Item and C_Item.GetItemCount) or GetItemCount
+	local FLB = rawget(_G, "ForeverLevelingBiS_API")
 	local ah = Auctionator and Auctionator.API and Auctionator.API.v1 and Auctionator.API.v1.GetAuctionPriceByItemID
 	local function money(c) if not c then return "?" end return c >= 10000 and strfmt("%dg%02ds", math.floor(c / 10000), math.floor((c % 10000) / 100)) or (c >= 100 and strfmt("%ds%02dc", math.floor(c / 100), c % 100) or (c .. "c")) end
 	for _, id in ipairs(ids) do
@@ -1237,9 +1238,22 @@ local function sItemWatch()
 			table.sort(stats)
 			local price = ah and num(try(ah, "WoWFeed", id)) or nil
 			local have = num(try(getCount, id, true))
-			L[#L+1] = strfmt("#%d %s | quality %s | ilvl %s | req level %s | %s %s%s | stack %s | vendor sells for %s | AH %s | owned %s%s",
+			-- Forever Leveling BiS: the gain for him, under each weapon setup his spec can use (what its window would show), so one
+			-- item can be judged against the staff plan and the one-hander plan at once. Nothing is changed: it only reads.
+			local bis = ""
+			local gbs = FLB and FLB.GetGainBySetup
+			if gbs and link then
+				local gains, loading = try(gbs, link)
+				if type(gains) == "table" then
+					local parts = {}
+					for key, g in pairs(gains) do parts[#parts+1] = strfmt("%s %s", tostring(key), g and strfmt("%+.1f", g) or "no gain") end
+					table.sort(parts)
+					bis = #parts > 0 and (" | BiS gain by setup: " .. tconcat(parts, ", ")) or ""
+				elseif loading then bis = " | BiS gain: loading" end
+			end
+			L[#L+1] = strfmt("#%d %s | quality %s | ilvl %s | req level %s | %s %s%s | stack %s | vendor sells for %s | AH %s | owned %s%s%s",
 				id, clean(name), tostring(quality), tostring(ilvl), tostring(minLevel), clean(itype or ""), clean(subtype or ""), (equipLoc and equipLoc ~= "") and (" " .. equipLoc) or "",
-				tostring(stack), money(num(sell)), ah and money(price) or "(Auctionator not loaded)", tostring(have or "?"), #stats > 0 and (" | stats: " .. tconcat(stats, " ")) or "")
+				tostring(stack), money(num(sell)), ah and money(price) or "(Auctionator not loaded)", tostring(have or "?"), #stats > 0 and (" | stats: " .. tconcat(stats, " ")) or "", bis)
 		end
 	end
 	return L
