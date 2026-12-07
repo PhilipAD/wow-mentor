@@ -1242,14 +1242,17 @@ local function sItemWatch()
 			-- item can be judged against the staff plan and the one-hander plan at once. Nothing is changed: it only reads.
 			local bis = ""
 			local gbs = FLB and FLB.GetGainBySetup
-			if gbs and link then
-				local gains, loading = try(gbs, link)
-				if type(gains) == "table" then
+			if not gbs then bis = " | BiS gain: this BiS version has no per-setup gain"
+			elseif link then
+				local okG, gains, loading = pcall(gbs, link)
+				if not okG then bis = " | BiS gain: error " .. clean(tostring(gains))
+				elseif type(gains) == "table" then
 					local parts = {}
 					for key, g in pairs(gains) do parts[#parts+1] = strfmt("%s %s", tostring(key), g and strfmt("%+.1f", g) or "no gain") end
 					table.sort(parts)
-					bis = #parts > 0 and (" | BiS gain by setup: " .. tconcat(parts, ", ")) or ""
-				elseif loading then bis = " | BiS gain: loading" end
+					bis = #parts > 0 and (" | BiS gain by setup: " .. tconcat(parts, ", ")) or " | BiS gain: no setup to judge it in"
+				elseif loading then bis = " | BiS gain: loading"
+				else bis = " | BiS gain: not available (not gear, or BiS has no data for it)" end
 			end
 			L[#L+1] = strfmt("#%d %s | quality %s | ilvl %s | req level %s | %s %s%s | stack %s | vendor sells for %s | AH %s | owned %s%s%s",
 				id, clean(name), tostring(quality), tostring(ilvl), tostring(minLevel), clean(itype or ""), clean(subtype or ""), (equipLoc and equipLoc ~= "") and (" " .. equipLoc) or "",
