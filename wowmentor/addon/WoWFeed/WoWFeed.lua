@@ -879,6 +879,37 @@ local function sProfessions()
 	return L
 end
 
+-- Forever Leveling BiS gain for the items asked about (wowui watch), under each weapon setup his spec can use: the same numbers
+-- the BiS window shows, one per setup, so an item can be judged against the staff plan and the one-hander plan at once. Read only.
+-- A line says "loading" while the game fetches the item, or why no gain is shown; it never stops the ITEM_WATCH section.
+local function sBisGains()
+	local L = {}
+	local ids = WoWFeedUI and WoWFeedUI.watchList and WoWFeedUI.watchList() or {}
+	if #ids == 0 then return { "(empty: `wowui watch <ids>` asks for the BiS gain of items too)" } end
+	local FLB = rawget(_G, "ForeverLevelingBiS_API")
+	local gbs = FLB and FLB.GetGainBySetup
+	if not gbs then return { "(no per-setup gain: the Forever Leveling BiS addon is missing or older than this)" } end
+	local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+	for _, id in ipairs(ids) do
+		local name, link = getInfo(id)
+		if not link then
+			if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+			L[#L+1] = strfmt("#%d BiS gain: loading (item data not cached yet)", id)
+		else
+			local okG, gains, loading = pcall(gbs, link)
+			if not okG then L[#L+1] = strfmt("#%d %s | BiS gain: error %s", id, clean(name or "?"), clean(tostring(gains)))
+			elseif type(gains) == "table" then
+				local parts = {}
+				for key, g in pairs(gains) do parts[#parts+1] = strfmt("%s %s", tostring(key), g and strfmt("%+.1f", g) or "no gain") end
+				table.sort(parts)
+				L[#L+1] = #parts > 0 and strfmt("#%d %s | BiS gain by setup: %s", id, clean(name), tconcat(parts, ", ")) or strfmt("#%d %s | BiS gain: no setup to judge it in", id, clean(name))
+			elseif loading then L[#L+1] = strfmt("#%d %s | BiS gain: loading (gear data not ready)", id, clean(name))
+			else L[#L+1] = strfmt("#%d %s | BiS gain: not available (not gear, or no BiS data for it)", id, clean(name)) end
+		end
+	end
+	return L
+end
+
 -- Flight paths: the node list is only readable while the taxi map is open, so it is saved when the map opens.
 local function captureTaxi()
 	if not NumTaxiNodes then return end
@@ -1223,7 +1254,6 @@ local function sItemWatch()
 	local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 	local getStats = (C_Item and C_Item.GetItemStats) or GetItemStats
 	local getCount = (C_Item and C_Item.GetItemCount) or GetItemCount
-	local FLB = rawget(_G, "ForeverLevelingBiS_API")
 	local ah = Auctionator and Auctionator.API and Auctionator.API.v1 and Auctionator.API.v1.GetAuctionPriceByItemID
 	local function money(c) if not c then return "?" end return c >= 10000 and strfmt("%dg%02ds", math.floor(c / 10000), math.floor((c % 10000) / 100)) or (c >= 100 and strfmt("%ds%02dc", math.floor(c / 100), c % 100) or (c .. "c")) end
 	for _, id in ipairs(ids) do
@@ -1238,25 +1268,9 @@ local function sItemWatch()
 			table.sort(stats)
 			local price = ah and num(try(ah, "WoWFeed", id)) or nil
 			local have = num(try(getCount, id, true))
-			-- Forever Leveling BiS: the gain for him, under each weapon setup his spec can use (what its window would show), so one
-			-- item can be judged against the staff plan and the one-hander plan at once. Nothing is changed: it only reads.
-			local bis = ""
-			local gbs = FLB and FLB.GetGainBySetup
-			if not gbs then bis = " | BiS gain: this BiS version has no per-setup gain"
-			elseif link then
-				local okG, gains, loading = pcall(gbs, link)
-				if not okG then bis = " | BiS gain: error " .. clean(tostring(gains))
-				elseif type(gains) == "table" then
-					local parts = {}
-					for key, g in pairs(gains) do parts[#parts+1] = strfmt("%s %s", tostring(key), g and strfmt("%+.1f", g) or "no gain") end
-					table.sort(parts)
-					bis = #parts > 0 and (" | BiS gain by setup: " .. tconcat(parts, ", ")) or " | BiS gain: no setup to judge it in"
-				elseif loading then bis = " | BiS gain: loading"
-				else bis = " | BiS gain: not available (not gear, or BiS has no data for it)" end
-			end
-			L[#L+1] = strfmt("#%d %s | quality %s | ilvl %s | req level %s | %s %s%s | stack %s | vendor sells for %s | AH %s | owned %s%s%s",
+			L[#L+1] = strfmt("#%d %s | quality %s | ilvl %s | req level %s | %s %s%s | stack %s | vendor sells for %s | AH %s | owned %s%s",
 				id, clean(name), tostring(quality), tostring(ilvl), tostring(minLevel), clean(itype or ""), clean(subtype or ""), (equipLoc and equipLoc ~= "") and (" " .. equipLoc) or "",
-				tostring(stack), money(num(sell)), ah and money(price) or "(Auctionator not loaded)", tostring(have or "?"), #stats > 0 and (" | stats: " .. tconcat(stats, " ")) or "", bis)
+				tostring(stack), money(num(sell)), ah and money(price) or "(Auctionator not loaded)", tostring(have or "?"), #stats > 0 and (" | stats: " .. tconcat(stats, " ")) or "")
 		end
 	end
 	return L
@@ -1447,7 +1461,7 @@ local tickN = 0
 local function tickBody()
 	tickN = tickN + 1
 	push("summary", safe(sSummary), 5); push("fast", safe(sPlayerFast), 5)
-	if tickN % 3 == 0 then push("guides", safe(sGuides), 40); push("guides_done", safe(sGuidesDone), 120); push("readiness", safe(sReadiness), 30); push("spell_watch", safe(sSpellWatch), 30); push("marks", safe(sMarks), 30); push("item_watch", safe(sItemWatch), 60); push("merchant", safe(sMerchant), 30); push("auras", safe(sAuras), 20); push("group", safe(sGroup), 30); push("nearby", safe(sNearby), 30) end
+	if tickN % 3 == 0 then push("guides", safe(sGuides), 40); push("guides_done", safe(sGuidesDone), 120); push("readiness", safe(sReadiness), 30); push("spell_watch", safe(sSpellWatch), 30); push("marks", safe(sMarks), 30); push("item_watch", safe(sItemWatch), 60); push("bis_gain", safe(sBisGains), 60); push("merchant", safe(sMerchant), 30); push("auras", safe(sAuras), 20); push("group", safe(sGroup), 30); push("nearby", safe(sNearby), 30) end
 	if tickN % 15 == 0 or dirty.slow then
 		dirty.slow = false
 		push("stats", safe(sStats), 120); push("equipment", safe(sEquipment), 300); push("bags", safe(sBags), 300)
