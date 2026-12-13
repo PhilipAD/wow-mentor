@@ -434,7 +434,9 @@ def cmd_waypoint(a):
 
 def cmd_action(a):
     op = {"op": "action", "name": a.name}
-    for k in ("text", "sound", "quest", "cmd", "guide", "step"):
+    if a.name == "ui" or getattr(a, "cmd", None) in ("restore", "rescue", "unstack"):
+        op["name"] = "ui"
+    for k in ("text", "sound", "quest", "cmd", "guide", "step", "panel"):
         if getattr(a, k, None) is not None:
             op[k] = getattr(a, k)
     if getattr(a, "on", None) is not None:
@@ -667,6 +669,1206 @@ def cmd_feed(a):
     sys.stdout.write(body.decode("utf-8", "replace"))
 
 
+def cmd_combat(a):
+    """Read WoWCombatLog*.txt: fights, rotation model, advice. --watch keeps reading and tells the coach after each fight."""
+    from . import combatlog as C
+    if a.status:
+        return combat_status(a, C)
+    if a.watch:
+        return combat_watch(a, C)
+    paths = [a.file] if a.file else C.newest_logs(a.files)
+    if not paths:
+        fail(["no combat log found. Turn on /combatlog in game (the addon does it at login), fight something, and retry; or pass --file"])
+    rep = C.report(paths, me=a.me, last=a.last, kind=a.kind)
+    if a.brief:
+        rep = {"ok": True, "advice": rep["advice"], "fights": [{k: f[k] for k in ("kind", "seconds", "dps", "damage", "active_pct", "dot_uptime", "kills", "deaths", "taken")} for f in rep["fights"]]}
+    elif not a.model:
+        rep.pop("rotation", None)
+    print(json.dumps(rep))
+
+
+def combat_home():
+    d = os.path.join(os.path.expanduser("~"), ".wowmentor", "coach")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def combat_write(C, fights, path_latest, path_hist, new):
+    """Readable copy of what the watcher knows: newest fights, advice, model summary; plus an append-only history."""
+    rot = C.rotation(fights[-30:])
+    tips = C.advice(fights[-10:], rot)
+    L = ["# Combat review (updated %s)" % time.strftime("%Y-%m-%d %H:%M:%S"), "", "## Advice"] + ["- " + t for t in tips] if tips else ["# Combat review", "", "No advice yet."]
+    L += ["", "## Last fights"]
+    for f in fights[-10:][::-1]:
+        top = ", ".join("%s %d%%" % (x["spell"], round(x["share"] * 100)) for x in f["spells"][:3])
+        L.append("- %s %ds %d DPS (active %d%%, mana used %d, taken %d%s) %s" % (f["kind"], f["seconds"], f["dps"], f["active_pct"], f["mana_spent"], f["taken"], ", DIED" if f["deaths"] else "", top))
+    if rot.get("ok"):
+        L += ["", "## Model (best policy by targets and fight length, DPS)"]
+        for sc in rot["scenarios"]:
+            L.append("- %d target(s), %ds: %s %.0f" % (sc["targets"], sc["seconds"], sc["best"], sc["best_dps"]))
+        if rot.get("missing"):
+            L.append("- not modelled yet (cast them once in a log): " + ", ".join(rot["missing"]))
+    with open(path_latest, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(L) + "\n")
+    with open(path_hist, "a", encoding="utf-8") as fh:
+        for f in new:
+            fh.write(json.dumps({k: f[k] for k in ("start", "seconds", "kind", "dps", "damage", "active_pct", "dot_uptime", "taken", "deaths", "kills")}) + "\n")
+
+
+def no_source(t):
+    return re.sub(r"\s*\((?:Wowhead|wowfdb|wowcamp|Blizzard|Warcraft)[^\n]*\)$", "", t or "")
+
+
+def fight_fixes(C, f, rot=None):
+    """Up to three short fixes for one fight, most important first. Each is one short line."""
+    out = []
+    if f["deaths"]:
+        if f["kind"] == "pvp":
+            from . import combatknow as K
+            m = K.MATCHUPS.get(K.class_from_spells(f.get("enemy_spells", [])) or "")
+            out.append("You died. Next time: %s." % m[1] if m else "You died. Fear early and keep distance.")
+        else:
+            out.append("You died. Fear one mob early, use the Healthstone before half health.")
+    ticking = {x["spell"] for x in f["spells"] if x["ticks"]}
+    low = sorted(((v, k) for k, v in f["dot_uptime"].items() if k in ticking and v < 0.85 and not k.startswith(C.CHANNELS)), key=lambda x: x[0])
+    if low and f["seconds"] >= 12:
+        out.append("%s was up only %d%%. Recast it just before it ends." % (low[0][1], round(low[0][0] * 100)))
+    if f["active_pct"] < 85 and f["seconds"] >= 10:
+        out.append("Idle %.0fs. Queue the next spell sooner." % f["idle_s"])
+    if f["seconds"] >= 25 and f["kind"] in ("pack1", "pack2", "boss") and not C.curses_cast(f):
+        out.append("No curse cast. Curse of Weakness (20 mana) on hard hitters, Tongues on casters.")
+    n = {"pack1": 1, "pack2": 2, "pack3": 3, "pack4": 4}.get(f["kind"])
+    if rot and rot.get("ok") and n and f["casts"] >= 3 and f["dps"] >= 5:
+        near = min((sc for sc in rot["scenarios"] if sc["targets"] == n), key=lambda sc: abs(sc["seconds"] - f["seconds"]), default=None)
+        if near and 0.6 <= near["seconds"] / f["seconds"] <= 1.6 and near["best_dps"] > f["dps"] * 1.12:
+            how = {"filler": "Only your main damage spell", "dots1": "DoTs on one target, then Shadow Bolt", "dotsall": "DoTs on every target, then Shadow Bolt"}[near["best"]]
+            if near["best_dps"] <= f["dps"] * 2:          # a bigger gap is more likely the model being generous than a real gain: give the order, not a number
+                out.append("%s: about %.0f DPS (you did %.0f)." % (how, near["best_dps"], f["dps"]))
+            else:
+                out.append("Order to use: %s." % how[0].lower() + how[1:] if False else "Order to use: %s." % (how[0].lower() + how[1:]))
+    if n == 1 and f["seconds"] < 12 and any(x["spell"] in ("Bane of Agony", "Siphon Life") and x["casts"] for x in f["spells"]):
+        out.append("Short fight: skip Bane of Agony and Siphon Life.")
+    if n and n >= 3 and f["seconds"] <= 25 and not any(x["spell"] in ("Hellfire", "Rain of Fire") and x["casts"] for x in f["spells"]):
+        out.append("3 or more that die fast: Hellfire or Rain of Fire.")
+    return out[:3]
+
+
+def fight_page(C, f, rot=None):
+    """One page of the fight review, laid out in short lines: numbers, damage, DoTs, then what to do better."""
+    kind = f["kind"].replace("pack", "pack of ").replace("pvp", "PvP")
+    foe = ""
+    if f["kind"] == "pvp":
+        from . import combatknow as K
+        cls = K.class_from_spells(f.get("enemy_spells", []))
+        who = next((x["name"] for x in f["targets"] if x.get("player")), None)
+        foe = " vs %s" % (cls or (who.split("-")[0] if who else "a player"))
+    elif f["targets"]:
+        foe = " vs " + f["targets"][0]["name"]
+    title = "%s %s%s" % (time.strftime("%H:%M", time.localtime(f["start"])), kind, foe)
+    H = "[c=#f5c518]%s[/c]"
+    L = ["%d DPS   %ds   cast %d%%   took %d%s" % (f["dps"], f["seconds"], f["active_pct"], f["taken"], "   [c=#ff5a36]died[/c]" if f["deaths"] else "")]
+    dmg = [x for x in f["spells"] if x["damage"]][:4]
+    if dmg:
+        L.append(H % "Damage")
+        L += ["  %s %d%%" % (x["spell"].replace("Pet: ", "Pet "), round(x["share"] * 100)) for x in dmg]
+    ticking = {x["spell"] for x in f["spells"] if x["ticks"]}
+    up = [(k, v) for k, v in f["dot_uptime"].items() if k in ticking]
+    if up:
+        L.append(H % "DoTs up")
+        L += ["  %s %d%%" % (k, round(v * 100)) for k, v in up[:4]]
+    fixes = fight_fixes(C, f, rot)
+    L.append(H % "Do better")
+    L += ["  %d. %s" % (i, x) for i, x in enumerate(fixes, 1)] if fixes else ["  Clean fight. Nothing to fix."]
+    return {"title": title, "text": "\n".join(L)[:690]}
+
+
+PAGER_MAX, PAGER_BYTES = 80, 12000      # the overlay document has a size limit, so the panel holds the newest fights that fit; the file keeps all
+
+
+def fight_pages_store(C, fights, rot=None, path=None):
+    """Every fight ever reviewed is kept in fight-pages.jsonl (one line each, keyed by its start time). Returns the newest pages that
+    fit the overlay, newest first."""
+    path = path or os.path.join(combat_home(), "fight-pages.jsonl")
+    known = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for ln in fh:
+                try:
+                    r = json.loads(ln)
+                    known[r["start"]] = r
+                except (ValueError, KeyError):
+                    pass
+    except OSError:
+        pass
+    new = []
+    for f in fights:
+        key = round(f["start"], 1)
+        if key not in known:
+            pg = fight_page(C, f, rot)
+            known[key] = {"start": key, "title": pg["title"], "text": pg["text"]}
+            new.append(known[key])
+    if new:
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                for r in new:
+                    fh.write(json.dumps(r) + "\n")
+        except OSError:
+            pass
+    out, size = [], 0
+    for key in sorted(known, reverse=True)[:PAGER_MAX]:
+        r = known[key]
+        size += len(r["title"]) + len(r["text"]) + 30
+        if size > PAGER_BYTES:
+            break
+        day = time.strftime("%d %b ", time.localtime(r["start"])) if time.time() - r["start"] > 20 * 3600 else ""
+        out.append({"title": day + r["title"], "text": r["text"]})
+    return out
+
+
+def combat_panel_ops(C, fights):
+    """Text-only updates for the `fights` panel (created once, then only its content changes, so wherever the player puts it stays)."""
+    rot = C.rotation(fights[-30:]) if fights else {"ok": False}
+    by = {}
+    for f in fights[-30:]:
+        by.setdefault(f["kind"], []).append(f["dps"])
+    avg = ", ".join("%s %d" % (k.replace("pack", "pack "), round(sum(v) / len(v))) for k, v in sorted(by.items())) or "none yet"
+    ops = [{"op": "child", "panel": "fights", "component": {"id": "avg", "type": "text", "muted": True, "text": "Average DPS: " + avg}}]
+    if fights:
+        pages = fight_pages_store(C, fights, rot)
+        ops.append({"op": "child", "panel": "fights", "component": {"id": "last", "type": "pager", "pages": pages}})
+    else:
+        ops.append({"op": "child", "panel": "fights", "component": {"id": "last", "type": "text", "text": "No fights logged yet. Fight something with /combatlog on."}})
+    pats = C.patterns(fights)
+    if pats:
+        ops.append({"op": "child", "panel": "fights", "component": {"id": "patterns", "type": "callout", "level": "tip", "title": "Patterns over %d fights" % len(fights),
+                                                                  "text": "\n".join("%d. %s" % (i, p) for i, p in enumerate(pats, 1))}})
+    ops.append({"op": "remove", "panel": "fights", "child": "tip"})
+    ops.append({"op": "remove", "panel": "fights", "child": "ref"})
+    return ops
+
+
+def combat_status(a, C):
+    d = combat_home()
+    hb = os.path.join(d, "combat-heartbeat")
+    age = round(time.time() - os.path.getmtime(hb)) if os.path.exists(hb) else None
+    logs = C.newest_logs(1)
+    print(json.dumps({"ok": age is not None and age < 120, "watcher_heartbeat_age_s": age, "log": os.path.basename(logs[0]) if logs else None,
+                      "log_bytes": os.path.getsize(logs[0]) if logs else 0, "reference_updated": __import__("wowmentor.agent.combatknow", fromlist=["x"]).UPDATED, "reference_age_days": __import__("wowmentor.agent.combatknow", fromlist=["x"]).days_old(),
+                      "latest": os.path.join(d, "combat-latest.md"), "history": os.path.join(d, "combat-history.jsonl")}))
+
+
+def combat_watch(a, C):
+    """Poll the newest log; after each finished fight say one line to the coach inbox (--coach) and print it."""
+    seen, last_sig, last_file, again, first, first_panel = 0, None, None, False, True, True
+    rank_since = None
+    home = combat_home()
+    try:
+        ev_since = get_ok(a, "events?limit=1")["last_eid"]
+    except SystemExit:
+        ev_since = None
+    while True:
+        if wait_for_local_game():
+            try:
+                ev_since = get_ok(a, "events?limit=1")["last_eid"]      # skip what happened while the other computer was playing
+            except SystemExit:
+                pass
+        # live deaths: the addon reports a death within seconds, the log file only minutes later
+        try:
+            if ev_since is not None:
+                res = get_ok(a, events_route(argparse.Namespace(types="death", limit=20, wait=None), ev_since))
+                ev_since = res.get("next", ev_since)
+                for e in res.get("events", []):
+                    if (e.get("data") or {}).get("selftest"):
+                        with open(os.path.join(home, "selftest-death"), "w") as fh:
+                            fh.write(str(time.time()))
+                        continue
+                    txt = C.death_text(e.get("data") or {})
+                    print(txt, flush=True)
+                    ops = [{"op": "child", "panel": "fights", "component": {"id": "death", "type": "callout", "level": "bad", "title": "Last death", "text": txt}}]
+                    if a.coach:
+                        ops.append({"op": "coach", "text": txt[:390], "chat": True, "toast": False})
+                    send(base_url(a), ops, None, True)
+        except SystemExit:
+            pass
+        except Exception as e:
+            print(json.dumps({"death_watch_error": type(e).__name__}), flush=True)
+        # the group's damage ranking after each fight, and how long he stood idle: both come from the addon as events
+        try:
+            if ev_since is not None:
+                res = get_ok(a, events_route(argparse.Namespace(types="meter_rank,idle_episode,instance_entered,instance_left", limit=40, wait=None), rank_since if rank_since is not None else ev_since))
+                rank_since = res.get("next", rank_since)
+                for e in res.get("events", []):
+                    d = e.get("data") or {}
+                    if e.get("type") == "meter_rank":
+                        with open(os.path.join(home, "rank.jsonl"), "a", encoding="utf-8") as fh:
+                            fh.write(json.dumps(dict(d, t=e.get("t"))) + "\n")
+                        if a.coach and d.get("of", 0) >= 2:
+                            send(base_url(a), {"op": "coach", "text": rank_line(d)[:390], "chat": True, "toast": False}, None)
+                        try:                                 # the three numbers he steers by, on the Fights window
+                            from . import insights as INS3
+                            tt = INS3.targets_text(load_ranks())
+                            if tt:
+                                send(base_url(a), [{"op": "child", "panel": "fights", "component": {"id": "targets", "type": "callout", "level": "tip", "title": "Your targets (last 10 group fights)", "text": tt}}], None, True)
+                        except SystemExit:
+                            pass
+                    elif e.get("type") == "instance_entered":
+                        with open(os.path.join(home, "instance.json"), "w", encoding="utf-8") as fh:
+                            json.dump({"t": e.get("t"), "zone": d.get("zone")}, fh)
+                    elif e.get("type") == "instance_left":
+                        from . import insights as INS2
+                        try:
+                            with open(os.path.join(home, "instance.json"), encoding="utf-8") as fh:
+                                ent = json.load(fh)
+                        except (OSError, ValueError):
+                            ent = {"t": (e.get("t") or time.time()) - 3 * 3600, "zone": d.get("zone")}
+                        rep = INS2.dungeon_report(load_ranks(), ent.get("t") or 0, e.get("t") or time.time(), d.get("zone") or ent.get("zone"))
+                        if rep and a.coach:
+                            send(base_url(a), {"op": "coach", "text": rep[:390], "chat": True, "toast": False}, None)
+                    elif e.get("type") == "idle_episode":
+                        with open(os.path.join(home, "idle.jsonl"), "a", encoding="utf-8") as fh:
+                            fh.write(json.dumps({"t": e.get("t"), "secs": d.get("secs")}) + "\n")
+        except SystemExit:
+            pass
+        except Exception as e:
+            print(json.dumps({"rank_watch_error": type(e).__name__}), flush=True)
+        try:
+            with open(os.path.join(home, "combat-heartbeat"), "w") as fh:
+                fh.write(str(int(time.time())))
+        except OSError:
+            pass
+        cur = C.newest_logs(1)
+        sig = (cur[0], os.path.getsize(cur[0])) if cur else None
+        if cur and cur[0] != last_file:
+            seen, last_file = 0, cur[0]
+        if cur and (sig != last_sig or again):
+            last_sig = sig
+            res = C.analyse(C.read_lines(cur), me=a.me)
+            fights = [f for f in res["fights"] if time.time() - (f["start"] + f["seconds"]) > C.GAP + 2]
+            again = len(res["fights"]) > len(fights)
+            if first and not a.replay:
+                seen, first = len(fights), False
+            for f in fights[seen:]:
+                tips = C.advice([f])
+                line = "%s %ds: %d DPS%s%s" % (f["kind"], f["seconds"], f["dps"], " | " + no_source(tips[0]) if tips else " | clean", " | died" if f["deaths"] else "")
+                print(line, flush=True)
+                if a.coach and f["seconds"] >= 6:
+                    send(base_url(a), {"op": "coach", "text": line[:200], "chat": True, "toast": False}, None)      # chat = the Mentor tab, so it is seen even when the Coach panel is a hidden tab
+            if a.panel and (len(fights) > seen or first_panel):
+                try:
+                    send(base_url(a), combat_panel_ops(C, res["fights"]), None, True)
+                except SystemExit:
+                    pass
+                first_panel = False
+            if len(fights) > seen:
+                try:
+                    insights_refresh(a, C, fights, panel=a.panel)
+                except Exception as e:
+                    print(json.dumps({"insights_error": type(e).__name__}), flush=True)
+            if len(fights) > seen:
+                combat_write(C, res["fights"], os.path.join(home, "combat-latest.md"), os.path.join(home, "combat-history.jsonl"), fights[seen:])
+            seen = len(fights)
+        time.sleep(a.every)
+
+
+def cmd_points(a):
+    """Next talent point and next Legacy point, from the live feed. --panel keeps the overlay panel `points` (text only) current; --watch repeats."""
+    from . import points as PT
+    home = os.path.join(os.path.expanduser("~"), ".wowmentor", "coach")
+    lpath = os.path.join(home, "legacy-state.json")
+    st = PT.load_legacy(lpath)
+    changed = False
+    if a.legacy_free is not None:
+        st["free"], changed = a.legacy_free, True
+    for item in a.legacy_spent or []:
+        k, _, v = item.partition("=")
+        st["spent"][k.strip()], changed = int(v or 0), True
+    if changed:
+        PT.save_legacy(lpath, st)
+    last = None
+    while True:
+        if a.watch:
+            wait_for_local_game()
+        feed = read_feed(a)
+        if a.watch:                                   # once a minute while playing: the XP and gold series for `wowui insights`
+            try:
+                from . import progress as PG
+                PG.record(PG.sample(lambda n: feed_section(feed, n)), os.path.join(home, "progress.jsonl"))
+            except Exception:
+                pass
+        lines = PT.compose(feed_section(feed, "TALENTS_TRAITS"), feed_section(feed, "PROFESSIONS"), PT.load_legacy(lpath))
+        if lines != last:
+            if a.panel:
+                ops = [{"op": "child", "panel": "points", "component": {"id": k, "type": "text", "muted": k == "then", "text": v}} for k, v in lines.items() if v]
+                if not lines.get("then"):
+                    ops.append({"op": "remove", "panel": "points", "child": "then"})
+                try:
+                    send(base_url(a), ops, None, True)
+                except SystemExit:
+                    pass
+            last = lines
+        if not a.watch:
+            print(json.dumps({"ok": True, "lines": lines, "legacy": PT.load_legacy(lpath)}))
+            return
+        time.sleep(a.every)
+
+
+def _self(a_args):
+    import subprocess
+    r = subprocess.run([sys.argv[0]] + list(a_args), capture_output=True, text=True, timeout=120)
+    return r.stdout
+
+
+def cmd_incidents(a):
+    from . import guard as G
+    since = time.time() - a.hours * 3600 if a.hours else 0
+    print(json.dumps({"ok": True, "incidents": G.read_incidents(since, a.limit)}))
+
+
+def guard_once(a, G, state):
+    """One pass: new addon_error events, dead services. Returns the incidents written."""
+    out = []
+    res = get_ok(a, events_route(argparse.Namespace(types="addon_error", limit=50, wait=None), state.get("since")))
+    state["since"] = res.get("next", state.get("since"))
+    for e in res.get("events", []):
+        d = e.get("data") or {}
+        text = d.get("text") or ""
+        action = ""
+        title = G.guide_title_from_error(text)
+        if title and d.get("source") == "guidelime":
+            cands = []
+            for path in G.find_guides(_self(["tug", "list"]), title):
+                try:
+                    vs = json.loads(_self(["tug", "history", path])).get("versions", [])
+                except ValueError:
+                    continue
+                cands.append((path, G.newest_edit(vs)))
+            try:
+                last = json.loads(_self(["tug", "status"])).get("reload", {}).get("last_edit_id")
+            except ValueError:
+                last = None
+            pick = G.pick_revert(cands, last)
+            hour = [t for t in state.setdefault("reverts", []) if time.time() - t < 3600]
+            state["reverts"] = hour
+            if pick and len(hour) < G.MAX_REVERTS_PER_HOUR:
+                r = _self(["tug", "restore", pick[0], str(pick[1]), "--note", "guard: guide failed to parse after edit %d, undone" % pick[1]])
+                hour.append(time.time())
+                action = "undid edit %d on %s" % (pick[1], pick[0])
+                send(base_url(a), {"op": "coach", "text": "A guide error was caught (%s). I undid my last edit to %s: reload to apply." % (text[:80], pick[0].split("/")[-1]), "chat": False, "toast": False}, None)
+            else:
+                action = "no safe automatic fix; the mentor will look at it"
+        else:
+            action = "recorded"
+        out.append(G.incident("addon_error", text, action, {"source": d.get("source"), "eid": e.get("eid")}))
+    # services
+    st = sync_status()
+    if st.get("age_s") is not None and (st["age_s"] > 1800 or not st.get("ok")) and time.time() - state.get("sync_said", 0) > 3600:
+        state["sync_said"] = time.time()
+        out.append(G.incident("sync_problem", "two-Mac sync: %s (last run %s min ago)" % (st.get("note"), st["age_s"] // 60), "recorded; it retries every 5 minutes"))
+    if sys.platform == "darwin":
+        import subprocess
+        txt = subprocess.run(["launchctl", "list"], capture_output=True, text=True).stdout
+        for label in G.dead_services(txt):
+            subprocess.run(["launchctl", "kickstart", "-k", "gui/%d/%s" % (os.getuid(), label)], capture_output=True)
+            out.append(G.incident("service_down", label, "restarted"))
+    return out
+
+
+def cmd_guard(a):
+    from . import guard as G
+    state = {"since": None}
+    if state["since"] is None:
+        state["since"] = get_ok(a, "events?limit=1")["last_eid"]
+    while True:
+        if a.watch and wait_for_local_game():
+            try:
+                state["since"] = get_ok(a, "events?limit=1")["last_eid"]
+            except SystemExit:
+                pass
+        try:
+            for r in guard_once(a, G, state):
+                print(json.dumps(r), flush=True)
+        except SystemExit:
+            pass
+        except Exception as e:
+            print(json.dumps({"guard_error": type(e).__name__}), flush=True)
+        if not a.watch:
+            return
+        time.sleep(a.every)
+
+
+def context_refresh(a, why="manual", note_zone=None):
+    """Rebuild the zone-dependent overlay text from the live feed and the Forever database (text only, positions untouched)."""
+    from . import context as X, points as PT
+    feed = read_feed(a)
+    fast = feed_section(feed, "FAST")
+    zone, mapid = X.zone_of(fast), X.map_of(fast)
+    if not zone:
+        return {"ok": False, "why": why, "errors": ["no zone in the feed yet"]}
+    m = re.search(r"\blevel=(\d+)", feed_section(feed, "SUMMARY") or "")
+    level = int(m.group(1)) if m else None
+    def js(args):
+        try:
+            return json.loads(_self(args))
+        except ValueError:
+            return {}
+    squares, rares = js(["db", "squares"]), js(["db", "rares"])
+    stops = X.parse_route(_self(["route"]))
+    skills = PT.parse_skills(feed_section(feed, "PROFESSIONS"))
+    ops = [{"op": "panel", "id": "here", "title": "Kill and collect here: %s" % zone}]
+    ops += [{"op": "child", "panel": "here", "component": c} for c in X.here_components(zone, squares, rares, level, stops, mapid)]
+    ops.append({"op": "child", "panel": "playbook", "component": {"id": "l3", "type": "text", "text": X.now_line(stops, mapid)}})
+    ops.append({"op": "child", "panel": "next", "component": {"id": "tasks", "type": "checklist", "items": X.next_tasks(stops, mapid)}})
+    for cid, txt in X.gear_lines(feed_section(feed, "EQUIPMENT")).items():
+        ops.append({"op": "child", "panel": "gear", "component": {"id": cid, "type": "text", "text": txt}})
+    doc = js(["doc"])
+    doc = doc.get("doc", doc)
+    for p in doc.get("panels", []):
+        if p.get("id") == "crafts":
+            for c in p.get("children", []):
+                if c.get("text"):
+                    new = X.refresh_skills(c["text"], skills)
+                    if new != c["text"]:
+                        ops.append({"op": "child", "panel": "crafts", "component": dict(c, text=new)})
+    # PvP panel and the auction house panel (created once at a default place; after that only their text changes)
+    try:
+        from . import addons as AD, combatknow as K
+        have = set(p.get("id") for p in doc.get("panels", []))
+        live = X.live_addons(feed_section(feed, "ADDONS"))
+        if "pvp" not in have:
+            ops.append({"op": "panel", "id": "pvp", "title": "PvP", "anchor": "LEFT", "x": 20, "y": 60, "w": 280, "bgAlpha": 0.35, "accent": "#f5c518", "fontSize": 12, "visibility": {"combat": "dim", "idleFade": 40}})
+        tipf = lambda cls: (lambda m: ("%s: %s" % (m[1], m[2])) if m else None)(K.MATCHUPS.get(cls))
+        ops += [{"op": "child", "panel": "pvp", "component": c} for c in X.pvp_components(live, AD.pvp(), tipf)]
+        if "ah" not in have:
+            ops.append({"op": "panel", "id": "ah", "title": "At the auction house", "anchor": "TOP", "x": 0, "y": -110, "w": 380, "bgAlpha": 0.7, "accent": "#ff5a36", "fontSize": 13, "pin": True, "visibility": {"window": "auction"}})
+        craft = []
+        for p in doc.get("panels", []):
+            if p.get("id") == "squares":
+                stack = list(p.get("children", []))
+                while stack:
+                    c = stack.pop(0)
+                    if isinstance(c, dict):
+                        if "AH mats" in (c.get("text") or ""):
+                            craft.append(re.sub(r" \(.*?\)", "", c["text"]))
+                        stack += [x for x in (c.get("children") or []) if isinstance(x, dict)]
+        cj_t = max([X._n(live.get("craftersjournal", {}).get("scan_t"))] + [int(sc.get("time") or 0) for sc in ((AD.load_sv("CraftersJournal").get("CraftersJournalDB") or {}).get("scans") or {}).values() if isinstance(sc, dict)])
+        auc = (AD.prices()["sources"].get("Auctionator") or {}).get("age_s")
+        ops += [{"op": "child", "panel": "ah", "component": c} for c in X.ah_components(time.time(), cj_t, auc, craft)]
+    except Exception as e:
+        print(json.dumps({"context_panels_error": "%s: %s" % (type(e).__name__, str(e)[:120])}), flush=True)
+    try:
+        send(base_url(a), ops, None, True)
+    except SystemExit:
+        return {"ok": False, "why": why, "errors": ["could not send the overlay update"]}
+    _self(["marks-auto"])
+    # quests in the log that no guide hands in: tell the mentor (once each) so the step gets added in the right place
+    try:
+        from . import guard as G
+        seenp = os.path.join(G.HOME, "guide-gaps.json")
+        try:
+            with open(seenp, encoding="utf-8") as fh:
+                seen = set(json.load(fh))
+        except (OSError, ValueError):
+            seen = set()
+        from . import combatlog as CL
+        covered = X.turnin_ids_from_files([os.path.join(os.path.dirname(d), "Interface", "AddOns") for d in CL.log_dirs()])
+        if covered:
+            for qid, name, done in X.guide_gaps(X.log_quests(feed_section(feed, "QUESTS")), covered):
+                if qid not in seen:
+                    seen.add(qid)
+                    G.incident("guide_gap", "%s (#%d%s) is in the quest log but no guide hands it in" % (name, qid, ", complete" if done else ""),
+                               "mentor: add the turn-in step to the right guide next session", {"quest": qid})
+            with open(seenp, "w", encoding="utf-8") as fh:
+                json.dump(sorted(seen), fh)
+    except Exception:
+        pass
+    try:
+        from . import guard as G0
+        with open(os.path.join(G0.HOME, "context-last.json"), "w", encoding="utf-8") as fh:
+            json.dump({"t": time.time(), "why": why, "zone": zone, "ops": len(ops)}, fh)
+    except OSError:
+        pass
+    if note_zone:
+        from . import guard as G
+        G.incident("zone_entered", zone, "overlay refreshed; mentor: re-research this zone (Wowhead, hotfixes) next session", {"map": mapid})
+    return {"ok": True, "why": why, "zone": zone, "ops": len(ops)}
+
+
+def cmd_context(a):
+    """Refresh the zone-dependent panels now, or with --watch whenever the zone, the quest log or the level changes (and every 10 min)."""
+    if not a.watch:
+        print(json.dumps(context_refresh(a)))
+        return
+    since = get_ok(a, "events?limit=1")["last_eid"]
+    last_zone, due, last_full = None, 0.0, 0.0
+    from . import addons as AD, guard as GD
+    sv_seen = AD.newest_sv_mtime()
+    def addons_changed():
+        """Addon data reached disk (a /reload or logout): rewrite the digest and warn once a day when prices are stale."""
+        try:
+            os.makedirs(GD.HOME, exist_ok=True)
+            with open(os.path.join(GD.HOME, "addons-digest.md"), "w", encoding="utf-8") as fh:
+                fh.write(AD.digest())
+            pr = AD.prices()
+            fresh = len([1 for v in pr["items"].values() if v["age_s"] < 3 * 86400])
+            mark = os.path.join(GD.HOME, "price-nudge")
+            if fresh < 500 and (not os.path.exists(mark) or time.time() - os.path.getmtime(mark) > 86400):
+                open(mark, "w").close()
+                send(base_url(a), {"op": "coach", "text": "Auction prices are old (%d fresh items). At the auction house run a full scan and keep the window open until it finishes, then /reload." % fresh, "chat": True, "toast": False}, None)
+        except SystemExit:
+            pass
+        except Exception as e:
+            print(json.dumps({"addons_error": type(e).__name__}), flush=True)
+    addons_changed()
+    trig = "zone_changed,quest_accepted,quest_turned_in,quest_complete,quest_removed,level_up,login,window_open"
+    ah_said = 0.0
+    print(json.dumps(context_refresh(a, "start")), flush=True)
+    last_full = time.time()
+    while True:
+        if wait_for_local_game():
+            try:
+                since = get_ok(a, "events?limit=1")["last_eid"]
+            except SystemExit:
+                pass
+        try:
+            res = get_ok(a, events_route(argparse.Namespace(types=trig, limit=100, wait=None), since))
+            since = res.get("next", since)
+            zone_new = None
+            for e in res.get("events", []):
+                if e["type"] == "level_up" and not (e.get("data") or {}).get("selftest"):
+                    try:
+                        print(json.dumps(dict(kit_check(a, announce=True), why="level")), flush=True)
+                    except (SystemExit, Exception) as ex:
+                        print(json.dumps({"kit_error": type(ex).__name__}), flush=True)
+                if e["type"] == "window_open":
+                    if (e.get("data") or {}).get("window") == "auction" and time.time() - ah_said > 1800:
+                        ah_said = time.time()
+                        due = time.time() + 1          # the auction panel shows by itself; refresh its text now
+                    continue
+                if e["type"] == "zone_changed":
+                    z = (e.get("data") or {}).get("zone")
+                    if z and z != last_zone:
+                        zone_new, last_zone = z, z
+                        due = time.time() + 5
+                else:
+                    due = due or time.time() + 15
+            m = AD.newest_sv_mtime()
+            if m > sv_seen + 1:
+                sv_seen = m
+                addons_changed()
+                print(json.dumps({"addons": "data changed on disk, digest rewritten"}), flush=True)
+                try:
+                    with open(os.path.join(GD.HOME, "master.md"), "w", encoding="utf-8") as fh:
+                        fh.write(master_view(a))
+                except (SystemExit, OSError, Exception):
+                    pass
+            if (due and time.time() >= due) or time.time() - last_full > 600:
+                print(json.dumps(context_refresh(a, "zone" if zone_new else "events", note_zone=zone_new)), flush=True)
+                due, last_full = 0.0, time.time()
+        except SystemExit:
+            pass
+        except Exception as e:
+            print(json.dumps({"context_error": type(e).__name__}), flush=True)
+        time.sleep(a.every)
+
+
+def cmd_addons(a):
+    """Other addons as data: list (what each is for, data age), data <addon> [--path a.b.c], prices [ids or names], plan."""
+    from . import addons as AD
+    if a.what == "list":
+        print(json.dumps({"ok": True, "note": "addon data reaches disk only at /reload or logout: age_s is how old it is", "addons": AD.inventory()}))
+    elif a.what == "data":
+        if not a.args:
+            fail(["addons data <addon> [--path a.b.c] [--full]"])
+        v = AD.dig(AD.load_sv(a.args[0]), a.path)
+        print(json.dumps({"ok": v is not None, "addon": a.args[0], "path": a.path or "", "value": v if a.full else AD.shape(v, a.depth)}, default=str))
+    elif a.what == "prices":
+        pr = AD.prices()
+        want = []
+        for x in a.args:
+            if x.isdigit():
+                want.append((int(x), None))
+            else:
+                try:
+                    res = json.loads(_self(["db", "item", "--name", x]))
+                    want += [(it["id"], it.get("name")) for it in res.get("items", [])[:5]]
+                except (ValueError, KeyError):
+                    pass
+        rows = []
+        for iid, name in want:
+            r = pr["items"].get(iid)
+            rows.append(dict(r or {"min": None}, id=iid, name=name, text=AD.gold(r["min"]) if r else "no price seen"))
+        print(json.dumps({"ok": True, "sources": pr["sources"], "known_items": len(pr["items"]), "prices": rows}))
+    elif a.what == "plan":
+        print(json.dumps(dict(AD.profession_plan(), ok=True), default=str))
+    elif a.what in ("pvp", "bank", "rares", "loot"):
+        fn = {"pvp": AD.pvp, "bank": AD.bank, "rares": AD.rares, "loot": AD.loot_seen}[a.what]
+        print(json.dumps({"ok": True, a.what: fn()}, default=str))
+    elif a.what == "digest":
+        sys.stdout.write(AD.digest())
+    elif a.what == "shoplist":
+        if len(a.args) < 2:
+            fail(["addons shoplist <list name> <item name>...  (makes an Auctionator shopping list in the game)"])
+        run(a, {"op": "action", "name": "ah_list", "text": a.args[0], "items": a.args[1:]})
+    else:
+        fail(["addons list | data <addon> [--path] | prices <item id or name>... | plan | pvp | bank | rares | loot | digest | shoplist <name> <items>"])
+
+
+def cmd_selftest(a):
+    """End-to-end check of every trigger: injects harmless test events and waits for each watcher to react. Prints one row per check."""
+    import subprocess, statistics
+    from . import guard as G, addons as AD, points as PT, combatlog as CL
+    rows = []
+    def row(name, ok, detail):
+        rows.append({"check": name, "ok": bool(ok), "detail": detail})
+    def push(etype, data):
+        ev = {"events": [{"type": etype, "t": int(time.time()), "src": "selftest:%s" % uuid.uuid4().hex[:10], "data": data}]}
+        code, _ = http(base_url(a) + "/events/push", json.dumps(ev).encode(), tries=2)
+        return code == 200
+    def wait(fn, secs):
+        t0 = time.time()
+        while time.time() - t0 < secs:
+            v = fn()
+            if v:
+                return round(time.time() - t0, 1)
+            time.sleep(1)
+        return None
+    def mtime(name):
+        p = os.path.join(G.HOME, name)
+        return os.path.getmtime(p) if os.path.exists(p) else 0
+    # 1 services
+    if sys.platform == "darwin":
+        dead = G.dead_services(subprocess.run(["launchctl", "list"], capture_output=True, text=True).stdout)
+        row("services running", not dead, "all up" if not dead else "down: " + ", ".join(dead))
+    # 2 the game is reporting
+    try:
+        st = get_ok(a, "state")
+        age = st.get("game_age_s")
+        row("game feed is live", age is not None and age < 30, "last report %ss ago" % age)
+    except SystemExit:
+        row("game feed is live", False, "server did not answer")
+    # 3 transport lag of real events
+    try:
+        evs = get_ok(a, "events?limit=400")["events"]
+        lag = [e["received_at"] - e["t"] for e in evs if e.get("boot") and e.get("received_at") and e.get("t")]
+        if lag:
+            row("event delay game to server", statistics.median(lag) < 15, "median %.1fs, worst %.1fs over %d events" % (statistics.median(lag), max(lag), len(lag)))
+    except SystemExit:
+        pass
+    # 4 guard: error -> incident
+    n0 = len(G.read_incidents())
+    tag = "selftest %s" % uuid.uuid4().hex[:6]
+    push("addon_error", {"source": "lua", "text": tag})
+    d = wait(lambda: any(tag in r.get("text", "") for r in G.read_incidents()[n0 - 1 if n0 else 0:]), 60)
+    row("error -> guard incident", d is not None, ("%ss" % d) if d is not None else "no incident within 60s")
+    # 5 context: auction window, quest change
+    for name, etype, data, secs in (("zone change -> panels refresh", "zone_changed", {"zone": "Selftest %s" % uuid.uuid4().hex[:5], "selftest": True}, 45),
+                                    ("level up -> panels refresh", "level_up", {"selftest": True}, 60),
+                                    ("auction window -> panels refresh", "window_open", {"window": "auction", "selftest": True}, 45),
+                                    ("quest change -> panels refresh", "quest_accepted", {"quest": 0, "selftest": True}, 60)):
+        m0 = mtime("context-last.json")
+        time.sleep(1.1)
+        push(etype, data)
+        d = wait(lambda: mtime("context-last.json") > m0, secs)
+        row(name, d is not None, ("%ss" % d) if d is not None else "no refresh within %ds" % secs)
+    # 6 death -> fights watcher
+    m0 = mtime("selftest-death")
+    time.sleep(1.1)
+    push("death", {"selftest": True, "killer": {"name": "selftest"}})
+    d = wait(lambda: mtime("selftest-death") > m0, 40)
+    row("death -> fights watcher", d is not None, ("%ss" % d) if d is not None else "not seen within 40s")
+    # 7 watchers' own heartbeats and freshness
+    hb = time.time() - mtime("combat-heartbeat")
+    row("fight log watcher heartbeat", hb < 60, "%ds ago" % hb)
+    logs = CL.newest_logs(1)
+    if logs:
+        row("combat log file", True, "game last wrote it %ds ago (the game writes it in bursts, so fight reviews lag by up to a few minutes)" % (time.time() - os.path.getmtime(logs[0])))
+    else:
+        row("combat log file", False, "none found: /combatlog is off")
+    sv = AD.newest_sv_mtime()
+    row("addon data -> digest", mtime("addons-digest.md") >= sv - 5, "digest written %ds after the last addon save" % (mtime("addons-digest.md") - sv))
+    # 8 points panel matches the game
+    try:
+        feed = read_feed(a)
+        want = PT.compose(feed_section(feed, "TALENTS_TRAITS"), feed_section(feed, "PROFESSIONS"), PT.load_legacy(os.path.join(G.HOME, "legacy-state.json")))
+        doc = json.loads(_self(["doc"]))
+        got = {c.get("id"): c.get("text") for p in doc.get("panels", []) if p.get("id") == "points" for c in p.get("children", [])}
+        row("next points panel is current", got.get("talent") == want.get("talent"), got.get("talent") or "panel missing")
+        ids = [p.get("id") for p in doc.get("panels", [])]
+        row("live addon data in the feed", bool(feed_section(feed, "ADDONS")), "ADDONS section " + ("present" if feed_section(feed, "ADDONS") else "missing (needs /reload with the new addon)"))
+        row("panels present", all(x in ids for x in ("next", "here", "fights", "points", "pvp", "ah")), ", ".join(ids))
+    except SystemExit:
+        row("next points panel is current", False, "could not read the feed")
+    # 9 coach messages shown in game
+    try:
+        doc = json.loads(_self(["doc"]))
+        acks = set(e["data"].get("id") for e in get_ok(a, "events?types=ack&limit=200")["events"])
+        old = [m["id"] for m in doc.get("inbox", []) if time.time() - m.get("t", 0) > 120]
+        miss = [i for i in old if i not in acks]
+        row("coach messages shown in game", not miss, "all %d older messages acknowledged" % len(old) if not miss else "sent but never displayed (inbox panel hidden and no chat line): %s" % miss)
+    except (SystemExit, ValueError, KeyError):
+        pass
+    # 10 has the game itself raised each event type (not just this test)? and has each in-game rule fired?
+    try:
+        evs = get_ok(a, "events?limit=400")["events"]
+        real = {}
+        for e in evs:
+            if e.get("boot") and not (e.get("data") or {}).get("selftest"):
+                real[e["type"]] = e["t"]
+                if e["type"] == "window_open":
+                    real["window_open:" + str((e.get("data") or {}).get("window"))] = e["t"]
+        for et in ("login", "zone_changed", "quest_accepted", "quest_turned_in", "quest_complete", "fight", "death", "level_up", "window_open:merchant", "window_open:trainer",
+                   "window_open:quest_reward", "window_open:loot", "window_open:auction", "readiness_changed", "buff_missing", "item_looted", "enemy_player", "ack", "addon_error"):
+            row("game raised: " + et, et in real, ("last %d min ago" % ((time.time() - real[et]) / 60)) if et in real else "not seen from the game in the last 400 events (unproven, not broken)")
+        fired = {}
+        for e in get_ok(a, "events?types=rule_fired&limit=400")["events"]:
+            fired[(e.get("data") or {}).get("rule")] = e["t"]
+        doc = json.loads(_self(["doc"]))
+        for r in doc.get("rules", []):
+            rid = r.get("id")
+            row("rule fired in play: %s" % rid, rid in fired, ("last %d min ago" % ((time.time() - fired[rid]) / 60)) if rid in fired else "has not fired in the stored history (its condition may simply not have happened)")
+    except (SystemExit, ValueError, KeyError):
+        pass
+    hard = [r for r in rows if not r["ok"] and not r["check"].startswith(("game raised:", "rule fired in play:"))]
+    print(json.dumps({"ok": not hard, "failed": [r["check"] for r in hard], "unproven": [r["check"] for r in rows if not r["ok"] and r not in hard], "rows": rows}, indent=1))
+
+
+def master_view(a):
+    """One page with everything the mentor knows right now, from the game, every addon, the guides and the watchers."""
+    from . import addons as AD, points as PT, guard as G, combatlog as CL, context as X
+    feed = read_feed(a)
+    L = ["# Master view (%s)" % time.strftime("%Y-%m-%d %H:%M"), ""]
+    sec = lambda n: feed_section(feed, n) or ""
+    from . import facts as FA
+    L += ["## Facts (use these, do not assume)"] + ["- %s: %s" % kv for kv in FA.compose(sec)[0]] + [""]
+    summ = [l for l in sec("SUMMARY").splitlines() if l.startswith("Level ")]
+    L += ["## Character", "- " + (summ[0] if summ else "unknown"), "- Zone: %s" % (X.zone_of(sec("FAST")) or "?")]
+    eq = re.search(r"Equipped items:.*$", sec("EQUIPMENT"), re.M)
+    if eq:
+        L.append("- " + eq.group(0))
+    pl = PT.compose(sec("TALENTS_TRAITS"), sec("PROFESSIONS"), PT.load_legacy(os.path.join(G.HOME, "legacy-state.json")))
+    L += ["", "## Points"] + ["- " + v for v in pl.values() if v]
+    g = re.search(r"current guide: (.+)$", sec("GUIDES"), re.M)
+    L += ["", "## Route", "- Guide: %s" % (g.group(1) if g else "?")]
+    stops = X.parse_route(_self(["route"]))
+    L += ["- Next stops: " + "; ".join("%s %s (%s)" % ("hand in" if s["kind"] == "turn-in" else "do", s["name"], s["zone"]) for s in stops[:5])]
+    gaps = [r["text"] for r in G.read_incidents() if r.get("kind") == "guide_gap"][-5:]
+    if gaps:
+        L += ["- Quests no guide hands in: " + "; ".join(x.split(" is in the quest log")[0] for x in gaps)]
+    L += ["", "## Professions and gold"]
+    sk = PT.parse_skills(sec("PROFESSIONS"))
+    L.append("- Skills: " + ", ".join("%s %d/%d" % (k, v[0], v[1]) for k, v in sk.items() if k in ("Alchemy", "Engineering", "Cooking", "First Aid", "Fishing", "Tailoring")))
+    try:
+        doc = json.loads(_self(["doc"]))
+    except ValueError:
+        doc = {}
+    for p in doc.get("panels", []):
+        if p.get("id") == "squares":
+            stack = list(p.get("children", []))
+            while stack:
+                c = stack.pop(0)
+                if isinstance(c, dict):
+                    if re.match(r"^[A-Z][A-Za-z ]+ \d+/\d+:", c.get("text") or ""):
+                        L.append("- Next craft: " + c["text"])
+                    stack += [x for x in (c.get("children") or []) if isinstance(x, dict)]
+    L += ["", "## Addons (what each knows now)"] + [l for l in AD.digest().splitlines()[2:] if l.strip()]
+    L += ["", "## Fights"]
+    logs = CL.newest_logs(1)
+    if logs:
+        fights = CL.analyse(CL.read_lines(logs))["fights"]
+        L.append("- %d fights in this log." % len(fights))
+        L += ["- " + p for p in CL.patterns(fights)]
+    L += ["", "## Problems caught (last day)"]
+    inc = [r for r in G.read_incidents(time.time() - 86400) if r.get("kind") in ("addon_error", "service_down") and "selftest" not in r.get("text", "")]
+    L += ["- %s: %s (%s)" % (r["kind"], r["text"][:110], r.get("action")) for r in inc[-6:]] or ["- none"]
+    L += ["", "## What the mentor can change", "- Guides: wowui tug (insert, replace, delete, new). Overlay: wowui panel/component/coach/toast/rule. Arrow: wowui waypoint.",
+          "- Auctionator: wowui addons shoplist. Other addons: read only (wowui addons data <addon>); their windows open with their slash commands (wowui addons list)."]
+    return "\n".join(L) + "\n"
+
+
+def cmd_master(a):
+    txt = master_view(a)
+    from . import guard as G
+    try:
+        with open(os.path.join(G.HOME, "master.md"), "w", encoding="utf-8") as fh:
+            fh.write(txt)
+    except OSError:
+        pass
+    sys.stdout.write(txt)
+
+
+def cmd_facts(a):
+    """Hard facts for planning (known flight points, hearthstone, riding, gold) and how to read every data source."""
+    from . import facts as FA, guard as G
+    feed = read_feed(a)
+    txt = FA.render(feed, lambda n: feed_section(feed, n))
+    try:
+        with open(os.path.join(G.HOME, "facts.md"), "w", encoding="utf-8") as fh:
+            fh.write(txt)
+    except OSError:
+        pass
+    sys.stdout.write(txt)
+
+
+def flight_warnings(a, text):
+    """Flight destinations in new guide text that he has not discovered (empty when the feed cannot be read)."""
+    try:
+        from . import facts as FA
+        feed = read_feed(a)
+        fp = FA.flight_points(feed_section(feed, "FLIGHTPATHS"))
+        return FA.check_text(text, fp["known"])
+    except (SystemExit, Exception):
+        return []
+
+
+def local_game_running():
+    """Is WoW running on THIS computer? The watchers act only then, so two Macs never both answer the same event."""
+    if sys.platform != "darwin":
+        return True
+    try:
+        import subprocess
+        return subprocess.run(["pgrep", "-f", "World of Warcraft.app/Contents/MacOS/World of Warcraft"], capture_output=True).returncode == 0
+    except Exception:
+        return True
+
+
+def wait_for_local_game(every=20):
+    """Block while the game is not running here. Returns True if it had to wait (callers then start from a clean state)."""
+    waited = False
+    while not local_game_running():
+        waited = True
+        time.sleep(every)
+    return waited
+
+
+def sync_status():
+    p = os.path.join(os.path.expanduser("~"), ".wowmentor", "sync-status.json")
+    try:
+        with open(p, encoding="utf-8") as fh:
+            st = json.load(fh)
+    except (OSError, ValueError):
+        return {"ok": False, "note": "no sync has run on this computer yet", "age_s": None}
+    st["age_s"] = int(time.time() - st.get("t", 0))
+    return st
+
+
+def cmd_macsync(a):
+    """Two-Mac sync: when it last ran here and whether it worked (it runs by itself every 5 minutes)."""
+    st = sync_status()
+    st["how"] = "newest file wins both ways: mentor code, notes, guide pack, WoWFeed addon, WTF/Account. Saved data is never written into a Mac while WoW runs there."
+    print(json.dumps(st))
+
+
+def fight_store(C, fights=None, path=None):
+    """All fights ever analysed, with their full numbers (fights.jsonl, keyed by start time). Adds `fights`, returns everything."""
+    path = path or os.path.join(combat_home(), "fights.jsonl")
+    known = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for ln in fh:
+                try:
+                    r = json.loads(ln)
+                    known[r["start"]] = r
+                except (ValueError, KeyError):
+                    pass
+    except OSError:
+        pass
+    new, seen_new = [], set()
+    for f in (fights or []):
+        k = round(f["start"], 1)
+        if k not in known and k not in seen_new:
+            seen_new.add(k); new.append(f)
+    if new:
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                for f in new:
+                    f = dict(f, start=round(f["start"], 1))
+                    known[f["start"]] = f
+                    fh.write(json.dumps(f) + "\n")
+        except OSError:
+            pass
+    return [known[k] for k in sorted(known)]
+
+
+def load_ranks():
+    """Every group fight the game's damage meter has shown him in (rank.jsonl, one line per fight)."""
+    out = []
+    try:
+        with open(os.path.join(combat_home(), "rank.jsonl"), encoding="utf-8") as fh:
+            for ln in fh:
+                try:
+                    out.append(json.loads(ln))
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    return out
+
+
+def rank_line(d):
+    """The scorecard line after a group fight: rank, damage, how he cast, and the one thing to fix. From the addon's meter_rank event."""
+    from .insights import parse_top
+    es = parse_top(d.get("top"))
+    best = max((e["dps"] for e in es if not e["me"]), default=0)
+    order = ", ".join("%s %s %.0f" % (e["name"].split(" ")[0], e["class"].title(), e["dps"]) for e in es[:4])
+    mine = d.get("dps") or 0
+    secs = d.get("fight_secs") or d.get("secs") or 0
+    casts, idle = d.get("casts"), d.get("idle") or 0
+    cpm = round(60.0 * casts / secs) if casts is not None and secs >= 8 else None
+    head = "Fight %ss: #%s of %s, %s%% of the damage, %s DPS" % (secs or "?", d.get("rank"), d.get("of"), d.get("share"), mine)
+    if best and mine and best > mine:
+        head += " (%d%% of the best, %.0f)" % (round(100 * mine / best), best)
+    elif es and es[0]["me"]:
+        head += " (you led)"
+    bits = []
+    if cpm is not None:
+        bits.append("casts %d a minute" % cpm)
+    if casts is not None and secs >= 8:
+        bits.append("idle %ds" % idle)
+    # the one thing to fix, most costly first (idle and cast rate are what his own fights showed matter most)
+    fix = ""
+    if secs >= 12 and idle >= 4 and secs and idle / float(secs) >= 0.1:
+        fix = " Fix: you stood idle %ds. Cast the moment the last one lands." % idle
+    elif cpm is not None and secs >= 15 and cpm < 18:
+        fix = " Fix: %d casts a minute. Your DPS jumps at 22 or more." % cpm
+    elif secs >= 15 and (d.get("rank") or 0) > 1 and best and mine < 0.7 * best:
+        fix = " Fix: keep every DoT up, then Shadow Bolt or wand, never stand still."
+    return head + ((", " + ", ".join(bits)) if bits else "") + "." + fix + " " + order
+
+
+def insights_refresh(a, C, fights, panel=True):
+    """Store the fights, recompute the findings, write insights.md and put the top ones on the Fights panel."""
+    from . import insights as INS, kit as KT
+    allf = fight_store(C, fights)
+    try:
+        known = set(KT.spellbook(feed_section(read_feed(a), "SKILLS"))[0]) or None
+    except (SystemExit, Exception):
+        known = None
+    extra = []
+    try:
+        from . import progress as PG
+        feed = read_feed(a)
+        summ = feed_section(feed, "SUMMARY") or ""
+        mx = re.search(r"xp=(\d+) xpmax=(\d+)", summ)
+        extra = PG.findings(PG.load(os.path.join(combat_home(), "progress.jsonl")), feed_section(feed, "LEVELING") or "", None, (int(mx.group(2)) - int(mx.group(1))) if mx else None)
+    except (SystemExit, Exception):
+        extra = []
+    ranks = load_ranks()
+    txt = INS.render(allf, known=known, extra=extra, ranks=ranks)
+    try:
+        with open(os.path.join(combat_home(), "insights.md"), "w", encoding="utf-8") as fh:
+            fh.write(txt)
+    except OSError:
+        pass
+    try:
+        combo_evolve(a, allf)
+    except (SystemExit, Exception) as e:
+        print(json.dumps({"evolve_error": type(e).__name__}), flush=True)
+    try:
+        review_refresh(a, allf, known, panel)
+    except Exception as e:
+        print(json.dumps({"review_error": type(e).__name__}), flush=True)
+    top = [f for f in INS.findings(allf, known, extra, ranks) if f["strength"] != "none"][:3]
+    if panel and top:
+        body = "\n".join("%d. %s%s" % (i, f["text"], " (early: %d fights)" % f["n"] if f["strength"] == "early signal" else "") for i, f in enumerate(top, 1))
+        try:
+            send(base_url(a), [{"op": "child", "panel": "fights", "component": {"id": "insights", "type": "callout", "level": "good", "title": "From your own data (%d fights)" % len(allf), "text": body[:780]}}], None, True)
+        except SystemExit:
+            pass
+    return allf, txt
+
+
+def cmd_insights(a):
+    """Findings measured from his own stored fights (pet, curses, Fear, pull size, damage per mana). --backfill reads every log file first."""
+    from . import combatlog as C
+    fights = []
+    if a.backfill:
+        for p in C.newest_logs(50):
+            fights += C.analyse(C.read_lines([p]))["fights"]
+    allf, txt = insights_refresh(a, C, fights, panel=a.panel)
+    if a.json:
+        from . import insights as INS
+        from . import progress as PG
+        print(json.dumps({"ok": True, "fights": len(allf), "findings": INS.findings(allf), "spells": INS.spell_efficiency(allf), "rates": PG.rates(PG.load(os.path.join(combat_home(), "progress.jsonl")))}))
+    else:
+        sys.stdout.write(txt)
+
+
+def kit_check(a, announce=False):
+    """Untrained spells, grimoires not bought, spells never used. Updates the playbook line; with announce, also tells the coach."""
+    from . import kit as KT, addons as AD, combatlog as C
+    feed = read_feed(a)
+    known, ids = KT.spellbook(feed_section(feed, "SKILLS"))
+    m = re.search(r"\blevel=(\d+)", feed_section(feed, "SUMMARY") or "")
+    level = int(m.group(1)) if m else 1
+    cls = (re.search(r"class=(\w+)", feed_section(feed, "SUMMARY") or "") or [None, "WARLOCK"])[1].title()
+    try:
+        train = json.loads(_self(["db", "training", "--class", cls])).get("spells", [])
+    except ValueError:
+        train = []
+    untr = KT.untrained(train, ids, level)
+    cache_p = os.path.join(combat_home(), "spell-names.json")
+    try:
+        with open(cache_p, encoding="utf-8") as fh:
+            names = {int(k): v for k, v in json.load(fh).items()}
+    except (OSError, ValueError):
+        names = {}
+    for s in untr:
+        if s["spell"] not in names:
+            try:
+                w = json.loads(_self(["wh", "spell", str(s["spell"])]))
+                if w.get("name"):
+                    names[s["spell"]] = w["name"]
+            except ValueError:
+                pass
+    try:
+        with open(cache_p, "w", encoding="utf-8") as fh:
+            json.dump(names, fh)
+    except OSError:
+        pass
+    items = {}
+    if cls == "Warlock":
+        for ab in KT.PET_ABILITIES:
+            try:
+                for it in json.loads(_self(["db", "item", "--name", "Grimoire of " + ab])).get("items", []):
+                    items[it["id"]] = it
+            except ValueError:
+                pass
+    learned = set(int(k) for k in (AD.load_sv("WhatsTraining").get("WT_LearnedPetAbilities") or {}) if str(k).isdigit())
+    grims = KT.missing_grimoires(list(items.values()), learned, level, feed_section(feed, "PET"))
+    lines = KT.compose(untr, names, grims, KT.unused(known, fight_store(C)))
+    try:
+        with open(os.path.join(combat_home(), "kit.md"), "w", encoding="utf-8") as fh:
+            fh.write("# Class kit check (%s)\n\n" % time.strftime("%Y-%m-%d %H:%M") + "\n".join("- " + v for v in lines.values()) + "\n")
+    except OSError:
+        pass
+    ops = [{"op": "child", "panel": "playbook", "component": {"id": "kit", "type": "text", "text": " ".join(v for k, v in lines.items() if k != "unused")}}]
+    if announce and (untr or grims):
+        ops.append({"op": "coach", "text": ("New level. " + lines["train"] + " " + lines["grimoires"])[:390], "chat": True, "toast": True})
+    try:
+        send(base_url(a), ops, None, True)
+    except SystemExit:
+        pass
+    return {"ok": True, "untrained": len(untr), "grimoires": len(grims), "lines": lines}
+
+
+def cmd_kit(a):
+    print(json.dumps(kit_check(a, announce=a.announce)))
+
+
+def combo_evolve(a, fights):
+    """Recompute the tuned combo rows from every stored fight; send them when they changed and say what changed and why."""
+    from . import evolve as EV, combatknow as K
+    rows, evidence = EV.propose(fights, K.class_from_spells)
+    statep = os.path.join(combat_home(), "combo-evolution.json")
+    try:
+        with open(statep, encoding="utf-8") as fh:
+            st = json.load(fh)
+    except (OSError, ValueError):
+        st = {"rows": {}, "history": []}
+    cov = EV.coverage(fights, K.class_from_spells)
+    trials = EV.experiments(fights, K.class_from_spells)
+    for key, tr in trials.items():                      # a measured row always wins over a trial
+        if key not in rows:
+            rows[key] = {"seq": tr["seq"], "note": tr["note"]}
+            if key not in st.get("trials", {}):
+                st.setdefault("history", []).append({"t": int(time.time()), "change": "%s: trial started, %s instead of %s" % (key, " > ".join(tr["seq"][:3]), tr["usual"])})
+    st["trials"] = trials
+    ttk = EV.ttk_table(fights)
+    acc = EV.ttk_accuracy(fights)
+    changed = rows != st.get("rows")
+    ttk_changed = ttk is not None and ttk != st.get("ttk")
+    if changed or ttk_changed:
+        op = {"op": "combos", "rows": rows}
+        if ttk:
+            op["ttk"] = {"names": ttk["names"], "default": ttk["default"]}
+        send(base_url(a), [op], None, True)
+        st["ttk"] = ttk
+    st["ttk_accuracy"] = acc
+    if changed:
+        for key in sorted(set(rows) | set(st.get("rows", {}))):
+            new, old = rows.get(key), st.get("rows", {}).get(key)
+            if new != old:
+                what = ("%s: now opens %s. %s" % (key, " > ".join(new["seq"][:3]), new["note"])) if new else ("%s: back to the built-in row (the tuned one is no longer clearly better)" % key)
+                if new and old and new["seq"] == old["seq"] and new["note"].startswith("Trial"):
+                    continue                             # only the trial counter moved: no message
+                st.setdefault("history", []).append({"t": int(time.time()), "change": what})
+                try:
+                    send(base_url(a), {"op": "coach", "text": ("Combo updated. " + what)[:390], "chat": True, "toast": False}, None)
+                except SystemExit:
+                    pass
+        st["rows"] = rows
+    st["evidence"], st["coverage"], st["checked"] = evidence, cov, int(time.time())
+    try:
+        with open(statep, "w", encoding="utf-8") as fh:
+            json.dump(st, fh, indent=1)
+    except OSError:
+        pass
+    return {"rows": rows, "evidence": evidence, "coverage": cov, "changed": changed, "trials": trials, "ttk": {"default": ttk and ttk["default"], "names": ttk and len(ttk["names"]), "accuracy": acc}}
+
+
+def review_refresh(a, fights, known=None, panel=True):
+    """Rebuild the Combo review pages from every stored fight and put them on the `review` panel (created once, then only its text changes)."""
+    from . import review as RV, combatknow as K
+    rows = {}
+    try:
+        with open(os.path.join(combat_home(), "combo-evolution.json"), encoding="utf-8") as fh:
+            st = json.load(fh)
+        rows = {k: dict(v) for k, v in (st.get("rows") or {}).items()}
+        for k, r in rows.items():                         # when the row went up: the newest history line about it
+            r["since"] = max((h.get("t", 0) for h in st.get("history", []) if str(h.get("change", "")).startswith(k + ":")), default=time.time())
+    except (OSError, ValueError):
+        pass
+    pgs = RV.pages(fights, K.class_from_spells, rows, known)
+    if panel:
+        ops = []
+        try:
+            code, res = get_json(base_url(a), "state")
+            have = [p["id"] for p in res["doc"]["panels"]] if code == 200 else []
+        except Exception:
+            have = ["review"]
+        if "review" not in have:
+            ops.append({"op": "panel", "id": "review", "title": "Combo review", "anchor": "RIGHT", "x": -24, "y": 0, "w": 300, "children": []})
+        ops.append({"op": "child", "panel": "review", "component": {"id": "sum", "type": "text", "muted": True, "text": RV.summary(pgs)}})
+        if pgs:
+            ops.append({"op": "child", "panel": "review", "component": {"id": "pages", "type": "pager", "pages": [{"title": p["title"], "text": p["text"]} for p in pgs]}})
+        try:
+            res = send(base_url(a), ops, None, True)
+            res = res[1] if isinstance(res, tuple) else res
+            if isinstance(res, dict) and (res.get("rejected") or not res.get("ok", True)):
+                print(json.dumps({"review_rejected": res.get("rejected") or res})[:900], flush=True)
+        except SystemExit:
+            pass
+    return pgs
+
+
+def cmd_review(a):
+    """Combo review: per past fight, the combo shown, what he pressed and what to change."""
+    from . import combatlog as C, review as RV, kit as KT
+    try:
+        known = set(KT.spellbook(feed_section(read_feed(a), "SKILLS"))[0]) or None
+    except (SystemExit, Exception):
+        known = None
+    pgs = review_refresh(a, fight_store(C), known, panel=a.panel)
+    if a.json:
+        print(json.dumps({"ok": True, "summary": RV.summary(pgs), "pages": pgs}))
+    else:
+        print(RV.summary(pgs))
+        for p in pgs[: a.limit]:
+            print("\n== " + p["title"] + "\n" + p["text"])
+
+
+def cmd_combos(a):
+    """Tuned combo rows: what the fights support, how much data each situation has, and the change history."""
+    from . import combatlog as C
+    res = combo_evolve(a, fight_store(C))
+    try:
+        with open(os.path.join(combat_home(), "combo-evolution.json"), encoding="utf-8") as fh:
+            res["history"] = json.load(fh).get("history", [])[-10:]
+    except (OSError, ValueError):
+        pass
+    print(json.dumps(dict(res, ok=True)))
+
+
 def cmd_verdict(a):
     if a.clear:
         run(a, {"op": "verdict", "clear": True})
@@ -740,6 +1942,58 @@ def cmd_db(a):
                 del op["quest"]
         run(a, op)
         return
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+
+
+# ---------------------------------------------------------------- Wowhead Forever tooltips (open JSON endpoint, cached by the server)
+def cmd_wh(a):
+    if a.whcmd == "status":
+        route = "wh/status"
+    else:
+        params = {"type": a.whcmd, "id": a.id}
+        if a.raw:
+            params["raw"] = "1"
+        if a.fresh:
+            params["fresh"] = "1"
+        route = "wh/tooltip?" + urllib.parse.urlencode(params)
+    code, res = get_json(base_url(a), route)
+    if code != 200 or not res.get("ok", True):
+        fail(res.get("errors") or [json.dumps(res)[:300]])
+    if getattr(a, "text_only", False):
+        print(res.get("text", ""))
+        return
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+
+
+def cmd_whb(a):
+    """Read Wowhead pages through a visible Chrome window the player opens and approves (see wowmentor/agent/whbrowser.py)."""
+    try:
+        from . import whbrowser as B
+    except ImportError:
+        fail(["`wowui whb` runs on the computer that has WoW Mentor installed, because it opens a browser window there; this copy of wowui is the single downloaded file"])
+    try:
+        if a.whbcmd == "start":
+            res = B.start()
+        elif a.whbcmd == "stop":
+            res = B.stop()
+        elif a.whbcmd == "status":
+            res = B.status()
+        else:
+            res = B.get(a.path, fresh=a.fresh, retry_now=a.retry_now, save_html=a.html)
+            if a.out:
+                with open(a.out, "w", encoding="utf-8") as f:
+                    json.dump(res, f, ensure_ascii=False)
+                res = dict(res, saved_to=a.out)
+            n = max(0, a.max_rows)
+            for lv in res.get("listviews", []):
+                if len(lv["rows"]) > n:
+                    lv["rows_not_shown"] = len(lv["rows"]) - n
+                    lv["rows"] = lv["rows"][:n]
+            res["entities"] = [dict(e, data=({k: v for k, v in list(e["data"].items())[:24]})) for e in res.get("entities", [])[:20]]
+            res["gatherer"] = [{"type": g["type"], "build": g["build"], "entries": len(g["data"])} for g in res.get("gatherer", [])]
+    except B.WhError as e:
+        print(json.dumps(dict({"ok": False, "errors": [e.msg]}, **e.extra), ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
     print(json.dumps(res, indent=2, ensure_ascii=False))
 
 
@@ -885,7 +2139,7 @@ def cmd_autopsy(a):
         if body:
             print("--- %s" % name)
             print("\n".join(body.rstrip().splitlines()[: (14 if name in ("DEATHS", "FIGHTS", "DAMAGE", "FAST", "PET", "AURAS") else 8)]))
-    print("# Write the lesson with `wowui memory add --tag lesson ...`; check pet out, Demon Skin, shards, Healthstone, potion; name where it happened and warn before going back.")
+    print("# Write the lesson with `wowui memory add --tag lesson ...`; check pet out, armor buff (Demon Armor from level 20, else Demon Skin), shards, Healthstone, potion; name where it happened and warn before going back.")
 
 
 def cmd_debrief(a):
@@ -923,6 +2177,33 @@ def tug_get(a, route, **params):
 def tug_send(a, edits):
     """Send one edit request or a list. Public endpoint: GET with base64 (chunked), local: POST."""
     base = base_url(a)
+    # a new step must not send him on a flight he has not discovered: refused in the guide he is on now, a warning in later guides
+    fw = []
+    try:
+        texts = []
+        def walk(v):
+            if isinstance(v, dict):
+                for k, x in v.items():
+                    if k in ("text", "with", "lines", "new") and isinstance(x, str):
+                        texts.append(x)
+                    else:
+                        walk(x)
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+        walk(edits)
+        unknown = flight_warnings(a, "\n".join(texts)) if texts else []
+        if unknown:
+            cur = re.search(r"current guide: .*?(\d+-\d+[^\n]*)$", feed_section(read_feed(a), "GUIDES") or "", re.M)
+            guides = [e.get("guide", "") for e in edits if isinstance(e, dict)]
+            on_now = bool(cur) and any(cur.group(1).strip().lower() in g.lower() for g in guides)
+            fw = ["flight to %s: he has NOT discovered that flight point (wowui facts lists the ones he knows)" % u for u in unknown]
+            if on_now and os.environ.get("WOWUI_ALLOW_UNKNOWN_FLIGHTS") != "1":
+                fail(fw + ["this is the guide he is on now, so the edit is refused. Route him with known flight points, boats or on foot (or set WOWUI_ALLOW_UNKNOWN_FLIGHTS=1 if he will discover it on the way)."])
+    except SystemExit:
+        raise
+    except Exception:
+        fw = []
     body = edits[0] if len(edits) == 1 else {"edits": edits}
     if is_local(base):
         code, raw = http(base + "/tug/ops", json.dumps(body).encode())
@@ -948,6 +2229,8 @@ def tug_send(a, edits):
             res["queued"] += r["queued"]
     if not res.get("ok"):
         fail(res.get("errors") or [json.dumps(res)])
+    if fw:
+        res["flight_warnings"] = fw
     print(json.dumps(res, indent=2))
 
 
@@ -1047,6 +2330,30 @@ def cmd_tug_sub(a):
 def cmd_tug_set(a):
     text = sys.stdin.read() if a.file in (None, "-") else open(a.file, encoding="utf-8").read()
     tug_send(a, [{"guide": a.guide, "ops": [{"op": "set", "text": text.rstrip("\n")}], "note": a.note or ""}])
+
+
+def cmd_tug_new(a):
+    """Create a brand-new guide modelled on an existing one; optionally chain it after another guide. Steps come from --text, --file or stdin."""
+    if a.text is not None:
+        text = unescape(a.text)
+    else:
+        text = sys.stdin.read() if a.file in (None, "-") else open(a.file, encoding="utf-8").read()
+    body = {"name": a.guide, "like": a.like, "text": text.rstrip("\n"), "note": a.note or ""}
+    if a.after:
+        body["after"] = a.after
+    if a.next:
+        body["next"] = a.next
+    base = base_url(a)
+    if is_local(base):
+        code, raw = http(base + "/tug/create", json.dumps(body).encode())
+    else:
+        if size(body) > BUDGET:
+            fail(["the guide is %d bytes; the public endpoint takes about %d per request. Create it with a few steps, then add the rest with `wowui tug insert --at end`." % (size(body), BUDGET)])
+        code, raw = http("%s/tug/create?b=%s" % (base, enc(body)))
+    res = json.loads(raw)
+    if not res.get("ok"):
+        fail(res.get("errors") or [json.dumps(res)])
+    print(json.dumps(res, indent=2))
 
 
 def cmd_tug_ops(a):
@@ -1421,6 +2728,10 @@ def cmd_rule_list(a):
 
 
 def cmd_coach(a):
+    if a.clear:
+        return run(a, {"op": "inbox_clear", "keep": a.keep})
+    if not a.text:
+        fail(["coach: give the message text, or --clear to empty the inbox"])
     op = {"op": "coach_answer" if a.answer else "coach", "text": a.text, "chat": not a.no_chat, "toast": a.toast}
     if a.answer:
         op["id"] = a.answer
@@ -1552,8 +2863,8 @@ def main():
     p.add_argument("--map", type=int, help="uiMapID, e.g. 1429 Elwynn Forest"); p.add_argument("--x", type=float); p.add_argument("--y", type=float)
     p.add_argument("--title"); p.add_argument("--track", action="store_true", help="make it the active arrow"); p.add_argument("--clear", action="store_true")
     p.add_argument("--quest", type=int, help="also focus this quest in Questie's tracker (questID)")
-    p = add("action", cmd_action, "one-shot client actions: flash, sound, chat, track_quest (focus in Questie), unfocus_quest, abandon_quest --quest ID (drop it from his log, only when he asked), guidelime --cmd skip|complete|toggle_window|arrow_tomtom|arrow_builtin|arrow_show|arrow_hide|open_guide"); p.add_argument("name", choices=["flash", "sound", "chat", "track_quest", "unfocus_quest", "guidelime", "speak", "tomtom_poi", "abandon_quest"])
-    p.add_argument("--cmd", choices=["skip", "complete", "toggle_window", "arrow_tomtom", "arrow_builtin", "arrow_show", "arrow_hide", "open_guide", "skip_to", "refresh", "unskip", "skip_step", "complete_step"]); p.add_argument("--guide"); p.add_argument("--step", type=int); p.add_argument("--on", choices=["true", "false"])
+    p = add("action", cmd_action, "one-shot client actions: flash, sound, chat, track_quest (focus in Questie), unfocus_quest, abandon_quest --quest ID (drop it from his log, only when he asked), guidelime --cmd skip|complete|toggle_window|arrow_tomtom|arrow_builtin|arrow_show|arrow_hide|open_guide"); p.add_argument("name", choices=["flash", "sound", "chat", "track_quest", "unfocus_quest", "guidelime", "speak", "tomtom_poi", "abandon_quest", "ui"])
+    p.add_argument("--cmd", choices=["skip", "complete", "toggle_window", "arrow_tomtom", "arrow_builtin", "arrow_show", "arrow_hide", "open_guide", "skip_to", "refresh", "unskip", "skip_step", "complete_step", "restore", "rescue", "unstack"]); p.add_argument("--guide"); p.add_argument("--panel", help="with --cmd restore: the window to bring back"); p.add_argument("--step", type=int); p.add_argument("--on", choices=["true", "false"])
     p.add_argument("--text"); p.add_argument("--sound", choices=["none", "ping", "warning", "quest", "levelup", "ready"]); p.add_argument("--quest", type=int)
     p = add("theme", cmd_theme, "change global style tokens")
     for f in ("accent", "bg", "border", "text", "muted", "good", "warn", "bad", "font"):
@@ -1586,7 +2897,7 @@ def main():
             q.add_argument("text")
         elif nm == "remove":
             q.add_argument("id", type=int)
-    p = add("coach", cmd_coach, "send the player a message: shown in the coach inbox and chat (and a banner with --toast)"); p.add_argument("text")
+    p = add("coach", cmd_coach, "send the player a message: shown in the coach inbox and chat (and a banner with --toast)"); p.add_argument("text", nargs="?", default=""); p.add_argument("--clear", action="store_true", help="empty the coach inbox (keeps the newest --keep messages)"); p.add_argument("--keep", type=int, default=0)
     p.add_argument("--toast", action="store_true", help="also show a banner"); p.add_argument("--no-chat", action="store_true", help="do not print a chat line")
     p.add_argument("--level", choices=["info", "tip", "good", "warn", "bad"]); p.add_argument("--sound", choices=["none", "ping", "warning", "quest", "levelup", "ready"])
     p.add_argument("--answer", metavar="QUESTION_ID", help="answer an open question the player asked with /coach (see `wowui questions`); closes it")
@@ -1610,6 +2921,22 @@ def main():
     p = add("session", cmd_session, "is the player in the game? state, foreground, last login/logout, bridge heartbeat"); p.add_argument("--compact", action="store_true")
     p = add("questions", cmd_questions, "open questions the player asked with /coach <text>"); p.add_argument("--all", action="store_true", help="include answered ones"); p.add_argument("--compact", action="store_true")
     p = add("builtin", cmd_builtin, "show or hide the built-in Character panel (me), or turn spoken advice on or off (voice: the game's text to speech, off by default, the player can override with /wfui voice)"); p.add_argument("which", choices=["me", "voice"]); p.add_argument("state", choices=["on", "off"])
+    wp = sub.add_parser("wh", help="Wowhead Forever tooltip lookup for a quest, npc, item, spell, zone or item-set id the offline database lacks (cached, rate limited; see `wowui wh --help`)",
+                        description="Looks an id up on Wowhead's open Forever tooltip endpoint through the server: name, level, plain tooltip text and, for npcs and objects, map coordinates (relative 0-100, the numbers /way takes). Answers are cached for a week. Use `wowui db` first: it is offline and instant.")
+    wsub = wp.add_subparsers(dest="whcmd", required=True, metavar="wh-command")
+    for nm in ("quest", "npc", "item", "spell", "zone", "item-set"):
+        q = wsub.add_parser(nm, help="tooltip for a %s id" % nm); q.set_defaults(fn=cmd_wh); q.add_argument("id", type=int)
+        q.add_argument("--raw", action="store_true", help="include Wowhead's raw JSON"); q.add_argument("--fresh", action="store_true", help="skip the cache"); q.add_argument("--text-only", action="store_true", dest="text_only", help="print only the tooltip text")
+    wsub.add_parser("status", help="requests made this hour, cache size, last error").set_defaults(fn=cmd_wh)
+    bp = sub.add_parser("whb", help="read Wowhead Forever list, search and entity pages through a visible Chrome window you open and approve (see `wowui whb --help`)",
+                        description="Opens a dedicated Chrome window on THIS computer. If Wowhead shows a human check, complete it in that window yourself: the tool never solves it and stops with needs_human. Then `get` reads pages through the same window, slowly (2 s gap, 200 an hour), and caches the data they carry. Only with Wowhead's permission. For one id use `wowui wh` instead.")
+    bsub = bp.add_subparsers(dest="whbcmd", required=True, metavar="whb-command")
+    bsub.add_parser("start", help="open the Chrome window (its own profile)").set_defaults(fn=cmd_whb)
+    bsub.add_parser("status", help="is it running, did Wowhead ask for a human check, pages read this hour").set_defaults(fn=cmd_whb)
+    bsub.add_parser("stop", help="close the Chrome window").set_defaults(fn=cmd_whb)
+    q = bsub.add_parser("get", help="read one page, e.g. /forever/quests/zone:33 or /forever/npc=227853"); q.set_defaults(fn=cmd_whb)
+    q.add_argument("path"); q.add_argument("--fresh", action="store_true", help="skip the one week cache"); q.add_argument("--retry-now", action="store_true", dest="retry_now", help="try again after you completed a human check")
+    q.add_argument("--html", help="also save the page's HTML to this file"); q.add_argument("--out", help="write the full extraction (all rows) to this JSON file"); q.add_argument("--max-rows", type=int, default=25, dest="max_rows", help="rows of each list shown here (default 25)")
     tp = sub.add_parser("tug", help="live-edit the Guidelime TUGs leveling guide on the player's Mac (see `wowui tug --help`)",
                         description="Read, search and edit the guide files. Edits are validated here, written to the player's files by the bridge with a backup, and the player is asked to /reload.")
     tsub = tp.add_subparsers(dest="tugcmd", required=True, metavar="tug-command")
@@ -1638,11 +2965,32 @@ def main():
     p = tadd("sub", cmd_tug_sub, "replace text inside a step (or everywhere with --all)"); p.add_argument("guide"); p.add_argument("find"); p.add_argument("replace")
     addr_flags(p); p.add_argument("--all", action="store_true"); p.add_argument("--note")
     p = tadd("set", cmd_tug_set, "replace the whole guide body from a file or stdin"); p.add_argument("guide"); p.add_argument("-f", "--file"); p.add_argument("--note")
+    p = tadd("new", cmd_tug_new, "create a NEW guide file modelled on an existing one (same pack), optionally chained after a guide: --like GUIDE [--after GUIDE] [--text T | -f FILE | stdin]"); p.add_argument("guide", help='new name, e.g. "Alliance/36-37 City of Dalaran"'); p.add_argument("--like", required=True, help="an existing guide in the same pack"); p.add_argument("--after", help="a guide whose [NX] should point at the new one (the new one then points at its old next guide)"); p.add_argument("--next", help="title of the guide that should follow the new one, e.g. \"32-33 Stranglethorn Vale\" (default: the old next guide of --after)"); p.add_argument("--text"); p.add_argument("-f", "--file"); p.add_argument("--note")
     p = tadd("ops", cmd_tug_ops, "send raw edit JSON ({guide, ops:[...]} or {edits:[...]}) from a file or stdin"); p.add_argument("-f", "--file")
     p = tadd("history", cmd_tug_history, "list restore points for a guide"); p.add_argument("guide")
     p = tadd("restore", cmd_tug_restore, "restore a guide: orig (as first found) or a version id from `tug history`"); p.add_argument("guide"); p.add_argument("version"); p.add_argument("--note")
     p = add("watch", cmd_watch, "ask the game to report details, stats, vendor and AH prices and owned count for items (feed section ITEM_WATCH, up to 30)"); p.add_argument("ids", nargs="*")
     p.add_argument("--add", nargs="+"); p.add_argument("--remove", nargs="+"); p.add_argument("--clear", action="store_true"); p.add_argument("--spells", nargs="+", help="spell ids to report in SPELL_WATCH: known, cooldown, usable, in range of the target")
+    p = add("combat", cmd_combat, "analyse WoWCombatLog: per-fight damage, DoT uptime, idle time, mana, and a rotation model for 1-4 targets (pack, boss, pvp); --watch tells the coach after each fight")
+    p.add_argument("--file"); p.add_argument("--files", type=int, default=1, help="how many newest log files to read"); p.add_argument("--me", help="player GUID if it cannot be found")
+    p.add_argument("--last", type=int); p.add_argument("--kind", help="pack1..pack4, boss, pvp"); p.add_argument("--brief", action="store_true"); p.add_argument("--model", action="store_true", help="include the rotation model tables")
+    p.add_argument("--watch", action="store_true"); p.add_argument("--status", action="store_true", help="is the watcher alive, which log it reads, where the readable review is"); p.add_argument("--coach", action="store_true", help="with --watch: also post each verdict to the coach inbox"); p.add_argument("--every", type=float, default=5.0); p.add_argument("--panel", action="store_true", help="with --watch: keep the overlay panel `fights` up to date (text only)"); p.add_argument("--replay", action="store_true", help="with --watch: also report fights already in the log at start")
+    p = add("points", cmd_points, "what to spend the next talent point and Legacy point on (--panel updates the `points` overlay panel, --watch repeats)")
+    p.add_argument("--panel", action="store_true"); p.add_argument("--watch", action="store_true"); p.add_argument("--every", type=float, default=45.0)
+    p.add_argument("--legacy-free", type=int, help="Legacy points you have free (the game does not report them to addons)"); p.add_argument("--legacy-spent", action="append", help="'Perk=rank', repeatable")
+    p = add("guard", cmd_guard, "watch for game errors (Lua, Guidelime parse) and dead services: undo a broken guide edit, restart services, write incidents"); p.add_argument("--watch", action="store_true"); p.add_argument("--every", type=float, default=20.0)
+    p = add("incidents", cmd_incidents, "what the guard caught and did (read this at the start of a session)"); p.add_argument("--hours", type=float, default=0); p.add_argument("--limit", type=int, default=50)
+    p = add("context", cmd_context, "refresh the zone-dependent overlay text (here panel, Now line, skill numbers); --watch reacts to zone, quest and level changes"); p.add_argument("--watch", action="store_true"); p.add_argument("--every", type=float, default=5.0)
+    p = add("addons", cmd_addons, "the player's other addons as data: list | data <addon> [--path a.b] | prices <item id or name>... | plan (profession plans)")
+    p.add_argument("what"); p.add_argument("args", nargs="*"); p.add_argument("--path", default=""); p.add_argument("--depth", type=int, default=2); p.add_argument("--full", action="store_true")
+    p = add("selftest", cmd_selftest, "end-to-end test of every trigger and watcher (injects harmless test events and times each reaction)")
+    p = add("master", cmd_master, "one page with everything known right now: character, points, route, professions and costs, every addon, fight patterns, problems")
+    p = add("facts", cmd_facts, "hard facts for planning: flight points he really knows, hearthstone, riding, gold; and how to read every data source")
+    p = add("macsync", cmd_macsync, "two-Mac sync status (it runs by itself every 5 minutes)")
+    p = add("insights", cmd_insights, "findings measured from his own stored fights: demon, curses, Fear, pull size, damage per mana"); p.add_argument("--backfill", action="store_true", help="read every combat log file into the store first"); p.add_argument("--panel", action="store_true"); p.add_argument("--json", action="store_true")
+    p = add("kit", cmd_kit, "class kit check: spells not trained, demon grimoires not bought, spells never used (runs by itself at every new level)"); p.add_argument("--announce", action="store_true")
+    p = add("review", cmd_review, "combo review: for each past fight the combo shown, what he pressed, what to change"); p.add_argument("--panel", action="store_true"); p.add_argument("--json", action="store_true"); p.add_argument("--limit", type=int, default=5)
+    p = add("combos", cmd_combos, "the combo rows tuned from his own fights: current rows, the evidence, how much data each situation has, change history")
     p = add("verdict", cmd_verdict, "show a one-line opinion in an item's tooltip in the game (Mentor: keep for AH, about 3s); up to 40 items"); p.add_argument("item", nargs="?"); p.add_argument("--text"); p.add_argument("--remove", action="store_true"); p.add_argument("--clear", action="store_true")
     dp = add("db", cmd_db, "look up Forever quests, NPCs, items, trainers and chains from the offline game database (no web search needed)")
     dsub = dp.add_subparsers(dest="dbcmd", required=True, metavar="db-command")

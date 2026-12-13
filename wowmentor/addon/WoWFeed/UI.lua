@@ -112,6 +112,54 @@ local function refreshVars()
 	return V
 end
 
+-- Inline spell icons: a spell name in overlay text gets its small icon in front ("[icon] Corruption"), so advice reads at a glance.
+-- Names and spell ids are fixed here; the texture comes from the game. /wfui icons off turns it off.
+local SPELL_IDS = {
+	["Corruption"] = 172, ["Bane of Agony"] = 980, ["Curse of Agony"] = 980, ["Siphon Life"] = 18265, ["Immolate"] = 348, ["Shadow Bolt"] = 686, ["Drain Life"] = 689,
+	["Drain Soul"] = 1120, ["Drain Mana"] = 5138, ["Life Tap"] = 1454, ["Fear"] = 5782, ["Death Coil"] = 6789, ["Howl of Terror"] = 5484, ["Hellfire"] = 1949, ["Rain of Fire"] = 5740,
+	["Wrack"] = 1316697, ["Demon Armor"] = 706, ["Demon Skin"] = 687, ["Curse of Exhaustion"] = 18223, ["Curse of Tongues"] = 1714, ["Curse of the Elements"] = 440892,
+	["Curse of Weakness"] = 702, ["Curse of Recklessness"] = 704, ["Bane of Doom"] = 603, ["Amplify Curse"] = 18288, ["Searing Pain"] = 5676, ["Shadowburn"] = 17877,
+	["Conflagrate"] = 17962, ["Soul Link"] = 19028, ["Healthstone"] = 6201, ["Soulstone"] = 693, ["Spell Lock"] = 19244, ["Banish"] = 710, ["Shadow Ward"] = 6229,
+	["Fel Domination"] = 18708, ["Health Funnel"] = 755, ["Nightfall"] = 18094, ["Shadow Trance"] = 17941, ["Improved Life Tap"] = 18182, ["Improved Corruption"] = 17810,
+	["Improved Drains"] = 17804, ["Pandemic"] = 427712, ["Fel Concentration"] = 17783, ["Soul Siphon"] = 17804, ["Shadow Mastery"] = 18271, ["Suppression"] = 18174,
+	["Will to Survive"] = 1259718, ["Shoot"] = 5019, ["Seduction"] = 6358, ["Lash of Pain"] = 7814, ["Soothing Kiss"] = 6360, ["Create Firestone"] = 6366, ["Eye of Kilrogg"] = 126, ["Ritual of Summoning"] = 698, ["Detect Invisibility"] = 132, ["Unending Breath"] = 5697, ["Sense Demons"] = 5500, ["Torment"] = 3716, ["Sacrifice"] = 7812, ["Phase Shift"] = 4511, ["Blood Pact"] = 6307, ["Fire Shield"] = 2947, ["Consume Shadows"] = 17767, ["Suffering"] = 17735, ["Firebolt"] = 3110,
+	["Imp"] = 688, ["Voidwalker"] = 697, ["Succubus"] = 712, ["Felhunter"] = 691, ["Felsteed"] = 5784, ["Soul Fire"] = 6353, ["Incinerate"] = 29722, ["Hearthstone"] = 8690,
+}
+local SPELL_NAMES, iconCache, iconCacheN = nil, {}, 0
+local function spellTexture(id)
+	local ok, tex = pcall(function() return (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or (GetSpellTexture and GetSpellTexture(id)) end)
+	if ok and (type(tex) == "number" or type(tex) == "string") and not (issecretvalue and issecretvalue(tex)) then return tex end
+end
+local function addIcons(s)
+	if DB.noIcons or type(s) ~= "string" or #s < 4 then return s end
+	local hit = iconCache[s]
+	if hit then return hit end
+	if not SPELL_NAMES then
+		SPELL_NAMES = {}
+		for n in pairs(SPELL_IDS) do SPELL_NAMES[#SPELL_NAMES + 1] = n end
+		table.sort(SPELL_NAMES, function(a, b) return #a > #b end)          -- longest first: "Improved Corruption" before "Corruption"
+	end
+	local out, marks = s, {}
+	for _, name in ipairs(SPELL_NAMES) do
+		if out:find(name, 1, true) then
+			local tex = spellTexture(SPELL_IDS[name])
+			if tex then
+				local pat = "%f[%a]" .. name:gsub("%p", "%%%0") .. "%f[%A]"
+				out = out:gsub(pat, function()
+					marks[#marks + 1] = "|T" .. tostring(tex) .. ":0|t " .. name
+					return "\1" .. string.char(64 + #marks) .. "\2"       -- a placeholder, so a shorter name inside this one is not matched again
+				end)
+				if #marks >= 26 then break end
+			end
+		end
+	end
+	if #marks > 0 then out = out:gsub("\1(.)\2", function(ch) return marks[ch:byte() - 64] end) end
+	if iconCacheN > 400 then iconCache, iconCacheN = {}, 0 end
+	iconCache[s] = out; iconCacheN = iconCacheN + 1
+	return out
+end
+UI.addIcons = addIcons
+
 local function expand(s)
 	if s == nil or s == "" then return "" end
 	s = tostring(s):gsub("|", "||")
@@ -191,6 +239,7 @@ local function nextTex(P, layer)
 	local tx = P.tex[P.n.tex]
 	if not tx then tx = P.body:CreateTexture(nil, layer or "ARTWORK"); P.tex[P.n.tex] = tx end
 	tx:Show(); tx:ClearAllPoints(); tx:SetTexCoord(0, 1, 0, 1); tx:SetColorTexture(1, 1, 1, 1); tx:SetAlpha(1); tx:SetDrawLayer(layer or "ARTWORK")
+	if tx.SetDesaturated then tx:SetDesaturated(false) end
 	return tx
 end
 local function nextRow(P)
@@ -269,7 +318,7 @@ local function placeText(P, c, x, w, y, template, size, colorSpec)
 	fs:SetTextColor(r, g, b, 1)
 	if c.align then fs:SetJustifyH(c.align:upper()) end
 	fs:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y)
-	local txt = expand(template)
+	local txt = addIcons(expand(template))                    -- icons only in panel text: chat, banners and speech stay plain
 	local h = measure(fs, w, txt, size)
 	if hasVars(template) then dyn(P, { kind = "text", fs = fs, src = template, w = w, size = size, h = h, last = txt }) end
 	return h, fs
@@ -468,6 +517,37 @@ render.kv = function(P, c, x, w, y)
 end
 
 local LEVEL_COLOR = { info = "accent", tip = "accent", good = "good", warn = "warn", bad = "bad" }
+-- pager: pages of {title, text} with < and > to flip through them (page 1 is the newest). The page is remembered per panel in the game.
+render.pager = function(P, c, x, w, y)
+	local size = c.size or P.t.size
+	local pages = type(c.pages) == "table" and c.pages or {}
+	local n = #pages
+	if n == 0 then return 0 end
+	P.page = P.page or {}
+	local key = c.id or "pager"
+	local idx = max(1, min(n, P.page[key] or 1))
+	local pg = pages[idx]
+	local r, g, b = hex(P.t.accent)
+	local function arrow(label, ax, delta, on)
+		local row = nextRow(P)
+		row:SetPoint("TOPLEFT", P.body, "TOPLEFT", ax, -y); row:SetSize(18, size + 4)
+		local fs = nextFS(P); setFont(fs, P, size + 1); fs:SetPoint("TOPLEFT", P.body, "TOPLEFT", ax + 4, -y)
+		fs:SetText(label); if on then fs:SetTextColor(r, g, b, 1) else fs:SetTextColor(0.4, 0.4, 0.4, 1) end
+		if on then
+			row:EnableMouse(true)
+			row:SetScript("OnClick", function() P.page[key] = idx + delta; P.dirty = true; P.lastActivity = now() end)
+		end
+	end
+	arrow("<", x, -1, idx > 1)
+	arrow(">", x + w - 18, 1, idx < n)
+	local head = nextFS(P); setFont(head, P, size); head:SetTextColor(r, g, b, 1)
+	head:SetPoint("TOPLEFT", P.body, "TOPLEFT", x + 22, -y)
+	local hh = measure(head, w - 44, strfmt("%s  (%d of %d)", expand(pg.title or c.title or ""), idx, n), size)
+	local body = nextFS(P); setFont(body, P, size); body:SetTextColor(hex(c.color or P.t.text))
+	body:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -(y + hh + 3))
+	local th = measure(body, w, addIcons(expand(pg.text or "")), size)
+	return hh + 3 + th
+end
 render.callout = function(P, c, x, w, y)
 	local size = c.size or P.t.size
 	local key = LEVEL_COLOR[c.level or "info"] or "accent"
@@ -475,14 +555,14 @@ render.callout = function(P, c, x, w, y)
 	local bgt = nextTex(P, "BACKGROUND"); local r, g, b = hex(P.t[key]); bgt:SetColorTexture(r, g, b, 0.12)
 	local bar = nextTex(P, "ARTWORK"); bar:SetColorTexture(r, g, b, 0.9)
 	local cur = y + pad
-	if c.title then
+	if c.title and c.title ~= "" then                     -- an empty title must not leave a blank line
 		local fs = nextFS(P); setFont(fs, P, size); fs:SetTextColor(r, g, b, 1)
 		fs:SetPoint("TOPLEFT", P.body, "TOPLEFT", x + pad + 4, -cur)
 		cur = cur + measure(fs, w - pad * 2 - 4, expand(c.title), size) + 1
 	end
 	local fs = nextFS(P); setFont(fs, P, size)
 	fs:SetTextColor(hex(c.color or P.t.text)); fs:SetPoint("TOPLEFT", P.body, "TOPLEFT", x + pad + 4, -cur)
-	local txt = expand(c.text)
+	local txt = addIcons(expand(c.text))
 	local th = measure(fs, w - pad * 2 - 4, txt, size)
 	if hasVars(c.text) then dyn(P, { kind = "text", fs = fs, src = c.text, w = w - pad * 2 - 4, size = size, h = th, last = txt }) end
 	cur = cur + th + pad
@@ -640,6 +720,75 @@ local function cycleCandidates(names, order)
 	end)
 	return out
 end
+-- Mentor tab: every Mentor chat line goes to a chat tab named "Mentor" (made once, out of combat). Right-click the tab for
+-- Settings or drag it out into its own window. `/wfui mentortab off` sends them to the main chat window again.
+function UI.mentorFrame()
+	if DB.mentorTab == false or not DEFAULT_CHAT_FRAME then return DEFAULT_CHAT_FRAME end
+	local f = S.mentorFrame
+	if f and f.GetName and f:GetName() then
+		local ok, name = pcall(GetChatWindowInfo, tonumber((f:GetName():match("(%d+)$"))) or 0)
+		if ok and name == "Mentor" then return f end
+	end
+	for i = 1, (NUM_CHAT_WINDOWS or 10) do
+		local ok, name = pcall(GetChatWindowInfo, i)
+		local cf = ({ ChatFrame1, ChatFrame2, ChatFrame3, ChatFrame4, ChatFrame5, ChatFrame6, ChatFrame7, ChatFrame8, ChatFrame9, ChatFrame10 })[i]
+		if ok and name == "Mentor" and cf then S.mentorFrame = cf; return cf end
+	end
+	if not FCF_OpenNewWindow then S.mentorWhy = "this client has no FCF_OpenNewWindow"; return DEFAULT_CHAT_FRAME end
+	if truthy(call(InCombatLockdown)) then S.mentorWhy = "in combat"; return DEFAULT_CHAT_FRAME end
+	if S.mentorTryAt and GetTime() - S.mentorTryAt < 30 then return DEFAULT_CHAT_FRAME end
+	S.mentorTryAt = GetTime()
+	local ok, nf = pcall(FCF_OpenNewWindow, "Mentor")
+	if not (ok and type(nf) == "table") then S.mentorWhy = "FCF_OpenNewWindow failed: " .. tostring(nf):sub(1, 80) end
+	if ok and type(nf) == "table" and nf.AddMessage then
+		pcall(ChatFrame_RemoveAllMessageGroups, nf)
+		pcall(ChatFrame_RemoveAllChannels, nf)
+		if FCF_SelectDockFrame then pcall(FCF_SelectDockFrame, DEFAULT_CHAT_FRAME) end
+		S.mentorFrame = nf
+		if not DB.mentorTabNoted then
+			DB.mentorTabNoted = true
+			DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffMentor|r: Mentor messages now appear in the Mentor chat tab. Right-click the tab to move it to its own window.")
+		end
+		return nf
+	end
+	return DEFAULT_CHAT_FRAME
+end
+-- The "Mentor" / "Coach" word in every Mentor chat line is a link. Click it (right-click or shift-click, like a player name) for a
+-- menu: open the Mentor tab, pop it out into its own window, or send Mentor lines to General or back to the tab.
+function UI.mentorTag(label)
+	return "|cff33ccff|Hwfui:mentor|h" .. tostring(label) .. "|h|r"
+end
+function UI.mentorMenuItems()
+	local function withFrame(fn) return function() local f = UI.mentorFrame(); if f and f ~= DEFAULT_CHAT_FRAME then pcall(fn, f) end end end
+	return {
+		{ text = "Open the Mentor tab", fn = withFrame(function(f) if FCF_SelectDockFrame then FCF_SelectDockFrame(f) end end) },
+		{ text = "Move Mentor to its own window", fn = withFrame(function(f) if FCF_PopOutChat then FCF_PopOutChat(f) end end) },
+		{ text = DB.mentorTab == false and "Send Mentor messages to the Mentor tab" or "Send Mentor messages to General",
+		  fn = function() DB.mentorTab = (DB.mentorTab == false) and nil or false; if DB.mentorTab ~= false then UI.mentorFrame() end
+			UI.mentorSay("Mentor messages now go to " .. (DB.mentorTab == false and "General" or "the Mentor tab")) end },
+	}
+end
+function UI.mentorLinkClicked(link)
+	if type(link) ~= "string" or not link:find("^wfui:mentor") then return false end
+	local items = UI.mentorMenuItems()
+	if MenuUtil and MenuUtil.CreateContextMenu then
+		pcall(MenuUtil.CreateContextMenu, UIParent, function(_, root)
+			root:CreateTitle("Mentor")
+			for _, it in ipairs(items) do root:CreateButton(it.text, it.fn) end
+		end)
+	elseif EasyMenu and CreateFrame then
+		local list = { { text = "Mentor", isTitle = true, notCheckable = true } }
+		for _, it in ipairs(items) do list[#list + 1] = { text = it.text, func = it.fn, notCheckable = true } end
+		UI.menuFrame = UI.menuFrame or CreateFrame("Frame", "WoWFeedMentorMenu", UIParent, "UIDropDownMenuTemplate")
+		pcall(EasyMenu, list, UI.menuFrame, "cursor", 0, 0, "MENU")
+	end
+	return true
+end
+if hooksecurefunc and SetItemRef then pcall(hooksecurefunc, "SetItemRef", function(link) UI.mentorLinkClicked(link) end) end
+function UI.mentorSay(text)
+	local f = UI.mentorFrame()
+	if f and f.AddMessage then f:AddMessage(UI.mentorTag("Mentor") .. ": " .. tostring(text)) end
+end
 -- Target any reads the enemy nameplates; with them off it can only fall back to the name macro (list order, not distance). Turn
 -- them on once, out of combat, and say so in chat (V hides them again; the fallback still works then).
 function UI.ensureEnemyPlates()
@@ -653,10 +802,41 @@ function UI.ensureEnemyPlates()
 		local ok, v = pcall(GetCVar, cv)
 		if not (ok and tostring(v) == "1") and pcall(SetCVar, cv, "1") then changed = true end
 	end
-	if changed and DEFAULT_CHAT_FRAME then
-		DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffMentor|r: enemy nameplates now always show, so Target any can cycle through every listed creature around you (V hides them again)")
+	if changed then
+		UI.mentorSay("enemy nameplates now always show, so Target any can cycle through every listed creature around you (V hides them again)")
 	end
 	return changed
+end
+-- Seeing enemy players early. Addons cannot read the combat log here, so a player exists for an addon only once a unit points at
+-- him: his nameplate (drawn to 60 yards at most, the client's cap, and only when "always show" is on), or somebody's target.
+-- This keeps the nameplate settings at their widest, every time he leaves combat (settings cannot change in combat).
+local RANGE_CVARS = { { "nameplateShowEnemies", "1" }, { "nameplateShowAll", "1" }, { "nameplateShowEnemyPets", "1" }, { "nameplateShowEnemyGuardians", "1" },
+	{ "nameplateShowEnemyMinions", "1" }, { "nameplateShowEnemyTotems", "1" } }
+function UI.radarRange()
+	if DB.noRadarRange or truthy(call(InCombatLockdown)) or not (GetCVar and SetCVar) then return nil end
+	local fixed = {}
+	for _, cv in ipairs(RANGE_CVARS) do
+		local ok, v = pcall(GetCVar, cv[1])
+		if ok and v ~= nil and tostring(v) ~= cv[2] and pcall(SetCVar, cv[1], cv[2]) then fixed[#fixed + 1] = cv[1] end
+	end
+	local okd, d = pcall(GetCVar, "nameplateMaxDistance")
+	local dist = okd and tonumber(d) or nil
+	if dist and dist < 60 then
+		for _, want in ipairs({ 60, 41 }) do                    -- the client keeps what it allows and refuses the rest
+			pcall(SetCVar, "nameplateMaxDistance", tostring(want))
+			local ok2, d2 = pcall(GetCVar, "nameplateMaxDistance")
+			if ok2 and tonumber(d2) and tonumber(d2) >= want then
+				if tonumber(d2) > dist then fixed[#fixed + 1] = "nameplateMaxDistance" end
+				dist = tonumber(d2); break
+			end
+		end
+	end
+	S.radarDiag = { dist = dist, fixed = fixed, t = now() }
+	if #fixed > 0 and not S.radarSaid then
+		S.radarSaid = true
+		UI.mentorSay("enemy nameplates set to always show at " .. tostring(dist or "?") .. " yards so enemy players are seen as early as the game allows (/wfui range off to stop this)")
+	end
+	return fixed
 end
 local function targetPreClick(self, _, down)
 	if truthy(call(InCombatLockdown)) or type(self.wfNames) ~= "table" then return end
@@ -745,6 +925,89 @@ local function hoverOff()
 	pcall(function() GameTooltip:Hide() end)
 end
 
+-- Reacting to health the game hides. Health numbers are secret to addons here, but the game will evaluate a curve on them and
+-- accept the result for drawing: a step curve turns "health at or under 25%" into an alpha of 1 or 0, so an icon appears or
+-- fades at that point without the addon ever learning the number. Every step is checked; when the client refuses one, the
+-- icon falls back to a fixed alpha and S.hpDiag says which step failed (/wfui hp).
+S.hpDiag = { made = 0, applied = 0, failed = 0, err = nil }
+local hpCurves = {}
+function UI.hpCurve(mode, thr, peak)
+	peak = peak or 1
+	local key = mode .. ":" .. tostring(thr) .. ":" .. tostring(peak)
+	if hpCurves[key] ~= nil then return hpCurves[key] or nil end
+	local curve
+	local ok, err = pcall(function()
+		curve = C_CurveUtil.CreateCurve()
+		if curve.SetType and Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step then curve:SetType(Enum.LuaCurveType.Step) end
+		if mode == "below" then curve:AddPoint(0, peak); curve:AddPoint(thr, 0); curve:AddPoint(1, 0)      -- shown at or under the threshold
+		else curve:AddPoint(0, 0.25); curve:AddPoint(thr, 1); curve:AddPoint(1, 1) end                  -- faded at or under it
+	end)
+	if not ok or not curve then S.hpDiag.err = "curve: " .. tostring(err):sub(1, 90); hpCurves[key] = false; return nil end
+	S.hpDiag.made = S.hpDiag.made + 1
+	hpCurves[key] = curve
+	return curve
+end
+function UI.hpApply(e)
+	if e.bar then
+		if e.power then return pcall(function() e.bar:SetMinMaxValues(0, UnitPowerMax(e.unit)); e.bar:SetValue(UnitPower(e.unit)) end) end
+		return pcall(function() e.bar:SetMinMaxValues(0, UnitHealthMax(e.unit)); e.bar:SetValue(UnitHealth(e.unit)) end)
+	end
+	local curve = UI.hpCurve(e.mode, e.thr, e.peak)
+	local ok, err = false, "no curve support"
+	if curve and (e.power and UnitPowerPercent or UnitHealthPercent) then
+		ok, err = pcall(function()
+			local v
+			if e.power then v = UnitPowerPercent(e.unit, nil, true, curve) else v = UnitHealthPercent(e.unit, true, curve) end
+			for _, r in ipairs(e.regions) do r:SetAlpha(v) end
+		end)
+	end
+	if ok then S.hpDiag.applied = S.hpDiag.applied + 1
+	else
+		S.hpDiag.failed = S.hpDiag.failed + 1; S.hpDiag.err = "apply: " .. tostring(err):sub(1, 90)
+		for _, r in ipairs(e.regions) do pcall(r.SetAlpha, r, e.fallback) end
+	end
+	return ok
+end
+function UI.hpRefresh(unit)
+	for _, P in pairs(S.panels) do
+		for _, e in ipairs(P.hpList or {}) do if not unit or e.unit == unit then UI.hpApply(e) end end
+	end
+end
+do
+	local hf = CreateFrame("Frame")
+	for _, ev in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "PLAYER_TARGET_CHANGED", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER" }) do pcall(hf.RegisterEvent, hf, ev) end
+	hf:SetScript("OnEvent", function(_, ev, unit)
+		if ev == "PLAYER_TARGET_CHANGED" then UI.hpRefresh("target") elseif unit == "target" or unit == "player" then UI.hpRefresh(unit) end
+		if S.board and type(unit) == "string" and unit:sub(1, 9) == "nameplate" then
+			for _, row in ipairs(S.board.row) do
+				if row.hpUnit == unit then pcall(function() row.hp:SetMinMaxValues(0, UnitHealthMax(unit)); row.hp:SetValue(UnitHealth(unit)) end) end
+			end
+		end
+	end)
+end
+-- a thin health bar the game fills itself from the hidden number, with a mark at the threshold
+render.hpbar = function(P, c, x, w, y)
+	local b = nextBar(P)
+	b:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y); b:SetSize(w, c.height or 5)
+	b:SetStatusBarColor(hex(c.color or "#c0392b")); b.back:SetColorTexture(0, 0, 0, 0.6)
+	local unit = c.unit or "target"
+	local e = { unit = unit, bar = b, power = c.power }         -- refilled on every health (or power) event of that unit (UI.hpRefresh)
+	P.hpList[#P.hpList + 1] = e
+	UI.hpApply(e)
+	if c.mark then
+		local m = nextTex(P, "OVERLAY"); m:SetColorTexture(hex("#f5c518")); m:SetSize(2, (c.height or 5) + 4)
+		m:SetPoint("TOPLEFT", P.body, "TOPLEFT", x + floor(w * c.mark), -y + 2)
+	end
+	return (c.height or 5) + 3
+end
+-- a plain filled bar (0 to 1) drawn from a number the window already holds (the idle meter)
+render.meter = function(P, c, x, w, y)
+	local b = nextBar(P)
+	b:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y); b:SetSize(w, c.height or 5)
+	b:SetStatusBarColor(hex(c.color or "#5fd35f")); b.back:SetColorTexture(0, 0, 0, 0.6)
+	b:SetMinMaxValues(0, 1); b:SetValue(max(0, min(1, c.value or 0)))
+	return (c.height or 5) + 3
+end
 render.icon = function(P, c, x, w, y)
 	local size = c.iconSize or 24
 	local qd = P.questDone or { ids = {}, names = {}, alive = {} }
@@ -758,8 +1021,9 @@ render.icon = function(P, c, x, w, y)
 	local hover = (c.item or c.spell or c.npc or c.targets) and true or false
 	local bd
 	if hover then
-		bd = nextTex(P, "ARTWORK"); bd:SetColorTexture(hex(P.t.accent)); bd:SetAlpha(0.7); bd:SetDrawLayer("ARTWORK", 0)
-		bd:SetSize(size + 2, size + 2); bd:SetPoint("TOPLEFT", P.body, "TOPLEFT", x - 1, -y + 1)
+		local edge = c.glow and 3 or 1                          -- glow: the one to press next gets a thick bright frame
+		bd = nextTex(P, "ARTWORK"); bd:SetColorTexture(hex(c.glow or P.t.accent)); bd:SetAlpha(c.glow and 1 or (c.dim and 0.2 or 0.7)); bd:SetDrawLayer("ARTWORK", 0)
+		bd:SetSize(size + 2 * edge, size + 2 * edge); bd:SetPoint("TOPLEFT", P.body, "TOPLEFT", x - edge, -y + edge)
 	end
 	local tex = nextTex(P, "ARTWORK")
 	local path
@@ -776,6 +1040,29 @@ render.icon = function(P, c, x, w, y)
 		path = tonumber(tname) or (tname:find("\\") and tname or ("Interface\\Icons\\" .. tname))
 	end
 	tex:SetTexture(path or "Interface\\Icons\\INV_Misc_QuestionMark")
+	if c.portrait and SetPortraitTexture then                  -- the unit's own face (works for any unit in view)
+		local okp = pcall(SetPortraitTexture, tex, c.portrait)
+		if okp then tex:SetTexCoord(0, 1, 0, 1) end
+	end
+	if c.dim then tex:SetAlpha(0.35); if tex.SetDesaturated then tex:SetDesaturated(true) end end
+	if c.tick then                                             -- done: a green tick in the corner
+		local tk = nextTex(P, "OVERLAY"); tk:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+		tk:SetSize(floor(size * 0.6), floor(size * 0.6)); tk:SetPoint("BOTTOMRIGHT", tex, "BOTTOMRIGHT", 4, -4)
+	end
+	if c.over and c.over.spell then                            -- the spell being cast on this one, small, in the corner of its picture
+		local sp = c.over.texture or spellTexture(SPELL_IDS[c.over.spell]) or spellTexture(c.over.spell)
+		if sp then
+			local ob = nextTex(P, "OVERLAY"); ob:SetColorTexture(hex(c.over.color or "#f5c518")); local os = max(12, floor(size * 0.62))
+			ob:SetSize(os + 2, os + 2); ob:SetPoint("BOTTOMRIGHT", tex, "BOTTOMRIGHT", 4, -4)
+			local ot = nextTex(P, "OVERLAY"); ot:SetDrawLayer("OVERLAY", 2); ot:SetTexture(sp); ot:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+			ot:SetSize(os, os); ot:SetPoint("CENTER", ob, "CENTER", 0, 0)
+		end
+	end
+	if c.badge then                                            -- a short mark on the icon itself: seconds left
+		local bf = nextFS(P); pcall(bf.SetFont, bf, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", max(9, floor(size * 0.48)), "OUTLINE")
+		bf:SetWordWrap(false); bf:SetJustifyH("CENTER"); bf:SetJustifyV("MIDDLE"); bf:SetTextColor(hex(c.badgeColor or "#ffffff"))
+		bf:SetPoint("CENTER", tex, "CENTER", 0, 0); bf:SetText(tostring(c.badge))
+	end
 	if hover then tex:SetTexCoord(0.07, 0.93, 0.07, 0.93); tex:SetDrawLayer("ARTWORK", 2) end
 	tex:SetSize(size, size); tex:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y)
 	local secRow
@@ -809,11 +1096,26 @@ render.icon = function(P, c, x, w, y)
 			end)
 		end
 	end
+	if c.hp then                                               -- { unit, mode = "below" | "above", thr, fallback }: alpha follows that unit's health
+		local e = { unit = c.hp.unit or "target", mode = c.hp.mode or "below", thr = c.hp.thr or 0.25, fallback = c.hp.fallback or 0, power = c.hp.power, regions = { tex } }
+		if bd then e.regions[2] = bd end
+		P.hpList[#P.hpList + 1] = e
+		UI.hpApply(e)
+		P.hpLast = e
+	else P.hpLast = nil end
+	if c.mask then                                             -- a cover over the icon that the game shows while that unit's health is at or under thr
+		local m = nextTex(P, "OVERLAY"); m:SetColorTexture(hex(c.mask.color or "#3a0a0a"))
+		m:SetSize(size, size); m:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y)
+		local e = { unit = c.mask.unit or "player", mode = "below", thr = c.mask.thr or 0.5, peak = c.mask.peak or 0.8, fallback = 0, regions = { m } }
+		P.hpList[#P.hpList + 1] = e
+		UI.hpApply(e)
+	end
 	local th = 0
 	if c.text then
 		local fsz = c.size or P.t.size
 		local fs = nextFS(P); setFont(fs, P, fsz); fs:SetTextColor(hex(c.color or P.t.text)); fs:SetPoint("TOPLEFT", P.body, "TOPLEFT", x + size + 6, -y)
 		th = measure(fs, w - size - 6, expand(c.text), fsz)
+		if P.hpLast and c.hp and c.hp.withText then P.hpLast.regions[#P.hpLast.regions + 1] = fs; UI.hpApply(P.hpLast) end
 		if secRow then
 			local okW, tw = pcall(fs.GetStringWidth, fs)
 			secRow:SetSize(min(w, size + 6 + ((okW and tonumber(tw)) or 0)), max(size, th))
@@ -884,6 +1186,7 @@ end
 layout = function(P)
 	local d, t = P.data, P.t
 	P.n = { fs = 0, tex = 0, rows = 0, bars = 0 }; P.secN = 0
+	P.hpList = {}
 	P.hasQuestSquares = false; P.questDone = { ids = {}, names = {}, alive = {} }; pcall(scanQuestSquares, P, d.children, P.questDone)
 	P.dyn = {}
 	local pad = t.padding
@@ -958,8 +1261,9 @@ local function stopMove(P)
 	if P.moving then
 		P.moving = false
 		local point, _, rel, px, py = P.frame:GetPoint()
-		userFor(P.id).pos = { point, rel, px, py }
+		userFor(UI.stackHost(P.id)).pos = { point, rel, px, py }
 		P.auto = nil; P.lastActivity = now(); S.dirtyState = true
+		pcall(UI.stackDrop, P)
 	end
 end
 
@@ -1002,7 +1306,9 @@ local function placePanel(P)
 	local d = P.data
 	local f = P.frame
 	f:SetScale(max(0.3, (d.scale or 1) * DB.scale))
-	local u = DB.user[P.id]
+	local hostId = UI.stackHost(P.id)
+	local u = DB.user[hostId]
+	if hostId ~= P.id and S.panels[hostId] and S.panels[hostId].data then d = S.panels[hostId].data end
 	P.auto = nil
 	f:ClearAllPoints()
 	if u and u.pos then
@@ -1027,17 +1333,287 @@ local function autoStack()
 	end
 end
 
+---------------------------------------------------------------- stacked panels (tabs)
+-- Drop a panel on another panel's title and the two become one window with tabs. Click a tab to show that panel; drag a tab away
+-- to pull its panel out again. DB.stacks[host] = { ids = { host, ... }, active = id }; every member sits where the host sits.
+local function stacks() DB.stacks = DB.stacks or {}; return DB.stacks end
+local function findStack(pid)
+	for host, st in pairs(stacks()) do
+		for i, id in ipairs(st.ids) do if id == pid then return host, st, i end end
+	end
+end
+function UI.stackHost(pid) local h = findStack(pid); return h or pid end
+local function replaceStacked(st)
+	for _, id in ipairs(st.ids) do local Q = S.panels[id]; if Q and Q.data then placePanel(Q); Q.dirty = true; Q.lastActivity = now() end end
+end
+function UI.stackActive(pid)
+	local _, st = findStack(pid)
+	if not st then return true end
+	local act = st.active
+	if not (S.panels[act] and S.panels[act].data and not S.panels[act].removed) then
+		for _, id in ipairs(st.ids) do if S.panels[id] and S.panels[id].data and not S.panels[id].removed then act = id; break end end
+	end
+	return act == pid
+end
+function UI.stackPicked(pid)
+	local _, st = findStack(pid)
+	return st ~= nil and st.active == pid
+end
+-- a window opened or closed: a stacked panel tied to that window comes to the front, and the earlier one returns afterwards
+function UI.stackWindow(win, open)
+	S.stackPrev = S.stackPrev or {}
+	for host, st in pairs(stacks()) do
+		for _, id in ipairs(st.ids) do
+			local Q = S.panels[id]
+			if Q and Q.data and Q.data.visibility and Q.data.visibility.window == win then
+				if open and st.active ~= id then S.stackPrev[host] = st.active; UI.stackShow(id)
+				elseif not open and st.active == id and S.stackPrev[host] then UI.stackShow(S.stackPrev[host]); S.stackPrev[host] = nil end
+			end
+		end
+	end
+end
+function UI.stackShow(pid)
+	local _, st = findStack(pid)
+	if st then st.active = pid; replaceStacked(st); S.stackSig = nil; S.dirtyState = true end
+end
+function UI.stackLeave(pid)
+	local host, st, i = findStack(pid)
+	if not st then return false end
+	local hostPos = DB.user[host] and DB.user[host].pos
+	table.remove(st.ids, i)
+	stacks()[host] = nil
+	if pid == host and st.ids[1] then
+		host = st.ids[1]
+		if hostPos then userFor(host).pos = { hostPos[1], hostPos[2], hostPos[3], hostPos[4] } end
+	end
+	if #st.ids >= 2 then
+		if st.active == pid then st.active = st.ids[1] end
+		stacks()[host] = st
+	end
+	if pid ~= host and hostPos then userFor(pid).pos = { hostPos[1], hostPos[2], hostPos[3] + 30, hostPos[4] - 30 } end
+	replaceStacked(st)
+	local P = S.panels[pid]; if P and P.data then placePanel(P); P.dirty = true; P.lastActivity = now() end
+	S.stackSig = nil; S.dirtyState = true
+	return true
+end
+function UI.stackJoin(pid, targetId)
+	if pid == targetId or not (S.panels[pid] and S.panels[targetId]) then return false end
+	local h1 = findStack(pid)
+	local host, st = findStack(targetId)
+	if h1 and h1 == host then return false end
+	if h1 then UI.stackLeave(pid) end
+	host, st = findStack(targetId)
+	if not st then host = targetId; st = { ids = { targetId }, active = targetId }; stacks()[host] = st end
+	st.ids[#st.ids + 1] = pid
+	st.active = pid
+	replaceStacked(st)
+	S.stackSig = nil; S.dirtyState = true
+	return true
+end
+function UI.unstackAll()
+	local n = 0
+	for host, st in pairs(stacks()) do n = n + 1; stacks()[host] = nil; replaceStacked(st) end
+	S.stackSig = nil
+	return n
+end
+local function cursorOnTitle(Q)
+	local f = Q.frame
+	if not (GetCursorPosition and f.GetLeft and f.GetEffectiveScale) then return false end
+	local cx, cy = GetCursorPosition()
+	local es = f:GetEffectiveScale()
+	local l, r, t = f:GetLeft(), f:GetRight(), f:GetTop()
+	if type(cx) ~= "number" or type(l) ~= "number" or type(r) ~= "number" or type(t) ~= "number" or type(es) ~= "number" or es <= 0 then return false end
+	cx, cy = cx / es, cy / es
+	return cx >= l - 26 and cx <= r and cy <= t + 4 and cy >= t - 28
+end
+-- called when a drag ends: a single panel released over another panel's title joins that panel's stack
+function UI.stackDrop(P)
+	if findStack(P.id) then return false end
+	for id, Q in pairs(S.panels) do
+		if Q ~= P and Q.data and Q.shown and not Q.removed and UI.stackActive(id) and cursorOnTitle(Q) then return UI.stackJoin(P.id, id) end
+	end
+	return false
+end
+local function shortTitle(Q)
+	local t = (Q.data and Q.data.title and expand(Q.data.title)) or Q.id
+	t = tostring(t):gsub(":.*$", "")
+	if #t > 14 then t = t:sub(1, 13) .. "." end
+	return t
+end
+local TAB_ICONS = { next = "INV_Misc_Note_01", gear = "INV_Chest_Cloth_17", playbook = "INV_Misc_Book_09", upkeep = "Trade_BlackSmithing", crafts = "Trade_Alchemy",
+	here = "INV_Misc_Map_01", squares = "INV_Misc_Bag_08", fights = "Ability_DualWield", points = "Ability_Marksmanship", pvp = "INV_BannerPVP_02", ah = "INV_Misc_Coin_01",
+	["sys-inbox"] = "INV_Letter_15", ["sys-me"] = "INV_Misc_Head_Human_01" }
+local TAB = 22
+local function tabButton(strip, i)
+	local b = strip.tabs[i]
+	if b then return b end
+	b = CreateFrame("Button", nil, strip)
+	b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints()
+	b.icon = b:CreateTexture(nil, "ARTWORK"); b.icon:SetPoint("TOPLEFT", 2, -2); b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+	pcall(b.icon.SetTexCoord, b.icon, 0.08, 0.92, 0.08, 0.92)
+	b.txt = b:CreateFontString(nil, "OVERLAY"); b.txt:SetPoint("CENTER")
+	pcall(b.txt.SetFont, b.txt, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
+	b:RegisterForDrag("LeftButton")
+	b:SetScript("OnClick", function(self) if self.pid then UI.stackShow(self.pid) end end)
+	b:SetScript("OnEnter", function(self)
+		if GameTooltip and self.label then
+			pcall(function() GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:SetText(self.label, 1, 0.82, 0); GameTooltip:AddLine("Click to show. Drag away to separate.", 0.8, 0.8, 0.8); GameTooltip:Show() end)
+		end
+	end)
+	b:SetScript("OnLeave", function() if GameTooltip then pcall(GameTooltip.Hide, GameTooltip) end end)
+	b:SetScript("OnDragStart", function(self)
+		local pid = self.pid
+		if not pid or DB.locked then return end
+		UI.stackLeave(pid)
+		local P = S.panels[pid]
+		if P and P.data then P.frame:Show(); P.frame:StartMoving(); P.moving = true; S.tabDrag = P end
+	end)
+	b:SetScript("OnDragStop", function()
+		local P = S.tabDrag; S.tabDrag = nil
+		if P then stopMove(P) end
+	end)
+	strip.tabs[i] = b
+	return b
+end
+local function arrowButton(strip, key, label, delta)
+	local b = strip.arrows[key]
+	if b then return b end
+	b = CreateFrame("Button", nil, strip)
+	b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0, 0, 0, 0.75)
+	b.txt = b:CreateFontString(nil, "OVERLAY"); b.txt:SetPoint("CENTER")
+	pcall(b.txt.SetFont, b.txt, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "")
+	b.txt:SetText(label); b.txt:SetTextColor(0.96, 0.77, 0.09)
+	b:SetScript("OnClick", function() strip.offset = (strip.offset or 0) + delta; strip.sig = nil end)
+	strip.arrows[key] = b
+	return b
+end
+-- Which tabs fit: widths = natural tab widths, avail = the window width. All fit -> offset 0 and no arrows. Otherwise two arrows take
+-- ARROWS px and the window of tabs starts at `offset` (kept in range; moved so `mustShow` is inside when given). Returns first, last, arrows.
+function UI.tabWindow(widths, avail, offset, mustShow)
+	local GAP, ARROWS = 2, 32
+	local total = 0
+	for _, w in ipairs(widths) do total = total + w + GAP end
+	if total - GAP <= avail or #widths <= 1 then return 1, #widths, false end
+	local room = max(40, avail - ARROWS)
+	local function span(first)
+		local used, last = 0, first - 1
+		for i = first, #widths do
+			if used + widths[i] > room and last >= first then break end
+			used = used + widths[i] + GAP; last = i
+		end
+		return last
+	end
+	local first = max(1, min(#widths, (offset or 0) + 1))
+	if mustShow then
+		if mustShow < first then first = mustShow end
+		while span(first) < mustShow and first < mustShow do first = first + 1 end
+	end
+	while first > 1 and span(first - 1) == #widths do first = first - 1 end      -- no empty space at the end
+	return first, span(first), true
+end
+-- One small icon per stacked panel, in a column on the left of the window.
+-- Every panel is one click away however many are stacked. The tooltip names the panel.
+-- If a stack has nothing on screen although the overlay is on, bring its active window back and tell the mentor what state it was in.
+function UI.stackWatch()
+	if S.hidden or editMode or manualEdit then return end
+	S.stackLost = S.stackLost or {}
+	for host, st in pairs(stacks()) do
+		local act
+		for _, id in ipairs(st.ids) do if UI.stackActive(id) then act = S.panels[id] end end
+		if act and act.data and not act.removed then
+			local seen = act.shown and (act.alpha or 0) > 0.05
+			if seen then S.stackLost[host] = nil
+			else
+				S.stackLost[host] = (S.stackLost[host] or 0) + 1
+				if S.stackLost[host] == 4 then                                   -- gone for 4 seconds: not a fade in progress
+					local u = DB.user[act.id]
+					act.forceShow = true; act.forceUntil = now() + 30; act.dirty = true; S.dirtyState = true
+					local was = u and u.collapsed or false
+					if u and u.collapsed then u.collapsed = false end
+					S.stackRescued = (S.stackRescued or 0) + 1
+					if S.stackRescued <= 10 then
+						pcall(function() WoWFeedCoach.event("stack_vanished", { host = host, active = act.id, shown = act.shown and true or false, alpha = act.alpha,
+							collapsed = was, combat = truthy(call(UnitAffectingCombat, "player")), members = #st.ids, vis = act.data.visibility and WoWFeedJSON.encode(act.data.visibility) or "none" }) end)
+					end
+				end
+			end
+		end
+	end
+end
+local function refreshStacks()
+	S.strips = S.strips or {}
+	local used = {}
+	for host, st in pairs(stacks()) do
+		local act
+		for _, id in ipairs(st.ids) do if UI.stackActive(id) then act = S.panels[id] end end
+		if act and act.data then
+			used[host] = true
+			local strip = S.strips[host]
+			if not strip then strip = CreateFrame("Frame", nil, UIParent); strip.tabs = {}; strip.arrows = {}; strip:SetFrameStrata("HIGH"); pcall(strip.SetClampedToScreen, strip, true); S.strips[host] = strip end
+			local side = "L"                                   -- always left of the window; clamped so it stays on screen at the left edge
+			local sig = act.id .. side
+			for _, id in ipairs(st.ids) do sig = sig .. "|" .. id .. (S.panels[id] and S.panels[id].data and "1" or "0") end
+			if strip.sig ~= sig then
+				strip.sig = sig
+				strip:ClearAllPoints()
+				if side == "L" then strip:SetPoint("TOPRIGHT", act.frame, "TOPLEFT", -2, 0) else strip:SetPoint("TOPLEFT", act.frame, "TOPRIGHT", 2, 0) end
+				local n = 0
+				for _, id in ipairs(st.ids) do
+					local Q = S.panels[id]
+					if Q and Q.data and not Q.removed then
+						n = n + 1
+						local b = tabButton(strip, n)
+						b.pid = id
+						b.label = (Q.data.title and expand(Q.data.title)) or id
+						local icon = TAB_ICONS[id]
+						if icon then
+							b.icon:SetTexture("Interface\\Icons\\" .. icon); b.icon:Show(); b.txt:SetText("")
+						else
+							b.icon:Hide(); b.txt:SetText(tostring(b.label):sub(1, 2)); b.txt:SetTextColor(1, 0.82, 0)
+						end
+						b:ClearAllPoints(); b:SetPoint("TOPLEFT", strip, "TOPLEFT", 0, -(n - 1) * (TAB + 2)); b:SetSize(TAB, TAB)
+						if id == act.id then b.bg:SetColorTexture(0.96, 0.77, 0.09, 1); b.icon:SetAlpha(1) else b.bg:SetColorTexture(0, 0, 0, 0.7); b.icon:SetAlpha(0.75) end
+						b:Show()
+					end
+				end
+				for i = n + 1, #strip.tabs do strip.tabs[i]:Hide() end
+				strip:SetSize(TAB, max(1, n * (TAB + 2) - 2))
+				strip.count = n
+			end
+			strip:SetScale(act.frame:GetScale() or 1)
+			strip:SetAlpha(max(0.6, act.alpha or 1))
+			if S.hidden then strip:Hide() else strip:Show() end      -- the icons stay even if the picked panel has nothing to show right now
+		end
+	end
+	for host, strip in pairs(S.strips) do if not used[host] then strip:Hide(); strip.sig = nil end end
+end
+UI.refreshStacks = refreshStacks
+
 ---------------------------------------------------------------- visibility driver
 local function computeTarget(P)
 	if S.hidden or P.removed then return 0 end
+	if not UI.stackActive(P.id) then return 0 end
 	local d = P.data
+	if P.forceShow then
+		if P.forceUntil and now() > P.forceUntil then P.forceShow = nil; P.forceUntil = nil
+		else return max(0.9, (d.alpha or 1) * DB.alpha) end
+	end
 	if editMode or manualEdit or P.moving then return max(0.9, (d.alpha or 1) * DB.alpha) end
 	local v = d.visibility or {}
 	local lvl = plainNum(call(UnitLevel, "player")) or 1
-	if (v.minLevel and lvl < v.minLevel) or (v.maxLevel and lvl > v.maxLevel) then return 0 end
-	if v.hideWhenMounted and truthy(call(IsMounted)) then return 0 end
-	if v.hideInInstance and truthy(call(IsInInstance)) then return 0 end
-	if v.ctx then local cx, okc = UI.context(), false; for _, x in ipairs(v.ctx) do if x == cx then okc = true end end; if not okc then return 0 end end
+	local inStack = findStack(P.id) ~= nil
+	-- a window he stacked and picked is shown whatever the context rules say (level, mount, instance, place): a tab he clicked must show
+	if not inStack then
+		if (v.minLevel and lvl < v.minLevel) or (v.maxLevel and lvl > v.maxLevel) then return 0 end
+		if v.hideWhenMounted and truthy(call(IsMounted)) then return 0 end
+		if v.hideInInstance and truthy(call(IsInInstance)) then return 0 end
+	end
+	if v.window then
+		-- shown while its window is open; also when he picked it himself in a stack (a click must never make the stack vanish)
+		if not (S.winOpen and S.winOpen[v.window]) and not UI.stackPicked(P.id) then return 0 end
+		return max(0.95, (d.alpha or 1) * DB.alpha)                -- a window panel is meant to be seen: never dimmed or faded
+	end
+	if v.ctx and not inStack then local cx, okc = UI.context(), false; for _, x in ipairs(v.ctx) do if x == cx then okc = true end end; if not okc then return 0 end end
 	local full = (d.alpha or 1) * DB.alpha
 	local a = full
 	local inCombat = truthy(call(UnitAffectingCombat, "player")) or truthy(call(InCombatLockdown))
@@ -1052,6 +1628,10 @@ local function computeTarget(P)
 	end
 	if hover then P.lastActivity = now(); return max(a, full) end
 	if v.idleFade and v.idleFade > 0 and (now() - P.lastActivity) > v.idleFade then a = a * (v.idleAlpha or 0.35) end
+	-- a minimised window is only a title bar: it must stay findable, so in a stack it never fades below 0.65
+	local u = DB.user[P.id]
+	local mini = (u and u.collapsed ~= nil) and u.collapsed or (d.collapsed == true)
+	if mini and inStack then a = max(a, 0.65 * full) end
 	return a
 end
 
@@ -1068,6 +1648,18 @@ combatEv:SetScript("OnEvent", function()
 		if P.secure and #P.secure > 0 then S.secureStale = true end
 	end
 	if S.modelTip then S.modelTip:Hide() end
+end)
+
+-- which game windows are open (visibility.window panels show only then)
+S.winOpen = {}
+local winEv = CreateFrame("Frame")
+local WIN_EVENTS = { AUCTION_HOUSE_SHOW = { "auction", true }, AUCTION_HOUSE_CLOSED = { "auction", false }, MERCHANT_SHOW = { "merchant", true }, MERCHANT_CLOSED = { "merchant", false },
+	TRAINER_SHOW = { "trainer", true }, TRAINER_CLOSED = { "trainer", false }, BANKFRAME_OPENED = { "bank", true }, BANKFRAME_CLOSED = { "bank", false },
+	MAIL_SHOW = { "mail", true }, MAIL_CLOSED = { "mail", false } }
+for e in pairs(WIN_EVENTS) do pcall(winEv.RegisterEvent, winEv, e) end
+winEv:SetScript("OnEvent", function(_, e)
+	local w = WIN_EVENTS[e]
+	if w then S.winOpen[w[1]] = w[2]; pcall(UI.stackWindow, w[1], w[2]); if w[1] == "auction" then pcall(function() UI.gearWindow(w[2]) end) end; for _, P in pairs(S.panels) do if P.data and P.data.visibility and P.data.visibility.window == w[1] then P.lastActivity = now() end end end
 end)
 
 local questEv = CreateFrame("Frame")
@@ -1113,6 +1705,25 @@ driver:SetScript("OnUpdate", function(_, dt)
 			if show ~= P.shown then P.shown = show; if show then P.frame:Show() else P.frame:Hide() end; autoStack() end
 		end
 	end
+	if S.gear and (S.gear.state == "scanning" or S.gear.state == "variants") and S.winOpen and S.winOpen.auction then
+		local before = S.gear.state
+		pcall(UI.gearScanStep, 60)
+		S.gearTick = (S.gearTick or 0) + 1
+		if S.gear.state ~= before or S.gearTick % 10 == 0 then pcall(UI.refreshBuiltin) end   -- (the panel itself also redraws twice a second)
+	end
+	-- the auction gear panel redraws by itself twice a second while the auction house is open (progress, "rated 12 s ago"), so nothing
+	-- has to be closed and reopened to see what it is doing; an unchanged panel costs nothing (the drawing is skipped)
+	if S.winOpen and S.winOpen.auction and now() - (S.gearBeat or 0) >= 0.5 then
+		S.gearBeat = now()
+		if UI.refreshGearPanel then pcall(UI.refreshGearPanel) end
+	end
+	pcall(UI.gearTick)
+	pcall(UI.comboTick)
+	if S.gear and S.gear.needNames and S.winOpen and S.winOpen.auction then          -- item names arrive a moment after they are asked for
+		S.gearTick = (S.gearTick or 0) + 1
+		if S.gearTick % 10 == 0 then pcall(UI.refreshBuiltin) end
+	end
+	if DB.stacks and next(DB.stacks) then local okS, errS = pcall(refreshStacks); if not okS then lerr("stacks: " .. tostring(errS)) end end
 end)
 
 ---------------------------------------------------------------- toasts
@@ -1427,21 +2038,69 @@ function UI.abandonQuest(qid)
 			end
 		end
 	end)
-	if ok and title and DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffMentor|r: abandoned " .. title .. " (you asked to clear old quests)") end
+	if ok and title then UI.mentorSay("abandoned " .. title .. " (you asked to clear old quests)") end
 	return ok and title or nil
 end
 
+-- Bring windows back. rescue: every stack expanded and its active window shown. restore: one window, back at the agent's own position
+-- (his moved position is dropped: a window dragged under the action bars is the usual reason it seems gone), expanded, in front.
+function UI.rescueStacks()
+	local n = 0
+	for host, st in pairs(stacks()) do
+		for _, id in ipairs(st.ids) do local u = DB.user[id]; if u and u.collapsed then u.collapsed = false end; local Q = S.panels[id]; if Q and Q.data then Q.dirty = true end end
+		local P = S.panels[st.active]; if P then P.forceShow = true; P.forceUntil = now() + 30; P.dirty = true; n = n + 1 end
+	end
+	for _, P in pairs(S.panels) do if P.data then P.lastActivity = now() end end
+	S.hidden = false
+	return n
+end
+function UI.restorePanel(pid)
+	local P = S.panels[pid]
+	if not (P and P.data) then return false, "no window called " .. tostring(pid) end
+	local host, st = findStack(pid)
+	local ids = st and st.ids or { pid }
+	for _, id in ipairs(ids) do
+		local u = DB.user[id]
+		if u then u.collapsed = false; u.pos = nil end
+	end
+	-- in the middle of the screen, where nothing else sits: the stack's host carries the position for every member
+	userFor(host or pid).pos = { "CENTER", "CENTER", 0, 0 }
+	for _, id in ipairs(ids) do
+		local Q = S.panels[id]
+		if Q and Q.data then placePanel(Q); Q.dirty = true; Q.lastActivity = now() end
+	end
+	if st then UI.stackShow(pid) end
+	P.forceShow = true; P.forceUntil = now() + 30; P.dirty = true
+	S.hidden = false; S.dirtyState = true
+	return true
+end
 local function runAction(a)
 	if a.name == "flash" then if FlashClientIcon then pcall(FlashClientIcon) end
 	elseif a.name == "sound" then playSound(a.sound or "ping")
 	elseif a.name == "chat" then
-		if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffMentor|r: " .. expand(a.text or "")) end
+		UI.mentorSay(expand(a.text or ""))
 		playSound(a.sound)
 	elseif a.name == "track_quest" and a.quest then
 		focusQuest(a.quest)
 	elseif a.name == "abandon_quest" and a.quest then
 		UI.abandonQuest(a.quest)
+	elseif a.name == "ui" then
+		if a.cmd == "restore" and a.panel then
+			local ok, why = UI.restorePanel(tostring(a.panel))
+			UI.mentorSay(ok and ("the " .. tostring(a.panel) .. " window is back, expanded, in the middle of the screen") or ("could not restore: " .. tostring(why)))
+		elseif a.cmd == "rescue" then UI.mentorSay(("%d stack(s) expanded and brought back"):format(UI.rescueStacks()))
+		elseif a.cmd == "unstack" then UI.mentorSay(UI.unstackAll() .. " stack(s) separated") end
 	elseif a.name == "speak" then UI.speak(a.text)
+	elseif a.name == "ah_list" and type(a.items) == "table" then
+		-- an Auctionator shopping list of what to buy (a list only: nothing is searched or bought until he clicks it)
+		local okL, errL = pcall(function()
+			local v1 = Auctionator and Auctionator.API and Auctionator.API.v1
+			if not (v1 and v1.CreateShoppingList) then error("Auctionator is not loaded") end
+			local terms = {}
+			for _, n in ipairs(a.items) do if type(n) == "string" then terms[#terms + 1] = '"' .. n .. '"' end end
+			v1.CreateShoppingList("WoWFeed", tostring(a.text or "Mentor"), terms)
+		end)
+		UI.mentorSay(okL and ("shopping list \"" .. tostring(a.text) .. "\" is ready in Auctionator (Shopping tab)") or ("could not make the shopping list: " .. tostring(errL):sub(1, 80)))
 	elseif a.name == "tomtom_poi" then
 		-- TomTom's own "closest quest objective" arrow follows the super-tracked quest and fights Guidelime's arrow; on/off here
 		pcall(function()
@@ -1802,6 +2461,2197 @@ local function refreshBuiltin()
 	end
 end
 UI.refreshBuiltin = refreshBuiltin
+function UI.refreshGearPanel() for _, spec in ipairs(BUILTINS) do if spec.id == "sys-ahgear" then pcall(refreshOne, spec) end end end
+
+---------------------------------------------------------------- gear upgrades on the auction house (built in the game, shown only there)
+-- Every item in Crafter's Journal's newest auction scan is rated with Forever Leveling BiS (the same gain its tooltip shows for the
+-- spec picked there). The best upgrade per slot is listed with its lowest price. Read only: nothing is searched or bought.
+local GEAR_SLOT = { INVTYPE_HEAD = "Head", INVTYPE_NECK = "Neck", INVTYPE_SHOULDER = "Shoulders", INVTYPE_CHEST = "Chest", INVTYPE_ROBE = "Chest", INVTYPE_WAIST = "Waist",
+	INVTYPE_LEGS = "Legs", INVTYPE_FEET = "Feet", INVTYPE_WRIST = "Wrists", INVTYPE_HAND = "Hands", INVTYPE_FINGER = "Ring", INVTYPE_TRINKET = "Trinket", INVTYPE_CLOAK = "Back",
+	INVTYPE_WEAPON = "Weapon", INVTYPE_2HWEAPON = "Weapon", INVTYPE_WEAPONMAINHAND = "Weapon", INVTYPE_HOLDABLE = "Off hand", INVTYPE_RANGEDRIGHT = "Wand", INVTYPE_RANGED = "Wand" }
+local GEAR_ORDER = { "Head", "Neck", "Shoulders", "Back", "Chest", "Wrists", "Hands", "Waist", "Legs", "Feet", "Ring", "Trinket", "Weapon", "Off hand", "Wand" }
+S.gear = { state = "idle", best = {} }
+local function coin(c)
+	c = floor((plainNum(c) or 0) + 0.5)
+	if c >= 10000 then return strfmt("%dg %ds", floor(c / 10000), floor(c % 10000 / 100)) end
+	if c >= 100 then return strfmt("%ds %dc", floor(c / 100), c % 100) end
+	return strfmt("%dc", c)
+end
+function UI.gearScanStart()
+	local FLB, cj = rawget(_G, "ForeverLevelingBiS_API"), rawget(_G, "CraftersJournalDB")
+	if not (type(FLB) == "table" and FLB.GetGain) then S.gear = { state = "noflb", best = {} }; return false end
+	local items, newest = nil, 0
+	if type(cj) == "table" and type(cj.scans) == "table" then
+		for _, sc in pairs(cj.scans) do
+			if type(sc) == "table" and type(sc.items) == "table" and (plainNum(sc.time) or 0) > newest then newest = plainNum(sc.time); items = sc.items end
+		end
+	end
+	if not items then S.gear = { state = "noscan", best = {} }; return false end
+	if not S.gearForce and S.gear.state == "done" and S.gear.scanT == newest and S.gear.doneAt and now() - S.gear.doneAt < 600 then return true end
+	S.gearForce = nil
+	if not S.gearHooked then                                   -- once: the other addons tell us when their answers change
+		S.gearHooked = true
+		pcall(function() if FLB.OnChanged then FLB.OnChanged(function() UI.gearInvalidate("bis") end) end end)
+		pcall(function()
+			local v1 = Auctionator and Auctionator.API and Auctionator.API.v1
+			if v1 and v1.RegisterForDBUpdate then v1.RegisterForDBUpdate("WoWFeed", function() UI.gearInvalidate("prices") end) end
+		end)
+	end
+	local ids = {}
+	for id, r in pairs(items) do if type(id) == "number" and type(r) == "table" and plainNum(r.minUnit) then ids[#ids + 1] = id end end
+	S.gear = { state = "scanning", ids = ids, i = 0, total = #ids, prices = items, best = {}, pending = {}, scanT = newest, rated = 0, startAt = now(), baseN = #ids }
+	return true
+end
+-- Random-stat items ("of the Channeler", "of the Owl"). Crafter's Journal stores prices by base item only, so the suffix, and with it
+-- the real stats, is lost there. While the auction window is open the game still holds the full list of his last scan with every
+-- auction's exact link; those links are rated here. Nothing is searched or asked of the server: it only reads what his scan fetched.
+-- can he wear it at his level? unknown (item data not loaded yet) counts as yes
+function UI.gearLevelOk(item)
+	local ok, _, _, _, _, minLevel = pcall((C_Item and C_Item.GetItemInfo) or GetItemInfo, item)
+	minLevel = ok and plainNum(minLevel) or nil
+	local lvl = plainNum(call(UnitLevel, "player"))
+	return not (minLevel and lvl and minLevel > lvl)
+end
+-- An exact item seen while he browses or searches (not only after a full scan): rated once per link, kept for this visit, and merged
+-- into the list. Links come from the search results; a browse row has no link, so its link is built from the item and its suffix.
+S.gearSeen = {}
+function UI.gearConsider(link, id, price, usable)
+	if not (link and id and price and price > 0) or usable == false then return false end
+	local FLB = rawget(_G, "ForeverLevelingBiS_API")
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+	if not (FLB and FLB.GetGain and instant) then return false end
+	local seen = S.gearSeen[link]
+	if seen then if price < seen.price then seen.price = price; S.gearSeenDirty = true end; return true end
+	if seen == false then return false end
+	local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
+	local slot = ok and GEAR_SLOT[equipLoc or ""]
+	if not (slot and (classID == 4 or classID == 2)) or not UI.gearLevelOk(link) then S.gearSeen[link] = false; return false end
+	local okg, gain, loading = pcall(FLB.GetGain, link)
+	if okg and loading then return false end                    -- asked again the next time it is seen
+	gain = okg and plainNum(gain) or nil
+	if not (gain and gain > 0) then S.gearSeen[link] = false; return false end
+	S.gearSeen[link] = { id = id, slot = slot, gain = gain, price = price }
+	S.gearSeenDirty = true
+	return true
+end
+function UI.gearMergeSeen()
+	local G = S.gear
+	if G.state ~= "done" then return end
+	G.cands = G.cands or {}
+	G.fromSeen = G.fromSeen or {}
+	for link, v in pairs(S.gearSeen) do
+		if v then
+			local e = G.fromSeen[link]
+			if e then e.price = v.price
+			else
+				e = { id = v.id, link = link, gain = v.gain, price = v.price }
+				G.fromSeen[link] = e
+				local dup = false
+				for _, c in ipairs(G.cands[v.slot] or {}) do if c.link == link then dup = true; if v.price < c.price then c.price = v.price end end end
+				if not dup then
+					local list = G.cands[v.slot]; if not list then list = {}; G.cands[v.slot] = list end
+					list[#list + 1] = e
+					G.browsed = (G.browsed or 0) + 1
+				end
+				local cur = G.best[v.slot]
+				if not cur or v.gain > cur.gain then G.best[v.slot] = e end
+			end
+		end
+	end
+	S.gearSeenDirty = nil
+end
+do
+	local af = CreateFrame("Frame")
+	for _, ev in ipairs({ "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" }) do pcall(af.RegisterEvent, af, ev) end
+	af:SetScript("OnEvent", function(_, ev, itemKey)
+		pcall(function()
+			local AH = C_AuctionHouse
+			if ev == "ITEM_SEARCH_RESULTS_UPDATED" and type(itemKey) == "table" then
+				local n = plainNum(AH.GetNumItemSearchResults(itemKey)) or 0
+				for i = 1, min(n, 60) do
+					local r = AH.GetItemSearchResultInfo(itemKey, i)
+					if type(r) == "table" then UI.gearConsider(plainStr(r.itemLink), plainNum(itemKey.itemID), plainNum(r.buyoutAmount) or plainNum(r.bidAmount), nil) end
+				end
+			else
+				local rows = AH.GetBrowseResults()
+				for i = 1, min(#(rows or {}), 400) do
+					local k = rows[i].itemKey
+					local id, suf = k and plainNum(k.itemID), k and plainNum(k.itemSuffix) or 0
+					if id then
+						local link = (suf and suf > 0) and strfmt("item:%d::::::::::::1:%d", id, suf) or strfmt("item:%d::::::::::::", id)
+						UI.gearConsider(link, id, plainNum(rows[i].minPrice), nil)
+					end
+				end
+			end
+		end)
+		if S.gearSeenDirty then pcall(UI.gearMergeSeen); pcall(UI.refreshBuiltin) end
+	end)
+end
+-- Cache key for an exact auction link: the link without its unique ID (the 9th field, which differs per auction while the item and its
+-- random suffix stay the same), so the same "of the Channeler" staff is rated once however many copies are listed.
+function UI.gearKey(link)
+	local body = link:match("item:[^|]+") or link
+	local parts, n = {}, 0
+	for f in (body .. ":"):gmatch("([^:]*):") do n = n + 1; parts[n] = f end
+	if n >= 9 then parts[9] = ""; return tconcat(parts, ":") end
+	return body
+end
+-- Work is spent by time, not by count: about 7 ms of each frame, so a fast stretch costs nothing and a slow one never freezes the game.
+-- Without a clock (tests) it falls back to n auctions per call.
+UI.VARIANT_BUDGET_MS, UI.VARIANT_MAX = 7, 6000
+function UI.gearVariantStep(n)
+	local G = S.gear
+	local FLB = rawget(_G, "ForeverLevelingBiS_API")
+	local AH = C_AuctionHouse
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+	if not (FLB and AH and AH.GetReplicateItemInfo and AH.GetReplicateItemLink and instant) then G.state, G.doneAt = "done", now(); return end
+	local clockMs = rawget(_G, "debugprofilestop")
+	local T = G.timing
+	if not T then
+		T = { rows = 0, keys = 0, rated = 0, cached = 0, filtered = 0, frames = 0, ratedMs = 0, t0 = now() }
+		G.timing = T
+		G.priceCap = max((plainNum(call(GetMoney)) or 0) * 10, 50000)            -- a price he will not pay for a long time is not rated at all
+	end
+	T.frames = T.frames + 1
+	local started = clockMs and clockMs()
+	local done = 0
+	local maxN = clockMs and UI.VARIANT_MAX or n
+	while done < maxN do
+		if started and (done % 32 == 0) and clockMs() - started > UI.VARIANT_BUDGET_MS then break end
+		done = done + 1
+		if G.repI >= G.repN then
+			-- merge: one entry per exact link, at its cheapest buyout
+			for key, v in pairs(G.byLink) do if v then
+				G.rated = G.rated + 1
+				G.variants = (G.variants or 0) + 1
+				local list = G.cands[v.slot]; if not list then list = {}; G.cands[v.slot] = list end
+				list[#list + 1] = { id = v.id, link = v.link, gain = v.gain, price = v.price }
+				local cur = G.best[v.slot]
+				if not cur or v.gain > cur.gain then G.best[v.slot] = { id = v.id, link = v.link, gain = v.gain, price = v.price } end
+			end end
+			G.byLink = nil
+			T.secs = now() - T.t0
+			-- kept across /reload and the 15-minute scan cooldown: the game drops its auction list on reload, so without this the work is lost
+			pcall(function()
+				local keep = {}
+				for slot, list in pairs(G.cands) do
+					local sorted = {}
+					for _, c in ipairs(list) do if c.link then sorted[#sorted + 1] = c end end
+					table.sort(sorted, function(a, c) if a.gain ~= c.gain then return a.gain > c.gain end return a.price < c.price end)
+					for i = 1, min(80, #sorted) do local c = sorted[i]; keep[#keep + 1] = { slot = slot, id = c.id, link = c.link, gain = c.gain, price = c.price } end
+				end
+				DB.gearVar = { scanT = G.scanT, rows = T.rows, secs = T.secs, rated = T.rated, cached = T.cached, filtered = T.filtered, list = keep }
+			end)
+			G.state, G.doneAt = "done", now()
+			pcall(UI.gearMergeSeen)
+			pcall(UI.gearSnapshot)
+			pcall(function() WoWFeedCoach.event("ah_gear_timing", { rows = T.rows, keys = T.keys, rated = T.rated, cached = T.cached, filtered = T.filtered,
+				frames = T.frames, secs = floor(T.secs * 100 + 0.5) / 100, rate_ms = floor(T.ratedMs * 10 + 0.5) / 10 }) end)
+			return
+		end
+		local i = G.repI
+		G.repI = i + 1
+		T.rows = T.rows + 1
+		local okL, link = pcall(AH.GetReplicateItemLink, i)
+		link = okL and plainStr(link) or nil
+		if link then
+			local r = { pcall(AH.GetReplicateItemInfo, i) }
+			local buyout, count, id = plainNum(r[11]), plainNum(r[4]) or 1, plainNum(r[18])
+			local usable = r[6]                                    -- the auction house's own "you can use this" (class, proficiency, level)
+			if issecretvalue and issecretvalue(usable) then usable = nil end
+			if r[1] and id and buyout and buyout > 0 and usable ~= false then
+				local unit = buyout / max(1, count)
+				if unit > G.priceCap then T.filtered = T.filtered + 1
+				else
+					local key = UI.gearKey(link)
+					local seen = G.byLink[key]
+					if seen then
+						T.cached = T.cached + 1
+						if unit < seen.price then seen.price = unit end
+					elseif seen == nil then
+						if UI.gearLevelOk(link) then
+							local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
+							local slot = ok and GEAR_SLOT[equipLoc or ""]
+							if slot and (classID == 4 or classID == 2) then
+								T.keys = T.keys + 1
+								local t1 = clockMs and clockMs()
+								local okg, gain = pcall(FLB.GetGain, link)
+								if t1 then T.ratedMs = T.ratedMs + (clockMs() - t1) end
+								T.rated = T.rated + 1
+								gain = okg and plainNum(gain) or nil
+								if gain and gain > 0 then G.byLink[key] = { id = id, slot = slot, gain = gain, price = unit, link = link } else G.byLink[key] = false end
+							else
+								G.byLink[key] = false
+							end
+						else
+							G.byLink[key] = false
+						end
+					end
+				end
+			end
+		end
+	end
+end
+function UI.gearScanStep(n)
+	local G = S.gear
+	if G.state == "variants" then return UI.gearVariantStep(n * 4) end
+	if G.state ~= "scanning" then return end
+	if G.wait and now() < G.wait then return end
+	local FLB = rawget(_G, "ForeverLevelingBiS_API")
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+	if not (FLB and instant) then G.state = "noflb"; return end
+	for _ = 1, n do
+		G.i = G.i + 1
+		local id = G.ids[G.i]
+		if not id then
+			-- Item data the game has not loaded yet cannot be rated (Forever Leveling BiS answers "still loading"). The old rule gave up after
+			-- three tries, about 5 seconds, and dropped everything still unloaded, so a scan of thousands of items was rated on the few the client
+			-- already knew: only a handful of slots ever showed an upgrade. Now each one is asked for from the game and tried again for as
+			-- long as the number still loading keeps falling (12 rounds, 2 s apart, more while it keeps falling, at most 30), and what is left is reported.
+			local left = #G.pending
+			if left > 0 and (G.retries or 0) < 30 and (G.retries or 0) < 12 + (G.progressRounds or 0) then
+				if G.lastLeft and left < G.lastLeft then G.progressRounds = (G.progressRounds or 0) + 2 end
+				G.lastLeft = left
+				if C_Item and C_Item.RequestLoadItemDataByID then
+					G.asked = G.asked or {}
+					for _, pid in ipairs(G.pending) do if not G.asked[pid] then G.asked[pid] = true; pcall(C_Item.RequestLoadItemDataByID, pid) end end
+				end
+				G.ids, G.pending, G.i, G.retries, G.wait = G.pending, {}, 0, (G.retries or 0) + 1, now() + 2
+				G.total, G.round = #G.ids, G.retries
+				return
+			end
+			G.unloaded = left
+			if C_Item and C_Item.RequestLoadItemDataByID then for _, b in pairs(G.best) do pcall(C_Item.RequestLoadItemDataByID, b.id) end end
+			local nrep = 0
+			pcall(function() nrep = plainNum(C_AuctionHouse.GetNumReplicateItems()) or 0 end)
+			G.cands = G.cands or {}
+			G.nrep = nrep
+			if nrep > 0 then G.state, G.repI, G.repN, G.byLink = "variants", 0, nrep, {}; return end
+			local sv = DB.gearVar
+			if type(sv) == "table" and sv.scanT == G.scanT and type(sv.list) == "table" then
+				for _, v in ipairs(sv.list) do
+					local list = G.cands[v.slot]; if not list then list = {}; G.cands[v.slot] = list end
+					list[#list + 1] = { id = v.id, link = v.link, gain = v.gain, price = v.price }
+					G.rated = G.rated + 1; G.variants = (G.variants or 0) + 1
+					local cur = G.best[v.slot]
+					if not cur or v.gain > cur.gain then G.best[v.slot] = { id = v.id, link = v.link, gain = v.gain, price = v.price } end
+				end
+				G.timing = { rows = sv.rows, secs = sv.secs, rated = sv.rated, cached = sv.cached, filtered = sv.filtered, saved = true }
+			end
+			G.state, G.doneAt = "done", now()
+			pcall(UI.gearMergeSeen)
+			pcall(UI.gearSnapshot)
+			return
+		end
+		local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
+		local slot = ok and GEAR_SLOT[equipLoc or ""]
+		if slot and (classID == 4 or classID == 2) then
+			local okg, gain, loading = pcall(FLB.GetGain, "item:" .. id)
+			if okg and loading then
+				G.pending[#G.pending + 1] = id
+			else
+				if okg and plainNum(gain) then       -- what was checked in each slot, also what was no better (shown, so a quiet slot can be trusted)
+					G.slotN = G.slotN or {}; G.slotN[slot] = (G.slotN[slot] or 0) + 1
+				end
+			end
+			if okg and not loading and plainNum(gain) and gain > 0 and UI.gearLevelOk(id) then
+				G.rated = G.rated + 1
+				local price = plainNum(G.prices[id] and G.prices[id].minUnit) or 0
+				local cur = G.best[slot]
+				if not cur or gain > cur.gain then G.best[slot] = { id = id, gain = gain, price = price } end
+				-- every upgrade is kept, not only the biggest: a cheaper, smaller one is often the one worth buying
+				G.cands = G.cands or {}
+				local list = G.cands[slot]; if not list then list = {}; G.cands[slot] = list end
+				list[#list + 1] = { id = id, gain = gain, price = price }
+			end
+		end
+	end
+end
+-- Something the ratings depend on changed (gear worn, spec or weights, a new scan, new prices): rate again, shortly, once.
+function UI.gearInvalidate(why)
+	-- Re-rating on every change of gear, gold or prices made the panel jump while he was reading it. The rating is made when he opens the
+	-- auction house and when a new scan arrives (at most every 90 s); anything else only marks it stale: /wfui gear rate to refresh.
+	local G = S.gear
+	if why ~= "scan" and why ~= "open" and why ~= "manual" then S.gearStale = why; return end
+	if why == "scan" and G and G.doneAt and now() - G.doneAt < 90 then return end
+	S.gearDirtyAt, S.gearWhy = now(), why
+end
+-- every finished rating is kept (the best and two alternatives per slot), also across /reload, so he can read the previous one later
+function UI.gearSnapshot()
+	local G = S.gear
+	if not (G and G.state == "done") then return end
+	local snap = { at = (rawget(_G, "time") and time() or 0), money = plainNum(call(GetMoney)) or 0, slots = {} }
+	for slot, b in pairs(G.best or {}) do
+		local e = { best = { id = b.id, link = b.link, gain = b.gain, price = b.price }, alts = {} }
+		local list = {}
+		for _, c in ipairs((G.cands and G.cands[slot]) or {}) do if (c.link or c.id) ~= (b.link or b.id) then list[#list + 1] = c end end
+		table.sort(list, function(a, c) if a.gain ~= c.gain then return a.gain > c.gain end return a.price < c.price end)
+		for i = 1, min(3, #list) do e.alts[i] = { id = list[i].id, link = list[i].link, gain = list[i].gain, price = list[i].price } end
+		snap.slots[slot] = e
+	end
+	local T = G.timing
+	if T and T.secs then snap.scan = { rows = T.rows, secs = T.secs, rated = T.rated, cached = T.cached, filtered = T.filtered } end
+	DB.gearHist = DB.gearHist or {}
+	table.insert(DB.gearHist, 1, snap)
+	while #DB.gearHist > 6 do table.remove(DB.gearHist) end
+	S.gearView, S.gearStale = nil, nil
+end
+function UI.gearView(arg)
+	arg = (arg or ""):lower()
+	local h = DB.gearHist or {}
+	if arg == "rate" then S.gearForce = true; UI.gearInvalidate("manual"); UI.mentorSay("rating the auction house again"); return end
+	if arg == "latest" then S.gearView = nil
+	elseif arg == "previous" or arg == "old" or arg == "history" then S.gearView = (#h >= 2) and 2 or nil
+	elseif S.gearView then S.gearView = nil
+	else S.gearView = (#h >= 2) and 2 or nil end
+	UI.mentorSay(S.gearView and ("auction gear: showing the previous rating (" .. #h .. " kept). /wfui gear latest to go back.") or ("auction gear: showing the latest rating." .. (#h >= 2 and " /wfui gear previous for the one before." or "")))
+	pcall(UI.refreshBuiltin)
+end
+local function newestScanTime()
+	local cj, newest = rawget(_G, "CraftersJournalDB"), 0
+	if type(cj) == "table" and type(cj.scans) == "table" then
+		for _, sc in pairs(cj.scans) do if type(sc) == "table" and (plainNum(sc.time) or 0) > newest then newest = plainNum(sc.time) end end
+	end
+	return newest
+end
+function UI.gearTick()
+	if not (S.winOpen and S.winOpen.auction) then return end
+	local G = S.gear
+	if G.state == "done" and not S.gearDirtyAt and newestScanTime() ~= (G.scanT or 0) then UI.gearInvalidate("scan") end
+	if S.gearDirtyAt and now() - S.gearDirtyAt >= 1.5 and G.state ~= "scanning" and G.state ~= "variants" then
+		S.gearDirtyAt = nil
+		S.gearForce = true
+		pcall(UI.gearScanStart)
+		pcall(UI.refreshBuiltin)
+	end
+end
+local function livePrice(id, fallback)
+	local v1 = Auctionator and Auctionator.API and Auctionator.API.v1
+	if v1 and v1.GetAuctionPriceByItemID then
+		local ok, p = pcall(v1.GetAuctionPriceByItemID, "WoWFeed", id)
+		p = ok and plainNum(p) or nil
+		if p and p > 0 then return p end
+	end
+	return fallback
+end
+function UI.gearWindow(open)
+	if open then S.gearForce = true; S.gearView = nil; pcall(UI.gearScanStart) end
+	pcall(UI.refreshBuiltin)
+end
+-- The verdict for one upgrade, from two numbers: the gain (Forever Leveling BiS, percent) and the price as a share of his gold.
+-- Leveling gear is replaced within a few levels, so no single item should take most of the purse.
+--   BUY         a real gain for small money:  gain >= 5 and price <= 10% of gold, or gain >= 10 and price <= 25%
+--   CHEAP WIN   any gain of 2 or more for pocket change (price <= 3% of gold)
+--   BIG, PRICEY gain >= 10 but it takes 25% to 60% of his gold: his call
+--   TOO DEAR    price above 60% of his gold (or more than he has)
+--   SKIP        gain under 2, or a small gain that is not cheap
+function UI.gearVerdict(gain, price, money)
+	local share = (money and money > 0) and (price / money) or 99
+	if share > 0.6 then return "TOO DEAR", "#ff5a36" end
+	if (gain >= 5 and share <= 0.10) or (gain >= 10 and share <= 0.25) then return "BUY", "#5bd37a" end
+	if gain >= 2 and share <= 0.03 then return "CHEAP WIN", "#5bd37a" end
+	if gain >= 3 and share <= 0.15 then return "WORTH IT", "#9be36a" end
+	if gain >= 10 then return "BIG, PRICEY", "#f5c518" end
+	return "SKIP", "#8a8a8a"
+end
+local QUALITY_HEX = { [0] = "#9d9d9d", [1] = "#ffffff", [2] = "#1eff00", [3] = "#0070dd", [4] = "#a335ee", [5] = "#ff8000" }
+local function itemLabel(id, link)
+	local ok, name, _, quality = pcall((C_Item and C_Item.GetItemInfo) or GetItemInfo, link or id)
+	if link and not (ok and plainStr(name)) then                 -- the link's own text carries the full name
+		local nm = link:match("%[(.-)%]")
+		if nm then return strfmt("[c=%s]%s[/c]", "#1eff00", nm) end
+	end
+	name = ok and plainStr(name) or nil
+	if not name and C_Item and C_Item.GetItemNameByID then            -- a second source: the name alone is often known before the full record
+		local ok2, n2 = pcall(C_Item.GetItemNameByID, id)
+		name = ok2 and plainStr(n2) or nil
+	end
+	if not name then
+		if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+		return nil
+	end
+	return strfmt("[c=%s]%s[/c]", QUALITY_HEX[plainNum(quality) or 1] or "#ffffff", name)
+end
+local function buildAhGear()
+	if not (S.winOpen and S.winOpen.auction) then return nil end
+	local live = S.gear
+	local G, state = live, live.state
+	local hist = DB.gearHist or {}
+	local kids = {}
+	local function add(c) kids[#kids + 1] = c end
+	-- what is on screen: the live rating when it is finished; an earlier one when he asked for it, or while the new one is still being made
+	local showSnap, note
+	local busy = (state == "scanning" or state == "variants" or state == "idle")
+	if S.gearView and hist[S.gearView] then showSnap = hist[S.gearView]
+	elseif busy and hist[1] then showSnap = hist[1]; note = "The new rating is being made (above); this one is the previous." end
+	-- a working line that always says what the rating is doing right now, with a bar, how long it has run and a moving dot
+	if busy then
+		local dots = string.rep(".", 1 + floor(now() * 2) % 3)
+		local done, total, what
+		if state == "scanning" and (live.round or 0) > 0 then done, total, what = min(live.i or 0, live.total or 0), live.total or 0, "items the game is still loading (round " .. live.round .. ")"
+		elseif state == "scanning" then done, total, what = min(live.i or 0, live.total or 0), live.total or 0, "items of the scan"
+		elseif state == "variants" then done, total, what = min(live.repI or 0, live.repN or 0), live.repN or 0, "random-stat auctions"
+		end
+		local el = live.startAt and floor(now() - live.startAt) or nil
+		if what and total > 0 then
+			add({ type = "text", size = 11, text = strfmt("[c=#f5c518]STEP %d OF 2%s[/c] %d of %d %s (%d%%)%s", state == "variants" and 2 or 1, dots, done, total, what, floor(100 * done / total), el and (", " .. el .. " s") or "") })
+			if state == "scanning" and (live.round or 0) == 0 then
+				add({ type = "text", size = 10, muted = true, text = strfmt("Step 1: each different item once, at its cheapest auction. Step 2: every single auction, for the random-stat ones (of the Owl and so on).") })
+			end
+			add({ type = "meter", height = 5, value = done / total, color = "#f5c518" })
+		else
+			add({ type = "text", size = 11, text = "[c=#f5c518]STARTING" .. dots .. "[/c] reading the auction scan" })
+		end
+	elseif state == "done" and live.doneAt and not S.gearView then
+		local T = live.timing
+		add({ type = "text", size = 10, text = strfmt("[c=#5bd37a]RATED[/c] %d s ago%s", floor(now() - live.doneAt), (T and T.secs) and strfmt(" (took %.1f s, %d auctions)", T.secs, T.rows or 0) or "") , muted = true })
+	end
+	if showSnap then
+		local best, cands = {}, {}
+		for slot, e in pairs(showSnap.slots or {}) do best[slot] = e.best; cands[slot] = e.alts end
+		G = { best = best, cands = cands, needNames = false, variants = 0, browsed = 0 }
+		state = "done"
+		local ago = (rawget(_G, "time") and showSnap.at and showSnap.at > 0) and floor((time() - showSnap.at) / 60) or nil
+		add({ type = "text", size = 10, muted = true, text = (S.gearView and "Earlier rating" or "Last rating") .. (ago and strfmt(" from %d min ago", ago) or "") .. (note and (". " .. note) or ". /wfui gear latest for the newest.") })
+	elseif state == "done" and #hist >= 2 then
+		add({ type = "text", size = 10, muted = true, text = "/wfui gear previous shows the rating before this one." })
+	end
+	if state == "done" and S.gearStale and not showSnap then
+		add({ type = "text", size = 10, muted = true, text = "Gear, gold or prices changed since this rating. /wfui gear rate to refresh it." })
+	end
+	G.needNames = false
+	if state == "noflb" then
+		add({ type = "text", text = "Forever Leveling BiS is not loaded, so items cannot be rated.", muted = true })
+	elseif state == "noscan" then
+		add({ type = "text", text = "No auction scan yet. Type /cj scan and keep this window open." })
+	elseif state == "scanning" then
+		add({ type = "text", text = strfmt("Rating the scan: %d of %d items...", min(G.i, G.total), G.total), muted = true })
+	elseif state == "variants" then
+		add({ type = "text", text = strfmt("Rating random-stat items: %d of %d auctions...", min(G.repI or 0, G.repN or 0), G.repN or 0), muted = true })
+	else
+		local money = plainNum(call(GetMoney)) or 0
+		local buyN, buyCost, none = 0, 0, {}
+		for _, slot in ipairs(GEAR_ORDER) do
+			local b = G.best[slot]
+			if b and not b.link then b.price = livePrice(b.id, b.price) end   -- Auctionator's newest price (by base item: not for an exact random-stat link)
+			if b and b.gain >= 1 then
+				local verdict, hex = UI.gearVerdict(b.gain, b.price, money)
+				local label = itemLabel(b.id, b.link)
+				if not label then G.needNames = true; label = "loading..." end
+				local GOOD = { BUY = 3, ["CHEAP WIN"] = 2, ["WORTH IT"] = 1 }
+				if GOOD[verdict] then buyN = buyN + 1; buyCost = buyCost + b.price end
+				add({ type = "text", size = 11, text = strfmt("[c=%s]%s[/c]  %s: %s  +%d%%  %s", hex, verdict, slot, label, floor(b.gain + 0.5), coin(b.price)) })
+				-- the best one is not a buy: the biggest upgrade for this slot that IS (any quality), so a cheap green is not missed
+				if not GOOD[verdict] then
+					local alt, altV, altHex
+					for _, c in ipairs((G.cands and G.cands[slot]) or {}) do
+						if c ~= b and (c.link or c.id) ~= (b.link or b.id) and c.gain >= 2 then
+							local cv, ch = UI.gearVerdict(c.gain, c.price, money)
+							if GOOD[cv] and (not alt or c.gain > alt.gain or (c.gain == alt.gain and c.price < alt.price)) then alt, altV, altHex = c, cv, ch end
+						end
+					end
+					if alt then
+						if not alt.link then alt.price = livePrice(alt.id, alt.price) end
+						altV, altHex = UI.gearVerdict(alt.gain, alt.price, money)
+						if GOOD[altV] then
+							local al = itemLabel(alt.id, alt.link)
+							if not al then G.needNames = true; al = "loading..." end
+							buyN = buyN + 1; buyCost = buyCost + alt.price
+							add({ type = "text", size = 11, indent = 10, text = strfmt("[c=%s]%s[/c]  instead: %s  +%d%%  %s", altHex, altV, al, floor(alt.gain + 0.5), coin(alt.price)) })
+						end
+					end
+				end
+			else
+				none[#none + 1] = slot
+			end
+		end
+		if #none > 0 then add({ type = "text", size = 11, muted = true, text = "None: " .. tconcat(none, ", ") }) end
+		if live.slotN and not showSnap then   -- how many items were really checked per slot: a quiet slot is a checked slot, not a missed one
+			local parts = {}
+			for _, slot in ipairs(GEAR_ORDER) do if live.slotN[slot] then parts[#parts + 1] = slot .. " " .. live.slotN[slot] end end
+			if #parts > 0 then add({ type = "text", size = 10, muted = true, text = "Items checked: " .. tconcat(parts, ", ") .. "." }) end
+		end
+		if (live.unloaded or 0) > 0 and not showSnap then
+			add({ type = "text", size = 10, text = strfmt("[c=#f5c518]%d items were still not loaded by the game and could not be rated.[/c] /wfui gear rate tries again once they have loaded.", live.unloaded) })
+		end
+		add({ type = "divider" })
+		if buyN > 0 then
+			add({ type = "text", size = 11, text = strfmt("[c=#5bd37a]Buy list: %d item%s for %s[/c] (%d%% of your gold).", buyN, buyN == 1 and "" or "s", coin(buyCost), floor(buyCost / max(money, 1) * 100 + 0.5)) })
+		else
+			add({ type = "text", size = 11, muted = true, text = "Nothing here is worth buying right now." })
+		end
+		local T = (not showSnap) and G.timing or (showSnap and showSnap.scan)
+		if not showSnap and live.baseN then
+			add({ type = "text", size = 10, muted = true, text = strfmt("Step 1: %d different items rated, each at its cheapest auction%s.", live.baseN, (live.nrep and live.nrep > 0) and strfmt(" (together they are %d auctions)", live.nrep) or "") })
+		end
+		if T and T.secs then
+			add({ type = "text", size = 10, muted = true, text = strfmt("Step 2, random-stat: all %d auctions read%s in %.1f s (%d different exact items rated, %d repeats skipped, %d too dear to bother).", T.rows, T.saved and " (saved from the scan)" or "", T.secs, T.rated, T.cached, T.filtered) })
+		elseif not showSnap and live.baseN and (live.nrep or 0) == 0 then
+			add({ type = "text", size = 10, text = "[c=#f5c518]Step 2, random-stat, did not run: the game dropped its auction list (a /reload or closing the auction house clears it) and none was saved for this scan.[/c] After the scan cooldown, run /cj scan and keep this window open: step 2 then runs by itself and is saved." })
+		end
+		local okT, clock = pcall(function() return date("%H:%M") end)
+		add({ type = "text", size = 10, muted = true, text = strfmt("Updated %s. It rates when you open the auction house and after a new scan; /wfui gear rate rates now. Gold changes only change the verdicts.", okT and clock or "now") })
+		add({ type = "text", size = 10, muted = true, text = "BUY: clear gain for under a tenth of your gold. CHEAP WIN: small gain, pocket change. WORTH IT: 3% or more for under 15% of your gold. When the best item for a slot is not a buy, the line under it is the biggest upgrade that is. BIG, PRICEY: 10% or more but a quarter or more of your gold. TOO DEAR: over 60% of your gold. " ..
+			(((G.variants or 0) + (G.browsed or 0)) > 0 and strfmt("Random-stat items (of the Owl and so on): %d rated from this visit's scan, %d from what you browsed.", G.variants or 0, G.browsed or 0)
+				or "Random-stat items (of the Owl and so on) are rated from exact auctions: run the Crafter's Journal scan this visit, or search or browse for an item, and they join this list.") })
+	end
+	live.needNames = G.needNames
+	return { id = "sys-ahgear", title = "Gear upgrades at the auction house", anchor = "TOP", x = 400, y = -110, w = 320, fontSize = 11, bgAlpha = 0.7, accent = "#5bd37a", pin = true,
+		visibility = { window = "auction" }, children = kids }
+end
+UI.registerBuiltin({ id = "sys-ahgear", key = "ahgear", hide = "hideAhGear", build = buildAhGear })
+-- the game says when an item's record has arrived: redraw at once so a name replaces "loading..."
+local gearEv = CreateFrame("Frame")
+for _, e in ipairs({ "GET_ITEM_INFO_RECEIVED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_MONEY" }) do pcall(gearEv.RegisterEvent, gearEv, e) end
+gearEv:SetScript("OnEvent", function(_, e)
+	if e == "PLAYER_EQUIPMENT_CHANGED" then UI.gearInvalidate("gear")         -- what counts as an upgrade changed (Forever Leveling BiS also calls back on its own changes)
+	elseif S.winOpen and S.winOpen.auction and (e == "PLAYER_MONEY" or (S.gear and S.gear.needNames)) then pcall(UI.refreshBuiltin) end   -- verdicts depend on his gold
+end)
+
+---------------------------------------------------------------- mouse button test: /wfui mouse
+-- Tells him what WoW itself receives when he presses a mouse button (Button1 to Button31) and what that button is bound to,
+-- so side and top buttons can be checked without the key bindings screen. Listening switches itself off after 2 minutes.
+local mouseEv = CreateFrame("Frame")
+pcall(mouseEv.RegisterEvent, mouseEv, "GLOBAL_MOUSE_DOWN")
+local BIND_NAME = { Button1 = "BUTTON1", Button2 = "BUTTON2", Button3 = "BUTTON3" }
+function UI.mouseReport(button)
+	local name = tostring(button or "?")
+	local key = BIND_NAME[name] or name:upper()
+	local act
+	pcall(function() act = GetBindingAction and GetBindingAction(key) end)
+	if type(act) ~= "string" or act == "" then act = "nothing" end
+	UI.mentorSay(strfmt("WoW received %s (binding key %s). It is bound to: %s.", name, key, act))
+end
+mouseEv:SetScript("OnEvent", function(_, e, button)
+	if e == "GLOBAL_MOUSE_DOWN" and S.mouseTest and now() < S.mouseTest then
+		pcall(UI.mouseReport, button)
+	end
+end)
+function UI.mouseTest(on)
+	S.mouseTest = on and (now() + 120) or nil
+	UI.mentorSay(on and "mouse test on for 2 minutes: press the side or top buttons and I will say what WoW receives. /wfui mouse off to stop." or "mouse test off")
+end
+
+---------------------------------------------------------------- combo window (built in the game, instant)
+-- Shows, as spell icons, what to press for the situation in front of him: the target (mob, elite, player by class), how many
+-- enemies are on him or his demon, and what each of them should get (a Fear icon beside the second one, and so on). Out of combat
+-- it reminds him of missing buffs, demon, Healthstone and shards. Display and advice only: nothing is cast or targeted for him.
+local function knows(name)
+	local ok, info = pcall(function() return (C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(name)) or (GetSpellInfo and GetSpellInfo(name)) end)
+	return ok and info ~= nil
+end
+-- the name of the party member (or their pet) this unit is attacking, if any
+function UI.partyTargetOf(u)
+	for i = 1, 4 do
+		for _, pu in ipairs({ "party" .. i, "partypet" .. i }) do
+			if truthy(call(UnitExists, pu)) and truthy(call(UnitIsUnit, u .. "target", pu)) then
+				local ok, nm = pcall(UnitName, pu)
+				return (ok and plainStr(nm)) or "your party"
+			end
+		end
+	end
+	return nil
+end
+-- yes / no / nil when the game hides the answer (it does for many questions about enemies inside dungeons)
+local function tri(v)
+	if v == nil then return false end
+	if issecretvalue and issecretvalue(v) then return nil end
+	return v and true or false
+end
+-- One identity for an enemy whichever unit reaches him (target, nameplate7, party2target): his id when the game shows it, else the
+-- nameplate frame he is drawn on (one frame, one enemy), else his name. Casts are remembered under it, so a DoT put on a mob
+-- while it was the target is still shown on that mob's row after he targets something else.
+function UI.unitKey(u)
+	local okG, guid = pcall(UnitGUID, u)
+	guid = okG and plainStr(guid) or nil
+	if guid then return guid, true end
+	local plate
+	pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(u) end)
+	if plate ~= nil and not (issecretvalue and issecretvalue(plate)) then return plate, false end
+	if u:sub(1, 9) ~= "nameplate" then                          -- no frame through this name: look for the nameplate that is this same unit
+		for i = 1, 40 do
+			local np = "nameplate" .. i
+			if truthy(call(UnitExists, np)) and truthy(call(UnitIsUnit, np, u)) then
+				local p2
+				pcall(function() p2 = C_NamePlate.GetNamePlateForUnit(np) end)
+				if p2 ~= nil and not (issecretvalue and issecretvalue(p2)) then return p2, false end
+				return np, false
+			end
+		end
+	end
+	local okN, nm = pcall(UnitName, u)
+	return "n:" .. ((okN and plainStr(nm)) or u), false
+end
+local function unitInfo(u)
+	if not truthy(call(UnitExists, u)) or truthy(call(UnitIsDead, u)) then return nil end
+	local can = tri(call(UnitCanAttack, "player", u))
+	if can == false then return nil end
+	if can == nil then
+		-- Hidden (dungeons hide it for everything but his own target). Then a nameplate, or what a party member, his demon or his
+		-- target is attacking, counts as an enemy unless the game says outright that it is a friend or one of the party.
+		local reach = u:sub(1, 9) == "nameplate" or u:find("target$") ~= nil
+		if not reach or tri(call(UnitIsFriend, "player", u)) == true or tri(call(UnitInParty, u)) == true or tri(call(UnitIsUnit, u, "player")) == true or tri(call(UnitIsUnit, u, "pet")) == true then return nil end
+	end
+	local okN, nm = pcall(UnitName, u)
+	local okC, _, classFile = pcall(UnitClass, u)
+	local okK, kind = pcall(UnitClassification, u)
+	local okT, ctype = pcall(UnitCreatureType, u)
+	local okG, guid = pcall(UnitGUID, u)
+	local isPlayer = truthy(call(UnitIsPlayer, u))
+	local isPet = (not isPlayer) and truthy(call(UnitPlayerControlled, u))
+	local npcClass = (not isPlayer) and okC and plainStr(classFile) or nil
+	local castNow = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u)))
+	if castNow and not isPlayer and okN and plainStr(nm) then       -- remembered by name: this one casts (a caster or a healer), also next time
+		DB.mobKinds = DB.mobKinds or {}
+		local k = DB.mobKinds[plainStr(nm)] or { c = 0 }
+		if k.c < 50 then k.c = k.c + 1 end
+		DB.mobKinds[plainStr(nm)] = k
+	end
+	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil, npcClass = npcClass,
+		elite = okK and (kind == "elite" or kind == "rareelite" or kind == "worldboss") or false, humanoid = okT and plainStr(ctype) == "Humanoid" or false,
+		realGuid = okG and plainStr(guid) or nil, guid = (UI.unitKey(u)), level = plainNum(call(UnitLevel, u)), playerPet = isPet or nil,
+		casting = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u))), onParty = UI.partyTargetOf(u),
+		onMe = truthy(call(UnitIsUnit, u .. "target", "player")), onPet = truthy(call(UnitIsUnit, u .. "target", "pet")) }
+end
+-- What the game reveals about the enemy nameplates right now, in one line (y yes, n no, h hidden). Kept from the last group fight so
+-- the mentor can read it from the feed without him typing anything.
+function UI.comboDiag()
+	local function w(v) local r = tri(v); return (r == nil) and "h" or (r and "y" or "n") end
+	local parts, n = {}, 0
+	for i = 1, 40 do
+		local u = "nameplate" .. i
+		if truthy(call(UnitExists, u)) then
+			n = n + 1
+			if #parts < 5 then
+				local okn, nm = pcall(UnitName, u)
+				local key, real = UI.unitKey(u)
+				parts[#parts + 1] = ("%d:name=%s atk=%s friend=%s player=%s combat=%s tgt=%s dead=%s key=%s"):format(i, (okn and plainStr(nm)) and "y" or "h", w(call(UnitCanAttack, "player", u)), w(call(UnitIsFriend, "player", u)),
+					w(call(UnitIsPlayer, u)), w(call(UnitAffectingCombat, u)), w(call(UnitExists, u .. "target")), w(call(UnitIsDead, u)), real and "id" or (type(key) == "string" and "name" or "plate"))
+			end
+		end
+	end
+	local listed = 0
+	pcall(function() listed = #UI.comboThreats() end)
+	local tk, treal = UI.unitKey("target")
+	return ("plates=%d listed=%d party=%s instance=%s targetkey=%s p1target=%s | %s"):format(n, listed, w(call(UnitExists, "party1")), w((call(IsInInstance))), treal and "id" or (type(tk) == "string" and "name" or "plate"),
+		w(call(UnitExists, "party1target")), table.concat(parts, " ; "))
+end
+-- enemies fighting him or his demon, the current target first; then every enemy player in view (nameplate, focus, mouseover) even
+-- when nobody is fighting yet (idle = true), so the matchup is on screen before the first spell
+function UI.comboThreats()
+	local out, seen = {}, {}
+	local t = unitInfo("target")
+	if t then t.isTarget = true; out[1] = t; if t.realGuid then seen[t.realGuid] = true end end
+	local idle = {}
+	-- The same enemy is reachable through several units (his nameplate, a party member's target, the target's target). Inside
+	-- dungeons the game hides ids and names, so identity comes from the nameplate frame the unit resolves to: one frame, one enemy.
+	-- A unit that cannot be identified at all (no id, no nameplate) is not listed, because it would repeat an enemy already shown.
+	local byKey = {}
+	local grouped = truthy(call(UnitExists, "party1"))
+	local resolved = 0                                         -- party members whose target could be identified
+	local function keyOf(info)
+		if type(info.guid) ~= "string" or info.guid:sub(1, 2) ~= "n:" then return info.guid end       -- id or nameplate frame
+		if info.unit:sub(1, 9) == "nameplate" and not info.unit:find("target", 1, true) then return info.unit end   -- every nameplate is one enemy
+		return nil
+	end
+	if t then local k = keyOf(t); t.key = k; if k then byKey[k] = t end end
+	local function look(u, by, member)                          -- by: the party member attacking this unit; member: he himself, not his pet
+		local info = unitInfo(u)
+		if not info then return end
+		local k = keyOf(info)
+		if not k then
+			if t and truthy(call(UnitIsUnit, u, "target")) and by then t.partyOn = t.partyOn or by; if member then t.focus = (t.focus or 0) + 1; resolved = resolved + 1 end end
+			return
+		end
+		if member then resolved = resolved + 1 end
+		local known = byKey[k]
+		if not known and t and not t.key and truthy(call(UnitIsUnit, u, "target")) then known = t end
+		if known then
+			if by and not known.partyOn then known.partyOn = by end
+			if member then known.focus = (known.focus or 0) + 1 end          -- how many party members are hitting this one
+			return
+		end
+		if member then info.focus = 1 end
+		byKey[k] = info; info.key = k
+		-- in a group the game hides who a mob is attacking, so every enemy nameplate that is in combat belongs to the fight
+		local inFight = info.onMe or info.onPet or info.onParty or by or (grouped and u:sub(1, 9) == "nameplate" and not info.player)
+		-- is it fighting? When the game hides that, a mob that has a target is fighting; when that is hidden too, it is counted.
+		local fighting = tri(call(UnitAffectingCombat, u))
+		if fighting == nil then fighting = tri(call(UnitExists, u .. "target")); if fighting == nil then fighting = true end end
+		if inFight and fighting then
+			info.partyOn = by
+			if #out < 16 then out[#out + 1] = info end
+		elseif info.player or info.playerPet then
+			info.idle = true
+			idle[#idle + 1] = info
+		end
+	end
+	for i = 1, 40 do look("nameplate" .. i) end
+	-- units that reach past nameplate range: whatever he, his demon, his focus, the mouse or a party member points at
+	for _, u in ipairs({ "focus", "mouseover", "targettarget", "pettarget", "focustarget", "mouseovertarget", "softenemy" }) do look(u) end
+	for i = 1, 4 do
+		local okn, pn = pcall(UnitName, "party" .. i)
+		pn = (okn and plainStr(pn)) or "your party"
+		look("party" .. i .. "target", pn, true); look("partypet" .. i .. "target", pn)
+	end
+	-- his target can be told apart from the others and somebody is in the party: nobody counted on it means nobody is on it
+	-- (when no party member's target could be identified at all, the count stays unknown and the whole group is assumed)
+	if t and t.key and grouped and resolved > 0 then t.focus = t.focus or 0 elseif t and resolved == 0 then t.focus = nil end
+	-- a friendly player in view who is fighting someone: his target is an enemy even when that enemy has no nameplate yet
+	for i = 1, 40 do
+		local u = "nameplate" .. i
+		if truthy(call(UnitExists, u)) and truthy(call(UnitIsPlayer, u)) and truthy(call(UnitIsFriend, "player", u)) then look(u .. "target") end
+	end
+	for _, info in ipairs(idle) do if #out < 20 then out[#out + 1] = info end end
+	return out
+end
+-- what the PvP addon (Warlords Forever) has on record for this player: how often he killed you and you him
+function UI.pvpHistory(name)
+	local res
+	pcall(function()
+		local db = WarlordsForeverCharDB
+		if type(db) ~= "table" or type(db.players) ~= "table" or not name then return end
+		for _, p in pairs(db.players) do
+			if type(p) == "table" and p.name == name then res = { deaths = tonumber(p.deaths) or 0, kills = tonumber(p.kills) or 0 }; return end
+		end
+	end)
+	return res
+end
+local CLASS_NAME = { MAGE = "Mage", PRIEST = "Priest", WARLOCK = "Warlock", SHAMAN = "Shaman", DRUID = "Druid", HUNTER = "Hunter", ROGUE = "Rogue", WARRIOR = "Warrior", PALADIN = "Paladin" }
+-- Player matchups for the spells he has now (no Death Coil, Howl of Terror, Exhaustion or Spell Lock yet). Rules behind every row:
+-- instants first; never hard-cast Shadow Bolt into a class with an interrupt (a Kick, Counterspell, Pummel or Earth Shock on a
+-- Shadow spell locks Fear, curses and DoTs too, Fire stays open, so bait with Searing Pain); a bane and a curse sit together;
+-- Curse of Recklessness makes the target immune to Fear, so it is never in a row with Fear; Fear reaches only 20 yards.
+local PVP_COMBO = {
+	MAGE = { { "Bane of Agony", "Corruption", "Curse of Tongues", "Searing Pain", "Fear" }, "Instants first. Bait Counterspell with Searing Pain, then Fear. No Shadow Bolt." },
+	PRIEST = { { "Curse of Tongues", "Bane of Agony", "Corruption", "Fear", "Drain Mana" }, "Dispel strips DoTs, never the curse: reapply. Fear after his Scream." },
+	WARLOCK = { { "Fear", "Curse of Tongues", "Bane of Agony", "Corruption", "Drain Life" }, "Whoever Fears first wins. Tongues slows his Fear." },
+	SHAMAN = { { "Curse of Tongues", "Bane of Agony", "Corruption", "Searing Pain", "Fear" }, "Bait Earth Shock with Searing Pain. Fear only with no Tremor Totem down." },
+	DRUID = { { "Bane of Agony", "Corruption", "Curse of Tongues", "Fear", "Drain Life" }, "DoTs tick through every form. Tongues slows his heals." },
+	HUNTER = { { "Bane of Agony", "Corruption", "Curse of Weakness", "Fear", "Drain Life" }, "Run into him: inside 8 yards he cannot shoot and your Fear reaches." },
+	ROGUE = { { "Will to Survive", "Fear", "Bane of Agony", "Corruption", "Curse of Weakness", "Drain Life" }, "Break the stun, Fear at once. DoTs stop him vanishing." },
+	WARRIOR = { { "Curse of Weakness", "Bane of Agony", "Corruption", "Fear", "Drain Life" }, "Fear after Berserker Rage ends (10 sec). Weakness cuts his hits." },
+	PALADIN = { { "Bane of Agony", "Corruption", "Curse of Tongues", "Fear", "Drain Life" }, "Fear freely: his only interrupt is the stun. DoT again after the bubble." },
+}
+local function onlyKnown(list)
+	local out = {}
+	for _, n in ipairs(list) do if knows(n) then out[#out + 1] = n end end
+	return out
+end
+-- is my own debuff already on the target? true / false, or nil when the game hides auras (then the icon simply stays)
+local LASTING = { ["Bane of Agony"] = true, ["Corruption"] = true, ["Immolate"] = true, ["Fear"] = true, ["Curse of Weakness"] = true, ["Curse of Tongues"] = true,
+	["Curse of Recklessness"] = true, ["Curse of the Elements"] = true, ["Siphon Life"] = true, ["Seduction"] = true }
+function UI.comboUp(name)
+	if not LASTING[name] then return false end
+	local ok, res = pcall(function()
+		if AuraUtil and AuraUtil.FindAuraByName then return AuraUtil.FindAuraByName(name, "target", "HARMFUL|PLAYER") end
+		return nil
+	end)
+	if not ok then return nil end
+	if res ~= nil and issecretvalue and issecretvalue(res) then return nil end
+	return res ~= nil
+end
+-- His own casts, remembered per enemy, because the game hides auras and cooldowns from addons in combat. When the game does show
+-- them they win; otherwise the time of his last cast and the spell's length are used (so a resisted cast looks applied: marked "~").
+local DUR = { ["Bane of Agony"] = 24, ["Corruption"] = 18, ["Immolate"] = 15, ["Fear"] = 10, ["Curse of Weakness"] = 120, ["Curse of Tongues"] = 30, ["Curse of Recklessness"] = 120,
+	["Curse of the Elements"] = 300, ["Siphon Life"] = 30, ["Seduction"] = 15 }
+local COOLDOWN = { ["Amplify Curse"] = 180, ["Death Coil"] = 120, ["Howl of Terror"] = 40, ["Shadowburn"] = 15, ["Curse of Doom"] = 60 }
+local CURSES = { ["Curse of Weakness"] = true, ["Curse of Tongues"] = true, ["Curse of Recklessness"] = true, ["Curse of the Elements"] = true, ["Curse of Doom"] = true }
+S.myDots, S.myCds = {}, {}
+-- Who is he casting on? casting: the spell in progress and the enemy it was aimed at when it started (he may switch target mid-cast and it
+-- still lands there). landed: the same for 1.2 seconds after it went off, so an instant spell is seen too.
+function UI.castOn(key)
+	if key == nil then return nil end
+	if S.myCasting and S.myCastKey == key then return S.myCasting, "casting" end
+	local lc = S.lastCast
+	if lc and lc.key == key and now() - lc.at < 1.2 then return lc.spell, "landed" end
+	return nil
+end
+local CAST_COLOR = { casting = "#f5c518", landed = "#5fd35f" }
+function UI.comboCast(name, guid, t)                         -- he finished casting `name` (on `guid`, when it is a lasting spell)
+	t = t or now()
+	if guid ~= nil then S.lastCast = { spell = name, key = guid, at = t } end
+	if COOLDOWN[name] then S.myCds[name] = t end
+	if name == "Rain of Fire" then S.rofCastAt = t end
+	if DUR[name] and guid then
+		local g = S.myDots[guid]; if not g then g = {}; S.myDots[guid] = g end
+		if CURSES[name] then for k in pairs(g) do if CURSES[k] then g[k] = nil end end end   -- one curse per target: the new one replaces the old
+		g[name] = { at = t, seen = false }                      -- seen: the game has shown this aura to the addon at least once
+	end
+	local n = 0
+	for gid, g in pairs(S.myDots) do                           -- forget enemies with nothing left on them
+		n = n + 1
+		local live = false
+		for k, e in pairs(g) do if t - e.at < (DUR[k] or 0) then live = true else g[k] = nil end end
+		if not live and gid ~= guid then S.myDots[gid] = nil end
+	end
+end
+-- seconds left of his own `name` on the target: number, 0 when not up, nil when unknown. Second value true when it is an estimate.
+function UI.comboLeft(name, guid, unit)
+	if not DUR[name] then return 0 end
+	-- What the game says: found (with its real time left), or nothing. "Nothing" is ambiguous here, because in combat the game hides
+	-- enemies' auras and the question then answers "not there" for a DoT that is ticking. So a found aura is always believed, and
+	-- "not there" only counts once the game HAS shown that very aura (then it really ended, or was dispelled).
+	local found, left = false, nil
+	pcall(function()
+		if not (AuraUtil and AuraUtil.FindAuraByName) then return end
+		local r = { AuraUtil.FindAuraByName(name, unit or "target", "HARMFUL|PLAYER") }
+		if r[1] == nil or (issecretvalue and issecretvalue(r[1])) then return end
+		found = true
+		if not (issecretvalue and issecretvalue(r[6])) and type(r[6]) == "number" and r[6] > 0 then left = max(0, r[6] - now()) end
+	end)
+	local e = guid and S.myDots[guid] and S.myDots[guid][name]
+	local est = e and max(0, DUR[name] - (now() - e.at)) or 0
+	if found then
+		if e then e.seen = true end
+		if left then return left, false end
+		return (est > 0) and est or DUR[name], true
+	end
+	if e and e.seen and now() - e.at > 1.5 then S.myDots[guid][name] = nil; return 0, false end   -- it was visible and is gone: ended early
+	return est, true
+end
+function UI.comboCooldown(name)
+	local left
+	pcall(function()
+		local cd = C_Spell and C_Spell.GetSpellCooldown and C_Spell.GetSpellCooldown(name)
+		if type(cd) == "table" and not (issecretvalue and (issecretvalue(cd.startTime) or issecretvalue(cd.duration))) and type(cd.duration) == "number" then
+			left = (cd.duration > 1.6) and max(0, cd.startTime + cd.duration - now()) or 0      -- 1.5 sec is only the global cooldown
+		end
+	end)
+	if left ~= nil then return left end
+	local at = S.myCds[name]
+	return at and max(0, COOLDOWN[name] - (now() - at)) or 0
+end
+-- what each icon of the row looks like right now: up (seconds left), cd (seconds), casting, next (the one to press), or ready
+function UI.comboStates(seq, guid, unit)
+	local out, nextSet = {}, false
+	local casting = S.myCasting
+	for i, name in ipairs(seq) do
+		local st = { state = "ready" }
+		local cd = UI.comboCooldown(name)
+		local left, est = UI.comboLeft(name, guid, unit)
+		local castTime = (name == "Immolate" or name == "Fear" or name == "Seduction") and 2 or 0.5
+		-- "casting" belongs to the enemy the cast is going to. On every other row the spell keeps showing what is on THAT enemy
+		-- (before: casting Immolate on a second mob hid the first mob's Immolate timer until the cast ended).
+		if casting == name and (S.myCastKey == nil or guid == nil or S.myCastKey == guid) then st = { state = "casting" }
+		elseif cd > 0.5 then st = { state = "cd", left = cd }
+		elseif left and left > 0.3 then st = { state = "up", left = left, est = est } end
+		if st.state == "ready" and not nextSet and casting == nil then st.state = "next"; nextSet = true end
+		out[i] = st
+	end
+	return out
+end
+local function stillToDo(seq, filler)
+	local out = {}
+	for _, n in ipairs(seq) do if UI.comboUp(n) ~= true then out[#out + 1] = n end end
+	if #out == 0 then for _, n in ipairs(onlyKnown(filler)) do out[#out + 1] = n end end
+	return out
+end
+-- What the enemy is doing right now changes the next press. Returns { spell, text } or nil. Order = urgency.
+local IMMUNE = { ["Divine Shield"] = "Divine Shield: wait, do not waste casts", ["Ice Block"] = "Ice Block: wait, do not waste casts", ["Blessing of Protection"] = "Protected from melee only: keep casting",
+	["Berserker Rage"] = "Berserker Rage: Fear will not work for 10 sec", ["Fear Ward"] = "Fear Ward: your first Fear is eaten", ["Recklessness"] = "Recklessness: he cannot be Feared",
+	["Grounding Totem Effect"] = "Grounding Totem: your next spell is eaten, cast Searing Pain into it" }
+-- What an enemy's cast means for him. A Fear that lands stops any cast (Fear is 1.5 sec, so it beats every cast of 2 sec or more).
+-- "heal": stopping it matters most. "note": Fear cannot beat it or is not the answer, say what is. Cast names the game hides give no row.
+local REACT = {}
+for _, n in ipairs({ "Heal", "Greater Heal", "Lesser Heal", "Flash Heal", "Holy Light", "Flash of Light", "Healing Touch", "Regrowth", "Healing Wave", "Lesser Healing Wave", "Chain Heal", "Prayer of Healing" }) do REACT[n] = { "heal", "Healing (" .. n .. ")" } end
+for _, n in ipairs({ "Fireball", "Frostbolt", "Pyroblast", "Shadow Bolt", "Lightning Bolt", "Chain Lightning", "Starfire", "Wrath", "Mind Blast", "Smite", "Holy Fire", "Aimed Shot", "Mana Burn", "Immolate", "Soul Fire", "Drain Life", "Mind Flay", "Arcane Missiles", "Blizzard", "Scorch", "Searing Pain" }) do REACT[n] = { "nuke", "Casting " .. n } end
+REACT["Polymorph"] = { "note", "your DoTs keep ticking. Fear the moment it ends" }
+REACT["Fear"] = { "note", "he Fears first. Break it if you can, DoT again after" }
+REACT["Entangling Roots"] = { "note", "you can still cast while rooted. DoT and Fear" }
+REACT["Hibernate"] = { "note", "does not work on you" }
+REACT["Hearthstone"] = { "nuke", "Leaving (Hearthstone)" }
+REACT["First Aid"] = { "note", "any DoT tick breaks his bandage" }
+REACT["Resurrection"] = { "nuke", "Raising an ally" }; REACT["Redemption"] = REACT["Resurrection"]; REACT["Ancestral Spirit"] = REACT["Resurrection"]
+REACT["Summon Imp"] = { "nuke", "Summoning a demon" }; REACT["Summon Voidwalker"] = REACT["Summon Imp"]; REACT["Summon Succubus"] = REACT["Summon Imp"]; REACT["Summon Felhunter"] = REACT["Summon Imp"]
+UI.comboReact = REACT
+function UI.comboNow(t)
+	if not t then return nil end
+	local lost
+	pcall(function()
+		if C_LossOfControl and C_LossOfControl.GetActiveLossOfControlData then local d = C_LossOfControl.GetActiveLossOfControlData(1); lost = d and (plainStr(d.locType) or "control") end
+	end)
+	if lost and knows("Will to Survive") then return { spell = "Will to Survive", text = "You are controlled: Will to Survive" } end
+	for buff, text in pairs(IMMUNE) do
+		local ok, res = pcall(function() return AuraUtil and AuraUtil.FindAuraByName and AuraUtil.FindAuraByName(buff, t.unit or "target", "HELPFUL") end)
+		if ok and res ~= nil and not (issecretvalue and issecretvalue(res)) then return { texture = "Spell_Holy_DivineIntervention", text = text, immune = buff } end
+	end
+	if t.casting then
+		local r = REACT[t.casting]
+		if r and r[1] == "note" then return { texture = "INV_Misc_Note_01", text = t.casting .. ": " .. r[2] } end
+		if knows("Fear") and UI.comboUp("Fear") ~= true then
+			return { spell = "Fear", text = (r and r[2] or ("Casting " .. t.casting)) .. ": Fear now" }
+		end
+		if r and r[1] == "heal" and knows("Curse of Tongues") then return { spell = "Curse of Tongues", text = "Healing: Curse of Tongues, then Fear when it is ready" } end
+	end
+	return nil
+end
+-- Which curse goes on which enemy. In this client one Bane and one Curse of his own sit on a target together, so the curse is a
+-- separate choice from the DoTs (Wowhead and Warcraft Wiki Forever, WoW Forever DB):
+--   Tongues      casting 60% slower, 30 s: casters and healers (it also stops a healer from saving the pack)
+--   Weakness     -37 physical damage per hit, 2 min: melee that hits him or his demon, when no tank holds it
+--   Recklessness -505 armor, 2 min, but the target ignores Fear and does not flee: only where his party hits physically and he is
+--                not using Fear (dungeons never use it)
+--   Elements     +10% magic damage taken (4/6/8/10% by rank), 5 min: his own DoTs are magic, so it also helps him; the default for
+--                a long fight, best with casters in the group
+--   Exhaustion   a talent slow, only for players and runners; not chosen here
+-- Pure: everything comes in through o (the enemy) and ctx.
+local CASTER_CLASSES = { MAGE = true, PRIEST = true, WARLOCK = true, SHAMAN = true, DRUID = true }
+local MELEE_CLASSES = { WARRIOR = true, ROGUE = true, PALADIN = true, HUNTER = true }
+function UI.pickCurse(o, ctx)
+	local knownF = ctx.known or function() return true end
+	local function ok(nm) return knownF(nm) end
+	if ctx.short then return nil end
+	local kind = DB and DB.mobKinds and DB.mobKinds[o.name or ""]
+	local caster = (o.casting ~= nil) or (kind and (kind.c or 0) >= 2) or (o.npcClass and CASTER_CLASSES[o.npcClass] and not MELEE_CLASSES[o.npcClass]) or false
+	local hitsMe = o.onMe or o.onPet
+	local melee = (o.npcClass and MELEE_CLASSES[o.npcClass]) or (not caster and hitsMe)
+	if caster and ok("Curse of Tongues") and (ctx.long or (ctx.n or 1) >= 1) and (o.casting or ctx.long or (kind and (kind.c or 0) >= 4)) then
+		return "Curse of Tongues", "casts: Tongues slows its spells by 60%"
+	end
+	if melee and hitsMe and ok("Curse of Weakness") and (not ctx.grouped or o.onMe) then
+		return "Curse of Weakness", "hits you: Weakness cuts every blow"
+	end
+	if ctx.grouped and (ctx.physical or 0) >= 2 and (ctx.physical or 0) > (ctx.casters or 0) and not ctx.fear and ok("Curse of Recklessness") and (o.elite or ctx.long) then
+		return "Curse of Recklessness", "your party hits physically: -505 armor"
+	end
+	if (ctx.long or o.elite or ctx.grouped) and ok("Curse of the Elements") then
+		return "Curse of the Elements", "+10% magic damage: your DoTs too" .. (((ctx.casters or 0) >= 1) and " and your casters'" or "")
+	end
+	if melee and hitsMe and ok("Curse of Weakness") then return "Curse of Weakness", "hits you: Weakness cuts every blow" end
+	return nil
+end
+-- who is in his party: how many hit with weapons and how many with spells
+function UI.partyMix()
+	local phys, cast = 0, 0
+	for i = 1, 4 do
+		local u = "party" .. i
+		if truthy(call(UnitExists, u)) then
+			local okc, _, cf = pcall(UnitClass, u)
+			cf = okc and plainStr(cf) or nil
+			if cf and MELEE_CLASSES[cf] then phys = phys + 1 elseif cf and (CASTER_CLASSES[cf]) then cast = cast + 1 end
+		end
+	end
+	return phys, cast
+end
+-- rows the mentor sent (measured from his fights) replace the built-in row of that situation
+local function rowFor(key, seq, note)
+	local o = S.combos and S.combos[key]
+	if type(o) == "table" and type(o.seq) == "table" and #o.seq > 0 then
+		local nt = (type(o.note) == "string" and o.note ~= "") and o.note or note
+		return onlyKnown(o.seq), nt, (nt:sub(1, 5) == "Trial") and "trial" or true
+	end
+	return onlyKnown(seq), note, false
+end
+-- How long this fight will last, so the row fits it. From his own kills of this mob when there are some, else his usual kill time
+-- adjusted for what is in front of him: elite, level gap, how many enemies, and how many friends are hitting it too.
+-- Returns seconds, "short" / "normal" / "long", and where the number came from. me: { level, group = party members, instance = bool }.
+function UI.comboPredict(t, n, me)
+	me = me or {}
+	local ttk = S.combos and S.combos.ttk
+	local base, from = 16, "typical"
+	if type(ttk) == "table" then
+		if type(ttk.names) == "table" and t.name and tonumber(ttk.names[t.name]) then base, from = tonumber(ttk.names[t.name]), "your kills"
+		elseif tonumber(ttk.default) then
+			base, from = tonumber(ttk.default), "your average"
+		end
+	end
+	if from ~= "your kills" then                               -- no kills of this one on record: scale the usual time
+		if t.elite then base = base * 3 end
+		if me.level and t.level then
+			local d = (t.level < 0) and 10 or (t.level - me.level)
+			if d >= 3 then base = base * 1.5 elseif d <= -5 then base = base * 0.6 end
+		end
+	end
+	if t.player then base, from = max(base, 30), "player" end      -- players heal, run and have far more health than a mob
+	local secs = base * max(1, n or 1)
+	local friends = tonumber(me.group) or 0
+	if friends > 0 then
+		-- how many of them are actually on this one, when that can be seen; otherwise assume the whole group
+		local on = tonumber(t.focus)
+		if on then friends = min(friends, on); from = "group, " .. friends .. " with you on it" else from = "group of " .. (friends + 1) end
+		secs = secs / (1 + friends * 0.8)
+	end
+	secs = floor(secs + 0.5)
+	return secs, (secs < 6 and friends > 0) and "burst" or ((secs < 10) and "short" or ((secs > 25) and "long" or "normal")), from
+end
+-- the decision table: situation -> title, icon sequence, and the action for every other enemy
+function UI.comboFor(threats, pet, me)
+	if not threats[1] then return nil end
+	me = me or {}
+	-- engaged: the target and whoever is fighting him, his demon or his party. watching: enemy players in view who have not started
+	local all, watching = threats, {}
+	threats = {}
+	local pets = {}
+	for _, x in ipairs(all) do
+		if x.idle and x.playerPet then pets[#pets + 1] = x
+		elseif x.idle then watching[#watching + 1] = x
+		else threats[#threats + 1] = x end
+	end
+	local quiet = #threats == 0
+	if quiet then threats[1] = watching[1] end
+	local t = threats[1]
+	if not t then                                              -- only an enemy player's pet or totem in view: its owner is close
+		if not pets[1] then return nil end
+		return { title = "Enemy pet in view", seq = onlyKnown({ "Fear", "Bane of Agony", "Corruption" }), note = pets[1].name .. " belongs to an enemy player. Its owner is close: look around.",
+			others = {}, players = {}, pets = pets }
+	end
+	-- In a group the pack belongs to the tank: only the target and what is on him or his demon decide the row, and the rest is
+	-- listed after those. Enemies with the same name fold into one row with a count, and the list stops at a few rows.
+	local grouped = (tonumber(me.group) or 0) > 0
+	do
+		local mine, theirs = { t }, {}
+		for i = 2, #threats do
+			local o = threats[i]
+			if o.onMe or o.onPet or not grouped then mine[#mine + 1] = o else theirs[#theirs + 1] = o end
+		end
+		table.sort(theirs, function(a, b) return (a.casting and 1 or 0) > (b.casting and 1 or 0) end)
+		local folded, byName, extra = { t }, {}, 0
+		local function fold(list, counts)
+			for i = (list == mine) and 2 or 1, #list do
+				local o = list[i]
+				local first = (not o.player) and byName[o.name]
+				if first then first.count = (first.count or 1) + 1; first.casting = first.casting or o.casting
+				else
+					if not o.player then byName[o.name] = o end
+					o.counts = counts
+					folded[#folded + 1] = o
+				end
+			end
+		end
+		local cap = 7                                            -- the target and six more rows
+		if #mine + #theirs <= cap then                           -- they fit: one row each, so each shows what is on it
+			for i = 2, #mine do mine[i].counts = true; folded[#folded + 1] = mine[i] end
+			for _, o in ipairs(theirs) do o.counts = false; folded[#folded + 1] = o end
+		else
+			fold(mine, true); byName = {}; fold(theirs, false)     -- too many: same-named ones share a row; one on him never hides in the tank's pack
+		end
+		threats = {}
+		for i, o in ipairs(folded) do if i <= cap or o.player then threats[#threats + 1] = o else extra = extra + (o.count or 1) end end
+		me.more = extra
+	end
+	local n = 1
+	for i = 2, #threats do if threats[i].counts then n = n + (threats[i].count or 1) end end
+	local res = { others = {}, players = {}, more = me.more, grouped = grouped }
+	local cc = (pet == "Succubus" and knows("Seduction")) and "Seduction" or "Fear"
+	local players = 0
+	for _, x in ipairs(threats) do if x.player then players = players + 1 end end
+	local stronger = t.player and me.level and t.level and (t.level < 0 or t.level >= me.level + 5)
+	local filler = { "Drain Life", "Shadow Bolt", "Shoot" }
+	if stronger then
+		res.title = "Stronger player: get away"
+		res.seq, res.note = onlyKnown({ "Fear", "Bane of Agony", "Corruption" }), "Fear and leave. Do not trade with him."
+	elseif players >= 2 then
+		res.title = players .. " players"
+		res.seq, res.note = onlyKnown({ "Fear", "Bane of Agony", "Corruption", "Drain Life" }), "Fear the nearest, Corruption on each, move toward guards or leave."
+	elseif t.player then
+		local c = PVP_COMBO[t.class or ""] or { { "Bane of Agony", "Corruption", "Fear", "Drain Life" }, "DoT, Fear, drain." }
+		res.title = (quiet and "Player nearby" or "Player") .. (t.class and CLASS_NAME[t.class] and (": " .. CLASS_NAME[t.class]) or "") .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
+		res.seq, res.note, res.tuned = rowFor("pvp:" .. (t.class or "?"), c[1], c[2])
+	elseif n >= 4 then
+		res.title = n .. " on you: too many"
+		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Rain of Fire", "Drain Life" }), "Fear one, DoT the rest, back away. Leave if it turns."
+	elseif n == 3 then
+		res.title = "3 enemies"
+		res.seq, res.note, res.tuned = rowFor("three", { "Fear", "Bane of Agony", "Corruption", "Rain of Fire" }, "Fear one. Corruption on each. Rain of Fire if they stand together.")
+	elseif n == 2 then
+		res.title = "2 enemies"
+		res.seq, res.note, res.tuned = rowFor("two", { "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }, "DoT this one, " .. cc .. " the other, demon on this one.")
+	elseif t.elite or (me.level and t.level and (t.level < 0 or t.level >= me.level + 3)) then
+		res.title = t.elite and "Elite" or "Strong enemy"
+		res.seq, res.note, res.tuned = rowFor("elite", { "Amplify Curse", "Bane of Agony", "Curse of Weakness", "Corruption", "Immolate", "Drain Life" }, "Long fight: every DoT, a curse, drain to stay up.")
+	else
+		res.title = "One enemy"
+		res.seq, res.note, res.tuned = rowFor("one", { "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }, "Demon in first. Wand to finish.")
+	end
+	-- size the row to the fight: nothing that needs 15 to 24 seconds on something that dies in 8, the long-fight row on something that lasts
+	-- in a group the fight lasts until the whole pack is dead, not only what is on him
+	local pack = 0
+	for _, x in ipairs(all) do if not x.idle and not x.player and not x.playerPet then pack = pack + 1 end end
+	local secs, len, from = UI.comboPredict(t, quiet and 1 or (grouped and max(n, pack) or n), me)
+	res.predict = { secs = secs, len = len, from = from }
+	-- only a number with something behind it changes the row: his own kills of this mob, or friends hitting it too. His overall
+	-- average says little about one particular mob, so then the normal row stays.
+	local sure = from == "your kills" or from:sub(1, 5) == "group"
+	res.predict.sure = sure
+	if sure and not t.player and not stronger and n <= 3 then
+		if len == "burst" then                                  -- several friends on it: it dies before a DoT pays, so only direct damage
+			res.seq, res.tuned = onlyKnown({ "Shadow Bolt", "Searing Pain", "Shoot" }), nil
+			res.note = "Everyone is on this one: it dies in seconds. Direct damage only, no DoTs."
+		elseif len == "short" then
+			res.seq, res.tuned = onlyKnown((n >= 2) and { "Corruption", "Fear", "Shadow Bolt", "Shoot" } or { "Corruption", "Shadow Bolt", "Shoot" }), nil
+			res.note = "Short fight: no Bane of Agony or Immolate, they would not finish. Corruption, then Shadow Bolt and wand."
+		elseif len == "long" and n == 1 and not t.elite and res.title == "One enemy" then
+			res.seq, res.note, res.tuned = rowFor("elite", { "Amplify Curse", "Bane of Agony", "Curse of Weakness", "Corruption", "Immolate", "Drain Life" }, "Long fight: every DoT, a curse, drain to stay up.")
+		end
+	end
+	if quiet and #watching >= 2 and not stronger then res.title = #watching .. " players nearby"; res.note = "Row is for the first one. Click a face to target. " .. res.note end
+	res.now = (not quiet) and UI.comboNow(t) or nil
+	if res.now and res.now.immune then                         -- he cannot be Feared right now: take Fear out of the row
+		local kept = {}
+		for _, nm in ipairs(res.seq) do if nm ~= "Fear" and nm ~= "Seduction" then kept[#kept + 1] = nm end end
+		res.seq = kept
+	end
+	if me.instance then
+		local kept = {}
+		for _, nm in ipairs(res.seq) do if nm ~= "Fear" then kept[#kept + 1] = nm end end
+		res.seq = kept
+		if n >= 2 then res.note = "Something is on you: stop casting on it and run to the tank. No Fear in a dungeon." end
+	end
+	-- The spells he under-used, each added at the moment it pays (his fights: a curse in 18 of 142 long fights, Amplify Curse in 4,
+	-- Siphon Life never, Rain of Fire in 13 of 69 pulls of 3 or more and none in his last dungeon). Never in a fight that ends in seconds.
+	if not quiet and not stronger and not t.player and len ~= "burst" then
+		res.pack = pack                                          -- every enemy in the fight, his own and the ones the tank holds
+		local short = sure and len == "short"
+		local long = (sure and len == "long") or t.elite or (me.level and t.level and (t.level < 0 or t.level >= me.level + 3)) and true or false
+		local function has(nm) for _, x in ipairs(res.seq) do if x == nm then return true end end return false end
+		local function hasCurse() for _, x in ipairs(res.seq) do if x:sub(1, 9) == "Curse of " then return true end end return false end
+		local function after(names)                              -- the place right after the last of these in the row
+			local at = 0
+			for i, x in ipairs(res.seq) do for _, nm in ipairs(names) do if x == nm then at = i end end end
+			return at + 1
+		end
+		-- Amplify Curse: free and off the global cooldown, Bane of Agony hits 50% harder; first, in a fight long enough for the bane
+		if long and knows("Amplify Curse") and has("Bane of Agony") and not has("Amplify Curse") then table.insert(res.seq, 1, "Amplify Curse") end
+		-- a curse on everything that lasts (a bane and a curse sit together): Elements in a group (more spell damage for every caster),
+		-- Weakness on a hard hitter when alone
+		-- one curse, chosen for this enemy (UI.pickCurse); a curse that the row came with is replaced by the right one
+		if not short then
+			local phys, casters = UI.partyMix()
+			local curse, why = UI.pickCurse(t, { grouped = grouped, long = long, n = n, short = short, physical = phys, casters = casters, known = knows, fear = has("Fear") })
+			if curse then
+				for i = #res.seq, 1, -1 do if CURSES[res.seq[i]] and res.seq[i] ~= curse then table.remove(res.seq, i) end end
+				if not has(curse) then table.insert(res.seq, math.min(#res.seq + 1, after({ "Bane of Agony", "Corruption" })), curse) end
+				res.curse, res.curseWhy = curse, why
+				res.note = res.note .. " " .. curse:gsub("^Curse of ", "") .. ": " .. why .. "."
+			end
+		end
+		-- Siphon Life: his talent, a DoT that heals him; only where its 30 seconds can run
+		if long and knows("Siphon Life") and not has("Siphon Life") then table.insert(res.seq, math.min(#res.seq + 1, after({ "Corruption" })), "Siphon Life") end
+		-- Rain of Fire on 3 or more standing together: on him alone, or held by the tank in a group. The icon fades under 25% mana.
+		if pack >= 3 and not short and knows("Rain of Fire") then
+			if not has("Rain of Fire") then table.insert(res.seq, math.min(#res.seq + 1, after({ "Bane of Agony", "Corruption" })), "Rain of Fire") end
+			res.rof = true
+			res.note = res.note .. " " .. pack .. " together: Rain of Fire on the pack once the main target has its DoTs."
+		end
+		-- Hellfire when he is alone with 3 or more around him (never in a group: it burns him and pulls threat)
+		if pack >= 3 and not grouped and not short and knows("Hellfire") and not has("Hellfire") then res.seq[#res.seq + 1] = "Hellfire" end
+		while #res.seq > 6 do table.remove(res.seq) end
+	end
+	if not quiet then                                          -- the row keeps its order; each icon shows whether it is up, cooling down or next
+		local st = UI.comboStates(res.seq, t.guid)
+		local open = false
+		for _, x in ipairs(st) do if x.state == "next" or x.state == "ready" or x.state == "casting" then open = true end end
+		if not open then                                         -- everything is up: add what to press meanwhile
+			local f = onlyKnown(filler)[1]
+			if f then res.seq[#res.seq + 1] = f; st = UI.comboStates(res.seq, t.guid) end
+		end
+		res.states = st
+	end
+	res.wantShard = (not t.player) and me.shards == 0
+	if not t.player and me.shards == 0 and knows("Drain Soul") then res.seq[#res.seq + 1] = "Drain Soul"; res.note = res.note .. " Last hit with Drain Soul: you have no shard." end
+	-- what each other enemy gets: the first one is crowd controlled, the rest get the Bane of Agony first
+	local ccUsed = me.instance and true or false                -- no Fear in a dungeon: a feared mob runs into the next pack
+	for i = 2, #threats do
+		local o = threats[i]
+		local act
+		if not ccUsed and not o.player and (cc ~= "Seduction" or o.humanoid) then act, ccUsed = cc, true
+		elseif not ccUsed and o.player and knows("Fear") then act, ccUsed = "Fear", true
+		else act = (knows("Bane of Agony") and "Bane of Agony") or (knows("Corruption") and "Corruption") or nil end
+		-- his own small row: the control first, then the DoTs (nothing after Seduction: damage breaks it)
+		local oseq = { act }
+		if act ~= "Seduction" then for _, x in ipairs(onlyKnown({ "Bane of Agony", "Corruption", "Immolate" })) do if x ~= act and #oseq < 4 then oseq[#oseq + 1] = x end end end
+		-- its own curse, when its kind calls for one (a caster: Tongues; something hitting him: Weakness); never over a Fear
+		if act ~= "Seduction" and act ~= "Fear" and not o.player then
+			local oc = UI.pickCurse(o, { grouped = grouped, long = (res.predict and res.predict.len == "long") or false, n = n, short = (res.predict and res.predict.sure and (res.predict.len == "short" or res.predict.len == "burst")) or false, known = knows, fear = false })
+			if oc and (o.casting or o.onMe or o.onPet or (DB.mobKinds and DB.mobKinds[o.name or ""])) and oc ~= "Curse of the Elements" and oc ~= "Curse of Recklessness" then
+				table.insert(oseq, math.min(3, #oseq + 1), oc)
+				while #oseq > 4 do table.remove(oseq) end
+			end
+		end
+		local ost = UI.comboStates(oseq, o.guid, o.unit)
+		for _, x in ipairs(ost) do if x.state == "next" then x.state = "ready" end end      -- only the main row says what to press next
+		o.action, o.seq, o.states = act, oseq, ost
+		if not o.player then
+			res.others[#res.others + 1] = { name = o.name .. ((o.count or 1) > 1 and (" x" .. o.count) or ""), action = act, seq = oseq, states = ost, unit = o.unit, onMe = o.onMe, onPet = o.onPet and not o.onMe, player = o.player,
+				onParty = (not o.onMe and not o.onPet) and o.onParty or nil, partyOn = (not o.onMe and not o.onPet and not o.onParty) and o.partyOn or nil, casting = o.casting }
+		end
+	end
+	res.main = { unit = t.unit, name = t.name, class = t.class, player = t.player, guid = t.guid }
+	-- every enemy player in view gets a face he can click to target: engaged ones first, then the ones only watching
+	local function face(o)
+		res.players[#res.players + 1] = { name = o.name, class = o.class, level = o.level, action = o.action, seq = (o ~= t) and o.seq or nil, states = o.states, unit = o.unit, isTarget = o.isTarget, idle = o.idle, onMe = o.onMe,
+			onPet = o.onPet and not o.onMe, onParty = (not o.onMe and not o.onPet) and o.onParty or nil, casting = o.casting, history = UI.pvpHistory(o.name) }
+	end
+	for _, o in ipairs(threats) do if o.player then face(o) end end
+	for _, o in ipairs(watching) do if o ~= t then face(o) end end
+	res.pets = pets
+	return res
+end
+function UI.comboReminders()
+	local out = {}
+	if truthy(call(UnitAffectingCombat, "player")) or truthy(call(UnitIsDeadOrGhost, "player")) or truthy(call(UnitOnTaxi, "player")) then return out end
+	local function buff(name)
+		local found = false
+		pcall(function()
+			if AuraUtil and AuraUtil.FindAuraByName then found = AuraUtil.FindAuraByName(name, "player") ~= nil
+			elseif UnitBuff then for i = 1, 40 do local b = UnitBuff("player", i); if not b then break end; if b == name then found = true end end end
+		end)
+		return found
+	end
+	local armor = knows("Demon Armor") and "Demon Armor" or (knows("Demon Skin") and "Demon Skin" or nil)
+	if armor and not buff(armor) and not buff("Demon Skin") and not buff("Demon Armor") then out[#out + 1] = { spell = armor, text = "Buff: " .. armor } end
+	if not truthy(call(UnitExists, "pet")) and not truthy(call(IsMounted)) and knows("Summon Imp") then out[#out + 1] = { spell = "Imp", text = "Summon your demon" } end
+	local count = (C_Item and C_Item.GetItemCount) or GetItemCount
+	local function have(ids) local nHave = 0; for _, id in ipairs(ids) do local ok, c = pcall(count, id); nHave = nHave + ((ok and plainNum(c)) or 0) end; return nHave end
+	local shards = have({ 6265 })
+	if knows("Create Healthstone") and have({ 5512, 19004, 19005, 5511, 19006, 19007, 5509, 19008, 19009, 5510, 19010, 19011, 9421, 19012, 19013 }) == 0 then
+		out[#out + 1] = { spell = "Healthstone", text = shards > 0 and "Make a Healthstone" or "Healthstone: needs a Soul Shard" }
+	end
+	if shards == 0 and knows("Drain Soul") then out[#out + 1] = { spell = "Drain Soul", text = "No Soul Shard: Drain Soul the next kill" } end
+	return out
+end
+local function petFamily()
+	local ok, fam = pcall(UnitCreatureFamily, "pet")
+	return ok and plainStr(fam) or nil
+end
+-- Casting too slowly was the biggest measured loss (fights under 14 casts a minute did 17 DPS, over 22 did 30). In a fight, when he has
+-- cast nothing for IDLE_AT seconds (longer while he is moving, when only instants are possible), the window turns red and says so.
+-- Returns whole seconds idle, or nil. Pure: everything it needs is passed in.
+local IDLE_AT, IDLE_AT_MOVING = 3.0, 5.0
+function UI.idleSeconds(t, lastCast, combatAt, casting, moving, inCombat, controlled, dead, atThreshold)
+	if not inCombat or casting or controlled or dead then return nil end
+	local since = t - max(lastCast or 0, combatAt or 0)
+	if since >= (atThreshold or (moving and IDLE_AT_MOVING or IDLE_AT)) then return floor(since) end
+	return nil
+end
+local function buildCombo()
+	if DB.hideCombo then return nil end
+	local threats = UI.comboThreats()
+	local shards
+	pcall(function() shards = plainNum(((C_Item and C_Item.GetItemCount) or GetItemCount)(6265)) end)
+	local group = 0
+	pcall(function() if IsInGroup and IsInGroup() then group = max(0, (plainNum(GetNumGroupMembers()) or 1) - 1) end end)
+	local inst = false
+	pcall(function() local a, kind = IsInInstance(); inst = (a == true or a == 1) and (kind == "party" or kind == "raid") end)
+	local combo = UI.comboFor(threats, petFamily(), { level = plainNum(call(UnitLevel, "player")), shards = shards, group = group, instance = inst })
+	local rem = (not combo) and UI.comboReminders() or {}
+	if combo and combo.players and #combo.players > 0 and not inst and now() - (S.pvpWarnAt or 0) > 90 then      -- an enemy player in view, out in the world
+		local pl = combo.players[1]
+		S.pvpWarnAt = now()
+		pcall(UI.mentorSay, strfmt("Enemy player in view: %s%s%s. %s", tostring(pl.name), pl.class and CLASS_NAME[pl.class] and (" the " .. CLASS_NAME[pl.class]) or "", (pl.level and pl.level > 0) and (" lvl " .. pl.level) or " (lvl ??: probably much stronger)",
+			(pl.history and pl.history.deaths and pl.history.deaths > 0) and "He has killed you before." or "Keep Fear and a Healthstone ready."))
+		if not DB.noIdleSound then pcall(playSound, "ping") end
+	end
+	-- idle counts from the moment anyone in his party (or his demon) is in the fight, not from his own first hit
+	local idle
+	if not DB.noIdle then
+		local moving = false
+		pcall(function() local sp = GetUnitSpeed("player"); moving = type(sp) == "number" and not (issecretvalue and issecretvalue(sp)) and sp > 0 end)
+		local lost = false
+		pcall(function() lost = (C_LossOfControl and C_LossOfControl.GetActiveLossOfControlDataCount and (C_LossOfControl.GetActiveLossOfControlDataCount() or 0) > 0) and true or false end)
+		local mine = truthy(call(UnitAffectingCombat, "player"))
+		local fight = mine or S.groupCombatAt ~= nil
+		idle = UI.idleSeconds(now(), S.lastCastAt, S.groupCombatAt or S.combatAt, S.myCasting ~= nil or S.myChannel, moving, fight, lost, truthy(call(UnitIsDeadOrGhost, "player")), DB.idleAt)
+	end
+	local deathNote = S.deathNote and now() - S.deathNote.at < 120 and S.deathNote.text or nil
+	local between = (not combo) and ((S.lastRank and now() - (S.lastRank.at or 0) < 900 and truthy(call(UnitExists, "party1"))) or deathNote)
+	if not combo and #rem == 0 and not idle and not between then return nil end
+	local kids = {}
+	local function add(c) kids[#kids + 1] = c end
+	if combo then
+		local function cellFor(name, st, size)
+			st = st or {}
+			local cell = { type = "icon", spell = SPELL_IDS[name], tip = name, iconSize = size }
+			if st.state == "up" then cell.dim = true; cell.tick = true; cell.badge = (st.est and "~" or "") .. tostring(floor(st.left + 0.5)); cell.badgeColor = "#5fd35f"; cell.tip = name .. ": on the target, do not recast"
+			elseif st.state == "cd" then cell.dim = true; cell.tick = true; cell.badge = (st.left >= 60) and (tostring(floor(st.left / 60 + 0.5)) .. "m") or tostring(floor(st.left + 0.5)); cell.badgeColor = "#ff5a36"; cell.tip = name .. ": on cooldown"
+			elseif st.state == "casting" then cell.glow = "#ffffff"; cell.tip = name .. ": casting now"
+			elseif st.state == "next" then cell.glow = "#f5c518"; cell.tip = name .. ": press this next" end
+			-- just cast on the target: green for a moment, so an instant spell is seen going off
+			local lc = S.lastCast
+			if st.state ~= "casting" and lc and lc.spell == name and combo.main and lc.key == combo.main.guid and now() - lc.at < 1.2 then cell.glow = "#5fd35f"; cell.tip = name .. ": just cast on the target" end
+			return cell, st.state
+		end
+		local blink = floor(now() * 2) % 2 == 0                     -- half a second on, half off
+		local longFight = not (combo.predict and combo.predict.sure and (combo.predict.len == "short" or combo.predict.len == "burst"))
+		-- Rain of Fire not cast although a pack has been standing there: pulse it (again 12 seconds after each cast, when it has run out)
+		local rofDue = false
+		if combo.rof then
+			S.rofSince = S.rofSince or now()
+			local cast = (S.rofCastAt or 0) > S.rofSince
+			rofDue = now() - (cast and S.rofCastAt or S.rofSince) >= (cast and 12 or 5)
+		else S.rofSince, S.rofPinged = nil, nil end
+		-- the picture of an enemy: class icon for a player, his own face for anything else; a click targets him
+		local function faceFor(o, size)
+			local cls = o.class and CLASS_NAME[o.class]
+			local face = { type = "icon", iconSize = size, targets = o.name and { o.name } or nil, tip = o.name,
+				texture = cls and ("ClassIcon_" .. cls) or ((not o.unit) and "Ability_DualWield" or "INV_Misc_QuestionMark"), portrait = (not cls) and o.unit or nil }
+			local sp, phase = UI.castOn(o.guid)                    -- which spell is going on this one right now
+			if sp then face.over = { spell = sp, color = CAST_COLOR[phase] }; face.glow = CAST_COLOR[phase]; face.tip = (o.name or "") .. ": " .. sp end
+			return face
+		end
+		local cells = {}
+		if combo.main then cells[1] = faceFor(combo.main, 30) end
+		-- nearly dead: a new DoT cannot pay any more. Under the threshold the DoTs not yet cast fade and the finishers light up.
+		local len = combo.predict and combo.predict.len or "normal"
+		local thr = (len == "long") and 0.12 or 0.25
+		S.comboThr = thr                                           -- the enemy rows put their notch at the same point
+		local live = combo.states ~= nil
+		for i, name in ipairs(combo.seq) do
+			if i > 6 then break end
+			local cell, state = cellFor(name, combo.states and combo.states[i], 30)
+			if live and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and (state == "next" or state == "ready") then cell.hp = { unit = "target", mode = "above", thr = thr, fallback = 1 } end
+			if name == "Rain of Fire" or name == "Hellfire" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.25, fallback = 1 }; cell.tip = name .. ": on 3 or more together; it fades when your mana is under 25%" end
+			-- Siphon Life and Drain Soul give the least damage per mana: they fade under 40% mana, when mana is better spent elsewhere
+			if name == "Siphon Life" or name == "Drain Soul" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.40, fallback = 1 }; cell.tip = name .. ": low damage per mana, only while mana is above 40%" end
+			if name == "Rain of Fire" and rofDue and not S.rofPinged then S.rofPinged = true; if not DB.noIdleSound then pcall(playSound, "ping") end end
+			if name == "Rain of Fire" and rofDue and state ~= "casting" then cell.glow = blink and "#ff3b30" or "#f5c518"; cell.badge = "!"; cell.badgeColor = "#ff3b30"; cell.tip = "Rain of Fire now: the pack is standing together" end
+			-- a DoT in its last 3 seconds in a fight that goes on: flash it so it is recast as it ends, not seconds later
+			local stI = combo.states and combo.states[i]
+			-- Immolate has a 2 second cast, so it flashes earlier: recast it so the new one lands as the old one ends
+			if longFight and stI and stI.state == "up" and stI.left <= (name == "Immolate" and 4.5 or 3) and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and not CURSES[name] then
+				cell.dim = nil; cell.glow = blink and "#ffffff" or "#f5c518"; cell.badgeColor = "#ff5a36"; cell.tip = name .. ": about to fall off, recast as it ends"
+			end
+			cells[#cells + 1] = cell
+		end
+		while #cells < 7 do cells[#cells + 1] = { type = "spacer", height = 1 } end
+		add({ type = "row", gap = 4, children = cells })
+		if live then
+			add({ type = "hpbar", unit = "target", mark = thr, height = 5 })
+			local strip = {}
+			local fin = { "Shadow Bolt", "Searing Pain" }
+			if combo.wantShard and knows("Drain Soul") then fin = { "Drain Soul" } end
+			for _, name in ipairs(onlyKnown(fin)) do
+				if #strip < 2 then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS[name], iconSize = 22, glow = "#f5c518", tip = name .. ": he is nearly dead, finish with this, no new DoTs", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 } } end
+			end
+			if knows("Shoot") then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Shoot"], iconSize = 22, tip = "Wand: free damage to finish", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 } } end
+			while #strip < 4 do strip[#strip + 1] = { type = "spacer", height = 1 } end
+			-- Life Tap, only when it is the right moment: mana at or under 30% (the game shows the icon), health over 55% (a red cover
+			-- hides it below that: mana is low but he cannot afford it), in a fight that will last, with at most one enemy on him.
+			local lastsLong = not (combo.predict and (combo.predict.len == "burst" or combo.predict.len == "short") and combo.predict.sure)
+			local onMe = 0
+			for _, o in ipairs(combo.others or {}) do if o.onMe then onMe = onMe + 1 end end
+			if knows("Life Tap") and lastsLong and onMe <= 1 then
+				strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Life Tap"], iconSize = 28, glow = "#4aa3ff",
+					tip = "Life Tap now: your mana is low and your health can afford it. Fights that end with mana left do not need it; a short fight is not worth the global cooldown.",
+					hp = { unit = "player", power = true, mode = "below", thr = 0.30, fallback = 0 }, mask = { unit = "player", thr = 0.55, peak = 0.8, color = "#3a0a0a" } }
+			else strip[#strip + 1] = { type = "spacer", height = 1 } end
+			-- his own health: the lifesavers light up when he is low
+			for _, sv in ipairs({ { "Healthstone", 0.5 }, { "Drain Life", 0.6 } }) do
+				local ok = (sv[1] == "Healthstone") or knows(sv[1])
+				strip[#strip + 1] = ok and { type = "icon", spell = SPELL_IDS[sv[1]], iconSize = 22, glow = "#ff5a36", tip = sv[1] .. ": your health is low", hp = { unit = "player", mode = "below", thr = sv[2], fallback = 0 } } or { type = "spacer", height = 1 }
+			end
+			add({ type = "row", gap = 4, children = strip })
+			-- the next enemy's first DoT, lit as soon as this one is nearly dead: the gap between mobs was the biggest idle loss.
+			-- The row always takes the same height so the rows below do not move in a fight.
+			local nx = combo.others and combo.others[1]
+			if nx and nx.action and SPELL_IDS[nx.action] then
+				add({ type = "icon", spell = SPELL_IDS[nx.action], iconSize = 22, glow = "#5fd35f", text = "[c=#5fd35f]Next: " .. nx.action .. " on " .. tostring(nx.name):gsub(" x%d+$", "") .. "[/c]",
+					tip = "This one is nearly dead: start the next enemy now", hp = { unit = "target", mode = "below", thr = min(0.4, thr + 0.12), fallback = 0, withText = true } })
+			else add({ type = "spacer", height = 25 }) end
+		end
+		-- The other enemies, one row each, inside this window. Everything above this point has a fixed height on purpose: the rows
+		-- carry click-to-target buttons, and the game does not let those move during a fight.
+		add({ type = "board", rows = S.boardMax or 0 })
+		if combo.now then
+			add({ type = "icon", spell = combo.now.spell and SPELL_IDS[combo.now.spell] or nil, texture = combo.now.texture, iconSize = 26, text = "[c=#ff5a36]" .. combo.now.text .. "[/c]" })
+		end
+		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] next  [c=#5fd35f]green[/c] on him  [c=#ff5a36]red[/c] cooldown" }) end
+		if combo.predict then add({ type = "text", size = 10, muted = true, text = combo.predict.sure and ("About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. ((combo.predict.len == "burst") and "burst it" or (combo.predict.len .. " fight"))) or ("Length not known yet for this one (" .. combo.predict.from .. " " .. combo.predict.secs .. " sec)") }) end
+		add({ type = "text", size = 11, muted = true, text = combo.note })
+		-- every other enemy: picture, his own icons, then one line saying who he is and what he is doing
+		local function enemyRow(o, label)
+			local rc = { faceFor(o, 24) }
+			for i, name in ipairs(o.seq or {}) do rc[#rc + 1] = cellFor(name, o.states and o.states[i], 24) end
+			while #rc < 7 do rc[#rc + 1] = { type = "spacer", height = 1 } end
+			add({ type = "row", gap = 4, children = rc })
+			if label and label ~= "" and label ~= "Enemy" then add({ type = "text", size = 10, text = label }) end
+		end
+		for _, o in ipairs(S.board and {} or combo.others) do      -- with the enemy board up, the other enemies live there (clickable)
+			enemyRow(o, o.name .. (o.onMe and ", [c=#ff5a36]on you[/c]" or "") .. (o.onPet and ", on your demon" or "") .. (o.onParty and (", on " .. o.onParty) or "") .. (o.partyOn and (", " .. o.partyOn .. " is on it") or "") .. (o.casting and (", casting " .. o.casting) or ""))
+		end
+		for _, o in ipairs(combo.players or {}) do
+			local bits = { o.name }
+			local cls = o.class and CLASS_NAME[o.class]
+			if cls then bits[#bits + 1] = cls .. ((o.level and o.level > 0) and (" " .. o.level) or (o.level and " ??" or "")) end
+			if o.isTarget then bits[#bits + 1] = "your target" end
+			if o.onMe then bits[#bits + 1] = "on you" elseif o.onPet then bits[#bits + 1] = "on your demon" elseif o.onParty then bits[#bits + 1] = "on " .. o.onParty end
+			if o.casting then bits[#bits + 1] = "casting " .. o.casting end
+			if o.history and o.history.deaths > 0 then bits[#bits + 1] = "killed you " .. o.history.deaths .. "x" end
+			if o.history and o.history.kills > 0 then bits[#bits + 1] = "you killed " .. o.history.kills .. "x" end
+			local col = (o.onMe or o.onPet or o.onParty) and "#ff5a36" or (o.idle and "#c8c8c8" or "#f5c518")
+			enemyRow(o, "[c=" .. col .. "]" .. table.concat(bits, ", ") .. "[/c]")
+		end
+		if (combo.more or 0) > 0 then add({ type = "text", size = 10, muted = true, text = "and " .. combo.more .. " more in the fight" }) end
+		if combo.pets and #combo.pets > 0 and #(combo.players or {}) == 0 then
+			add({ type = "icon", texture = "Ability_Hunter_BeastCall", iconSize = 20, targets = { combo.pets[1].name }, text = "[c=#f5c518]Enemy pet: " .. combo.pets[1].name .. "[/c]" })
+		end
+		add({ type = "divider" })
+		-- his own health and mana, at the bottom of the window, below the enemy rows
+		add({ type = "hpbar", unit = "player", height = 8, color = "#3fae49" })
+		add({ type = "hpbar", unit = "player", power = true, height = 8, color = "#3a7bd5" })
+		do   -- idle meter: fills while he is not casting (green under 1 s, gold under 2, red from 2 s) and one line of the fight so far
+			local t0 = S.groupCombatAt or S.combatAt
+			local fighting = (truthy(call(UnitAffectingCombat, "player")) or S.groupCombatAt ~= nil) and t0 ~= nil
+			local gap = 0
+			if fighting and not (S.myCasting ~= nil or S.myChannel) then gap = now() - max(S.lastCastAt or 0, t0) end
+			add({ type = "meter", height = 5, value = gap / 3, color = gap >= 2 and "#ff3b30" or (gap >= 1 and "#f5c518" or "#5fd35f") })
+			local line = " "
+			if fighting then
+				local el = max(1, now() - t0)
+				local idleT = (S.fightIdle or 0) + (S.idleNow or 0)
+				local bits = { strfmt("idle %d%%", floor(100 * min(1, idleT / el) + 0.5)), strfmt("%d casts/min", floor((S.fightCasts or 0) / el * 60 + 0.5)) }
+				local mp, mm = plainNum(call(UnitPower, "player", 0)), plainNum(call(UnitPowerMax, "player", 0))
+				if mp and mm and mm > 0 then
+					local r = mp / mm
+					if r < 0.25 then bits[#bits + 1] = "[c=#4aa3ff]low mana: Life Tap, drink after[/c]"
+					elseif r > 0.6 and el > 20 then bits[#bits + 1] = "[c=#5fd35f]mana to spare: cast more[/c]" end
+				end
+				line = table.concat(bits, "  .  ")
+			end
+			add({ type = "text", size = 10, muted = true, text = line })
+		end
+	else
+		for _, r in ipairs(rem) do add({ type = "icon", spell = SPELL_IDS[r.spell], iconSize = 22, text = r.text }) end
+		if not truthy(call(UnitAffectingCombat, "player")) and not truthy(call(UnitIsDeadOrGhost, "player")) then
+			-- his fights that started under 85% mana did less damage: drink first. Only drawn by the game while mana is under 85%.
+			add({ type = "icon", texture = "INV_Drink_07", iconSize = 22, text = "[c=#4aa3ff]Drink to full before the pull[/c]", hp = { unit = "player", power = true, mode = "below", thr = 0.85, fallback = 0, withText = true } })
+			if deathNote then add({ type = "text", size = 11, text = "[c=#ff5a36]" .. deathNote .. "[/c]" }) end
+			local lr = S.lastRank
+			if lr and now() - (lr.at or 0) < 900 then
+				local col = (lr.rank == 1) and "#5bd37a" or ((lr.rank <= 2) and "#f5c518" or "#ff5a36")
+				add({ type = "text", size = 11, text = strfmt("[c=%s]Last fight: #%d of %d, %s DPS[/c]%s", col, lr.rank, lr.of, tostring(lr.dps or "?"),
+					(lr.rank > 1 and lr.best) and strfmt("  (best: %s %s)", tostring(lr.bestName or "?"), tostring(lr.best)) or "  (you led)") })
+				if lr.idle and lr.idle >= 3 then add({ type = "text", size = 10, muted = true, text = strfmt("You stood idle %ds in it. Cast from the first pull.", lr.idle) }) end
+				local rh = S.rankHist
+				if rh and #rh >= 2 then   -- the live damage meter is hidden in combat, so the gap to the best player is shown per fight, over the last 5
+					local n, sum, bsum, led = 0, 0, 0, 0
+					for i = max(1, #rh - 4), #rh do local r = rh[i]; if r.dps and r.best then n = n + 1; sum = sum + r.dps; bsum = bsum + r.best; if r.rank == 1 then led = led + 1 end end end
+					if n >= 2 then add({ type = "text", size = 10, muted = true, text = strfmt("Last %d fights: you %d DPS, best %d (gap %d). You led %d.", n, floor(sum / n + 0.5), floor(bsum / n + 0.5), floor((bsum - sum) / n + 0.5), led) }) end
+				end
+			end
+		end
+	end
+	if idle and not S.idleNow and not DB.noIdleSound then pcall(playSound, "ping") end      -- once, as the idle stretch begins
+	if idle then S.idleNow = idle elseif S.idleNow then                -- an episode ended: tell the mentor how long it was
+		if S.idleNow >= 3 then S.fightIdle = (S.fightIdle or 0) + S.idleNow end
+		if S.idleNow >= 3 and S.idleNow > (S.fightGap or 0) then S.fightGap, S.fightGapAt = S.idleNow, max(0, now() - S.idleNow - (S.groupCombatAt or S.combatAt or now())) end
+		if S.idleNow >= 3 and (S.idleSent or 0) < 60 then
+			S.idleSent = (S.idleSent or 0) + 1
+			pcall(function() WoWFeedCoach.event("idle_episode", { secs = S.idleNow }) end)
+		end
+		S.idleNow = nil
+	end
+	return { id = "sys-combo", title = (combo and (combo.title .. (combo.tuned == "trial" and " (trial)" or (combo.tuned and " (tuned)" or ""))) or "Before you pull") .. (idle and ("   IDLE " .. idle .. "s") or ""), anchor = "CENTER", x = 0, y = -170, w = 276, fontSize = 12, bgAlpha = idle and 0.75 or 0.55, accent = idle and "#ff3b30" or "#f5c518", pin = true,
+		visibility = { combat = "show", mouseover = false }, children = kids }
+end
+UI.registerBuiltin({ id = "sys-combo", key = "combo", hide = "hideCombo", build = buildCombo })
+-- After a fight: one line on how it went (idle, casts, the longest gap); at 50% health with a Healthstone, once; after a death, who and what;
+
+function UI.fightLine(f)
+	if not f or f.secs < 15 then return end
+	local idle = f.idle or 0
+	local msg = strfmt("Fight %ds: %d casts/min, idle %ds (%d%%)", floor(f.secs), floor((f.casts or 0) / f.secs * 60 + 0.5), floor(idle), floor(100 * min(1, idle / f.secs) + 0.5))
+	if f.gap and f.gap >= 3 then msg = msg .. strfmt(", longest gap %ds at %d:%02d in", f.gap, floor(f.gapAt / 60), floor(f.gapAt % 60)) end
+	pcall(UI.mentorSay, msg .. ((idle / f.secs) > 0.10 and ". Target: under 10%." or ". Good."))
+end
+do
+	local xf = CreateFrame("Frame")
+	for _, e in ipairs({ "PLAYER_DEAD", "UNIT_HEALTH", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" }) do pcall(xf.RegisterEvent, xf, e) end
+	xf:SetScript("OnEvent", function(_, e, unit)
+		if e == "PLAYER_REGEN_DISABLED" then S.hsPinged = nil end
+		if e == "PLAYER_REGEN_ENABLED" then pcall(UI.fightLine, S.lastFight) end
+		if e == "UNIT_HEALTH" and unit == "player" and not S.hsPinged and truthy(call(UnitAffectingCombat, "player")) then
+			local hp, mx = plainNum(call(UnitHealth, "player")), plainNum(call(UnitHealthMax, "player"))
+			if hp and mx and mx > 0 and hp / mx <= 0.5 and hp > 0 then
+				local cnt = (C_Item and C_Item.GetItemCount) or GetItemCount
+				local have = 0
+				for _, id in ipairs({ 5512, 19004, 19005, 5511, 19006, 19007, 5509, 19008, 19009, 5510, 19010, 19011, 9421, 19012, 19013 }) do local okc, c = pcall(cnt, id); have = have + ((okc and plainNum(c)) or 0) end
+				S.hsPinged = true
+				if have > 0 and not DB.noIdleSound then pcall(playSound, "ping"); pcall(UI.mentorSay, "Health at half: use your Healthstone now.") end
+			end
+		end
+		if e == "PLAYER_DEAD" then
+			C_Timer.After(2.2, function()
+				local d = WoWFeedCoach and WoWFeedCoach.S and WoWFeedCoach.S.pendingDeath
+				if not d then return end
+				local who = d.killer and d.killer.name or "something"
+				local bits = {}
+				for i, h in ipairs(d.last_hits or {}) do if i <= 3 then bits[#bits + 1] = (h.spell or "hit") .. (h.amount and (" " .. h.amount) or "") end end
+				local pvp = type(who) == "string" and who:find("-", 1, true) ~= nil
+				local text = "Died to " .. tostring(who) .. (#bits > 0 and (" (" .. table.concat(bits, ", ") .. ")") or "") .. (pvp and ". A player: leave the area, or Fear first and Healthstone at half." or ".")
+				S.deathNote = { text = text, at = now() }
+				pcall(UI.mentorSay, text)
+			end)
+		end
+	end)
+end
+-- Click-to-target that works in combat. The game forbids an addon to create, move or re-aim a click-to-target button during a
+-- fight, so the faces inside the combo window can only be aimed between fights. This strip is different: its buttons are made
+-- once and each is aimed for good at a unit that changes by itself ("whatever party member 2 is attacking", "what my demon is
+-- attacking", "who my target is attacking"). The game shows and hides each button itself. His click does the targeting.
+local ASSIST = { { "party1target", "party1" }, { "party2target", "party2" }, { "party3target", "party3" }, { "party4target", "party4" }, { "pettarget", "pet" }, { "targettarget", "target" } }
+function UI.assistBuild()
+	if S.assist or DB.hideCombo or truthy(call(InCombatLockdown)) then return S.assist end
+	if not truthy(call(UnitExists, "party1")) or not RegisterStateDriver then return nil end     -- made the first time he is in a party
+	local ok, err = pcall(function()
+		local f = CreateFrame("Frame", "WoWFeedAssist", UIParent)
+		f:SetSize(30, #ASSIST * 40); f:SetFrameStrata("MEDIUM"); f:SetPoint("CENTER", UIParent, "CENTER", -170, -200)
+		f.btn = {}
+		for i, tk in ipairs(ASSIST) do
+			local b = CreateFrame("Button", nil, f, "SecureActionButtonTemplate")
+			b:SetSize(28, 28); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(i - 1) * 40)
+			b:RegisterForClicks("AnyUp", "AnyDown"); b:SetAttribute("type", "target"); b:SetAttribute("unit", tk[1])
+			RegisterStateDriver(b, "visibility", "[@" .. tk[1] .. ",harm,nodead] show; hide")
+			b.edge = b:CreateTexture(nil, "BACKGROUND"); b.edge:SetColorTexture(hex("#f5c518")); b.edge:SetPoint("TOPLEFT", -1, 1); b.edge:SetPoint("BOTTOMRIGHT", 1, -1)
+			b.tex = b:CreateTexture(nil, "ARTWORK"); b.tex:SetAllPoints()
+			b.lab = b:CreateFontString(nil, "OVERLAY"); pcall(b.lab.SetFont, b.lab, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 8, "OUTLINE")
+			b.lab:SetPoint("TOP", b, "BOTTOM", 0, -1); b.lab:SetWidth(44); b.lab:SetWordWrap(false)
+			b.unit, b.owner = tk[1], tk[2]
+			f.btn[i] = b
+		end
+		S.assist = f
+	end)
+	if not ok then S.assistErr = tostring(err):sub(1, 120) end
+	return S.assist
+end
+-- pictures and names on the strip (allowed any time); its place beside the combo window only between fights
+-- The enemy board: one row per enemy in the fight, each a real click-to-target button that works in combat.
+-- The game forbids aiming, moving or creating such a button during a fight. So one button per nameplate unit ("nameplate1" ...
+-- "nameplate40") is made once and aimed at that unit for good; the game itself shows it only while that unit is an enemy alive.
+-- Between fights each button is moved onto the row of its enemy, and the spare ones are spread over the free rows, so an enemy
+-- that appears mid-fight usually lands on a row whose button is already waiting. The pictures and spell icons are plain
+-- drawings laid over the rows and can change any time.
+local BOARD_ROWS, BOARD_H, BOARD_W = 5, 34, 150
+-- the place inside the combo window where the enemy rows go: remembers where it is and keeps that much room
+render.board = function(P, c, x, w, y)
+	P.boardAt = { x = x, y = y, w = w }
+	return (c.rows or 0) * BOARD_H
+end
+function UI.boardBuild()
+	if S.board or DB.hideCombo or DB.noBoard or truthy(call(InCombatLockdown)) then return S.board end
+	if not RegisterStateDriver then return nil end
+	local ok, err = pcall(function()
+		local f = CreateFrame("Frame", "WoWFeedEnemies", UIParent)
+		-- HIGH: above the combo window it lies on, so the window can never swallow the click
+		f:SetSize(BOARD_W, BOARD_ROWS * BOARD_H); f:SetFrameStrata("HIGH"); f:SetPoint("CENTER", UIParent, "CENTER", 230, -200)
+		f.btn, f.row, f.slotOf = {}, {}, {}
+		-- One button per row, made once and never moved. The game refuses an addon click that targets a nameplate (measured here,
+		-- and Blizzard's stated rule since 2017), so a row cannot be aimed at "the mob drawn on it" as such. What a row's click can
+		-- do: target its enemy BY NAME when the game shows the name (set between fights), and otherwise step to the next enemy
+		-- like Tab (right click: the previous one). The white frame shows where the target landed.
+		local draw = CreateFrame("Frame", nil, f); draw:SetAllPoints(); draw:EnableMouse(false)
+		for r = 1, BOARD_ROWS do
+			local b = CreateFrame("Button", nil, f, "SecureActionButtonTemplate")
+			b:SetSize(BOARD_W, BOARD_H - 2); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(r - 1) * BOARD_H); b:RegisterForClicks("AnyUp", "AnyDown")
+			b:SetAttribute("type1", "macro"); b:SetAttribute("macrotext1", "/targetenemy")
+			b:SetAttribute("type2", "macro"); b:SetAttribute("macrotext2", "/targetenemy 1")
+			b:EnableMouse(false)
+			if b.SetMouseClickEnabled then b:SetMouseClickEnabled(false) end
+			if b.SetMouseMotionEnabled then b:SetMouseMotionEnabled(false) end
+			-- always there: with a show/hide rule the button was hidden before the pull, exactly when he tried it (clicks 0 in the log)
+			b:Show()
+			pcall(b.SetFrameLevel, b, (draw:GetFrameLevel() or 1) + 5)
+			b.slot, b.wfAim = r, "next enemy"
+			b:HookScript("OnEnter", function(self)
+				local row = f.row[self.slot]
+				if self.wfClickable then row.hl:SetAlpha(1)
+				elseif row and row.hpUnit then
+					pcall(function()
+						GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+						GameTooltip:AddLine("Cannot pick this one by click here", 1, 1, 1)
+						GameTooltip:AddLine("The game hides names in dungeons. Click its face on the strip beside this window, or press Tab.", 0.7, 0.8, 1, true)
+						GameTooltip:Show()
+					end)
+				end
+			end)
+			b:HookScript("OnLeave", function(self)
+				local row = f.row[self.slot]
+				if row then row.hl:SetAlpha(0) end
+				pcall(function() GameTooltip:Hide() end)
+			end)
+			b:HookScript("PreClick", function(self)                  -- is there a mouseover unit while the pointer is on this row?
+				local ex = tri(call(UnitExists, "mouseover"))
+				self.wfMo = (ex == nil) and "hidden" or (ex and "yes" or "no")
+			end)
+			b:HookScript("PostClick", function(self, button, down)
+				if down then return end
+				S.boardClicks = (S.boardClicks or 0) + 1
+				S.boardLast = ("%s row %d (%s, unit %s, mouseover %s) -> has a target: %s"):format(tostring(button), self.slot, tostring(self.wfAim), tostring(self.wfUnit), tostring(self.wfMo), truthy(call(UnitExists, "target")) and "yes" or "no")
+				S.boardClickRow, S.boardClickAt, S.boardWasRow = self.slot, now(), S.boardTargetRow
+				S.boardSendAt = 0
+			end)
+			f.btn[r] = b
+		end
+		for r = 1, BOARD_ROWS do
+			local row = { icons = {} }
+			local y = -(r - 1) * BOARD_H
+			row.bg = draw:CreateTexture(nil, "BACKGROUND"); row.bg:SetColorTexture(0, 0, 0, 0); row.bg:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.bg:SetSize(BOARD_W, BOARD_H - 2)
+			row.edge = draw:CreateTexture(nil, "BORDER"); row.edge:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.edge:SetSize(26, 26)
+			row.face = draw:CreateTexture(nil, "ARTWORK"); row.face:SetPoint("TOPLEFT", draw, "TOPLEFT", 1, y - 1); row.face:SetSize(24, 24)
+			-- the spell going on this enemy: a coloured frame round its picture and the spell's own icon in the corner of it
+			row.castEdge = draw:CreateTexture(nil, "BORDER", nil, 3); row.castEdge:SetPoint("TOPLEFT", row.face, "TOPLEFT", -3, 3); row.castEdge:SetSize(30, 30); row.castEdge:SetAlpha(0)
+			row.castBack = draw:CreateTexture(nil, "OVERLAY", nil, 1); row.castBack:SetColorTexture(0, 0, 0, 1); row.castBack:SetSize(16, 16); row.castBack:SetPoint("BOTTOMRIGHT", row.face, "BOTTOMRIGHT", 3, -3); row.castBack:Hide()
+			row.castIcon = draw:CreateTexture(nil, "OVERLAY", nil, 2); row.castIcon:SetSize(14, 14); row.castIcon:SetPoint("CENTER", row.castBack, "CENTER", 0, 0); row.castIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93); row.castIcon:Hide()
+			for k = 1, 4 do
+				local ic = {}
+				ic.tex = draw:CreateTexture(nil, "ARTWORK"); ic.tex:SetSize(22, 22); ic.tex:SetPoint("TOPLEFT", draw, "TOPLEFT", 32 + (k - 1) * 26, y - 2); ic.tex:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+				ic.glow = draw:CreateTexture(nil, "BORDER", nil, 2); ic.glow:SetPoint("TOPLEFT", ic.tex, "TOPLEFT", -2, 2); ic.glow:SetSize(26, 26); ic.glow:SetAlpha(0)
+				ic.tick = draw:CreateTexture(nil, "OVERLAY"); ic.tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready"); ic.tick:SetSize(13, 13); ic.tick:SetPoint("BOTTOMRIGHT", ic.tex, "BOTTOMRIGHT", 4, -4)
+				ic.fs = draw:CreateFontString(nil, "OVERLAY"); pcall(ic.fs.SetFont, ic.fs, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "OUTLINE"); ic.fs:SetPoint("CENTER", ic.tex, "CENTER", 0, 0)
+				row.icons[k] = ic
+			end
+			row.note = draw:CreateFontString(nil, "OVERLAY"); pcall(row.note.SetFont, row.note, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 8, "OUTLINE")
+			row.note:SetPoint("BOTTOMLEFT", row.face, "BOTTOMLEFT", 0, -1); row.note:SetWidth(40); row.note:SetJustifyH("LEFT"); row.note:SetWordWrap(false)
+			-- a thin health bar under the picture and icons, exactly their width. The game fills it from the hidden health number.
+			row.hp = CreateFrame("StatusBar", nil, draw)
+			row.hp:SetPoint("TOPLEFT", draw, "TOPLEFT", 1, y - 27); row.hp:SetSize(131, 4)
+			row.hp:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8"); row.hp:SetStatusBarColor(hex("#c0392b")); row.hp:EnableMouse(false)
+			row.hp.back = row.hp:CreateTexture(nil, "BACKGROUND"); row.hp.back:SetAllPoints(); row.hp.back:SetColorTexture(0, 0, 0, 0.65)
+			row.hp:Hide()
+			row.hl = draw:CreateTexture(nil, "BACKGROUND", nil, 1); row.hl:SetColorTexture(1, 1, 1, 0.12); row.hl:SetPoint("TOPLEFT", draw, "TOPLEFT", 0, y); row.hl:SetSize(BOARD_W, BOARD_H - 2); row.hl:SetAlpha(0)
+			-- the same gold notch as on the main target's bar: under it, finish him and cast no new DoTs
+			row.notch = draw:CreateTexture(nil, "OVERLAY"); row.notch:SetColorTexture(hex("#f5c518")); row.notch:SetSize(2, 8); row.notch:Hide()
+			row.notchY = y - 25
+			-- who in the party is attacking this enemy: a short name tag per member. In a dungeon the game will not tell the addon,
+			-- but it will show or hide each tag itself. The tag tells him which face on the strip outside targets exactly this enemy.
+			row.tags = {}
+			for m = 1, 5 do
+				local t = draw:CreateFontString(nil, "OVERLAY"); pcall(t.SetFont, t, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 9, "OUTLINE")
+				t:SetPoint("TOPLEFT", draw, "TOPLEFT", 138 + (m - 1) * 24, y - 8); t:SetWidth(24); t:SetJustifyH("LEFT"); t:SetWordWrap(false)
+				t:SetTextColor(hex("#f5c518")); t:SetAlpha(0)
+				row.tags[m] = t
+			end
+			f.row[r] = row
+		end
+		S.board = f
+	end)
+	if not ok then S.boardErr = tostring(err):sub(1, 140) end
+	return S.board
+end
+-- which row each enemy nameplate sits on. Returns { [row] = info }. Pure bookkeeping, so it can be tested.
+function UI.boardAssign(slotOf, enemies, canMove, homeOf)
+	local used, rows = {}, {}
+	for tok in pairs(slotOf) do if not enemies[tok] then slotOf[tok] = nil end end          -- gone: its row is free again
+	for tok, r in pairs(slotOf) do used[r] = tok end
+	local toks = {}
+	for tok in pairs(enemies) do toks[#toks + 1] = tok end
+	table.sort(toks)
+	for _, tok in ipairs(toks) do
+		if not slotOf[tok] then
+			local home = (not homeOf) and ((tok - 1) % BOARD_ROWS + 1) or homeOf[tok]   -- the row where its button waits (0: parked away)
+			if home == 0 then home = nil end
+			local r
+			if canMove then for k = 1, BOARD_ROWS do if not used[k] then r = k; break end end     -- between fights: the top free row, the button follows
+			elseif home and not used[home] then r = home
+			else for k = 1, BOARD_ROWS do if not used[k] then r = k; break end end end
+			if r then slotOf[tok] = r; used[r] = tok end
+		end
+	end
+	for tok, r in pairs(slotOf) do rows[r] = enemies[tok] end
+	return rows
+end
+-- Native click redirection (Midnight 12.0.5+, in this client's own API list): a nameplate's click area can be re-anchored onto any
+-- region, and a click on that region is then a click on the nameplate, handled by the game itself, so it targets exactly that enemy.
+-- Rules the game sets (Blizzard API docs and Blizzard_NamePlateUnitFrame.lua): an addon may change a click area out of combat, on the
+-- tick a plate is first given its unit, and in the same tick as Blizzard's own reset of it; and Blizzard resets every plate's click area
+-- whenever its setup refreshes (any nameplate option or CVar change, a change of "show only name" and so on) without any event.
+-- So the binding is made like this and kept true:
+--   * every hostile plate is bound ONCE to its own plain region (one per nameplate number); a bound plate is never bound to a row slot;
+--   * the region is what moves: it sits exactly on the plate's default click area (the same box Blizzard uses), and over the enemy's row
+--     while that enemy has one. Moving a plain region is allowed in combat, so no allowed tick is needed to follow the rows;
+--   * a post-hook on each plate's UpdateHitTestArea puts the binding back in the very tick Blizzard resets it, and every update tick
+--     checks with GetHitTestPoints that it is still ours;
+--   * a plate recycled for another unit goes back to its default box at once (the region follows the token, not the old enemy).
+S.hitReg, S.hitAt = {}, {}
+S.hitBoundReg = setmetatable({}, { __mode = "k" })
+S.hitHooked = setmetatable({}, { __mode = "k" })
+S.hitState = setmetatable({}, { __mode = "k" })
+S.hitDiag = { bound = 0, rebound = 0, resets = 0, resetRefused = 0, refused = 0, lost = 0, hooks = 0, hoverYes = 0, hoverNo = 0, intactRows = 0, rowsNow = 0 }
+function UI.hitRegion(tok)
+	local reg = S.hitReg[tok]
+	if not reg then
+		reg = CreateFrame("Frame", nil, UIParent)
+		reg:SetSize(1, 1); reg:EnableMouse(false); reg:Show()
+		S.hitReg[tok] = reg
+	end
+	return reg
+end
+-- where region `tok` sits: on row r, or on the plate's own default click area (Blizzard's box: the health bar plus 10 each side and half its height above and below)
+function UI.hitPlace(f, tok, plate, r)
+	local reg = UI.hitRegion(tok)
+	local key = r and ("row" .. r) or ("plate:" .. tostring(plate))
+	if S.hitAt[tok] == key then return reg, true end
+	local ok = pcall(function()
+		reg:ClearAllPoints()
+		if r then
+			local bg = f.row[r].bg
+			reg:SetPoint("TOPLEFT", bg, "TOPLEFT", 0, 0); reg:SetPoint("BOTTOMRIGHT", bg, "BOTTOMRIGHT", 0, 0)
+		else
+			local hb = plate.UnitFrame and plate.UnitFrame.HealthBarsContainer and plate.UnitFrame.HealthBarsContainer.healthBar
+			if hb then
+				local h = hb:GetHeight()
+				h = (type(h) == "number" and not (issecretvalue and issecretvalue(h))) and h or 12
+				reg:SetPoint("TOPLEFT", hb, "TOPLEFT", -10, h / 2); reg:SetPoint("BOTTOMRIGHT", hb, "BOTTOMRIGHT", 10, -h / 2)
+			else
+				reg:SetAllPoints(plate)
+			end
+		end
+	end)
+	if ok then S.hitAt[tok] = key end
+	return reg, ok
+end
+function UI.hitBind(plate, reg)
+	local okc, can = pcall(plate.CanChangeHitTestPoints, plate)
+	if not (okc and can) then return false end
+	local ok, err = pcall(plate.SetAllHitTestPoints, plate, reg)
+	if not ok then S.hitDiag.err = "set: " .. tostring(err):sub(1, 90); return false end
+	S.hitBoundReg[plate] = reg
+	return true
+end
+-- is `reg` still this plate's click area? (Blizzard may have reset it)
+function UI.hitIntact(plate, reg)
+	local ok, pts = pcall(plate.GetHitTestPoints, plate)
+	if not ok or type(pts) ~= "table" then return S.hitBoundReg[plate] == reg end       -- unreadable: trust the record
+	local p = pts[1]
+	return type(p) == "table" and p.relativeTo == reg
+end
+-- Blizzard has just reset this plate's click area: put ours back, in the same tick (the one moment the game allows it in combat)
+function UI.hitRebind(plate)
+	if DB.noHit then return end
+	local reg = S.hitBoundReg[plate]
+	if not reg then return end
+	local D = S.hitDiag
+	D.resets = D.resets + 1
+	local okc, can = pcall(plate.CanChangeHitTestPoints, plate)
+	if okc and can and pcall(plate.SetAllHitTestPoints, plate, reg) then D.rebound = D.rebound + 1
+	else D.resetRefused = D.resetRefused + 1 end
+end
+function UI.hitHook(plate)
+	if S.hitHooked[plate] ~= nil then return end
+	local uf = plate.UnitFrame
+	if uf and type(uf.UpdateHitTestArea) == "function" and hooksecurefunc then
+		local ok = pcall(hooksecurefunc, uf, "UpdateHitTestArea", function() UI.hitRebind(plate) end)
+		S.hitHooked[plate] = ok and true or false
+		if ok then S.hitDiag.hooks = S.hitDiag.hooks + 1 end
+	else
+		S.hitHooked[plate] = false
+	end
+end
+function UI.hitApply(f)
+	local D = S.hitDiag
+	if DB.noHit then                                                 -- switched off: nothing new is bound, and a plate already bound goes back to its own default box
+		for tok = 1, 40 do
+			local plate
+			pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit("nameplate" .. tok) end)
+			if plate ~= nil and S.hitBoundReg[plate] then UI.hitPlace(f, tok, plate, nil) end
+		end
+		return
+	end
+	local intact = {}                                                -- row -> true while that row's plate is bound to our region
+	for tok = 1, 40 do
+		local unit = "nameplate" .. tok
+		local r = f.slotOf[tok]
+		local plate
+		pcall(function() plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit) end)
+		if plate ~= nil and not (issecretvalue and issecretvalue(plate)) then
+			if D.api == nil then D.api = (plate.SetAllHitTestPoints ~= nil and plate.CanChangeHitTestPoints ~= nil and plate.GetHitTestPoints ~= nil) end
+			if D.api then
+				UI.hitHook(plate)
+				local friend = truthy(call(UnitExists, unit)) and tri(call(UnitIsFriend, "player", unit)) == true
+				-- hostile plates, plates with a row, and plates already bound (a recycled one keeps following its token)
+				if (not friend) or r or S.hitBoundReg[plate] then
+					local reg, placed = UI.hitPlace(f, tok, plate, r)
+					if placed then
+						if UI.hitIntact(plate, reg) then
+							if r then intact[r] = true end
+							S.hitState[plate] = "ok"
+						else
+							local had = S.hitBoundReg[plate] ~= nil
+							if UI.hitBind(plate, reg) then
+								D.bound = D.bound + 1; if had then D.lost = D.lost + 1 end
+								S.hitState[plate] = "ok"
+								if r then intact[r] = true end
+							elseif S.hitState[plate] ~= "refused" then
+								S.hitState[plate] = "refused"; D.refused = D.refused + 1          -- counted once per spell of being refused, not per tick
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	D.rowsNow, D.intactRows = 0, 0
+	for r = 1, BOARD_ROWS do if f.row[r].hpUnit then D.rowsNow = D.rowsNow + 1; if intact[r] then D.intactRows = D.intactRows + 1 end end end
+	S.hitIntactRow = intact
+	-- where the pointer is, and whether the game calls that enemy the mouseover (proof that the redirect works)
+	local over
+	for r = 1, BOARD_ROWS do
+		local okm, m = pcall(f.row[r].bg.IsMouseOver, f.row[r].bg)
+		if okm and m and f.row[r].bg:IsShown() then over = r; break end
+	end
+	S.hitHover = over
+	if over then
+		local ex = tri(call(UnitExists, "mouseover"))
+		if intact[over] then                                         -- only a bound row says anything about the redirect
+			if ex == true then D.hoverYes = D.hoverYes + 1 elseif ex == false then D.hoverNo = D.hoverNo + 1 end
+		end
+		f.row[over].hl:SetAlpha(1)
+	end
+	for r = 1, BOARD_ROWS do if r ~= over then f.row[r].hl:SetAlpha(0) end end
+end
+
+-- A left click on a row (redirect mode) is followed for half a second: did the target land on that row's enemy? If it never does
+-- (4 tries, none landed, the game never called the enemy the mouseover) the rows go back to the name buttons, between fights.
+do
+	local rf = CreateFrame("Frame")
+	pcall(rf.RegisterEvent, rf, "GLOBAL_MOUSE_DOWN")
+	rf:SetScript("OnEvent", function(_, e, button)
+		if button ~= "LeftButton" or not S.board then return end
+		local r = S.hitHover
+		if not r then return end
+		local foci = {}
+		pcall(function()
+			local list = GetMouseFoci and GetMouseFoci() or { GetMouseFocus and GetMouseFocus() }
+			for _, fr in ipairs(list or {}) do
+				local okn, nm = pcall(fr.GetName, fr)
+				foci[#foci + 1] = (okn and plainStr(nm)) or "unnamed"
+			end
+		end)
+		S.rowTry = { row = r, at = now(), foci = table.concat(foci, ","), mode = DB.rowMode or "auto" }
+		C_Timer.After(0.5, function()
+			local t = S.rowTry
+			if not t then return end
+			local landed = S.boardTargetRow
+			t.landed = landed
+			S.rowTries = S.rowTries or { n = 0, hit = 0 }
+			if false then
+				S.rowTries.n = S.rowTries.n + 1
+				if landed == t.row then S.rowTries.hit = S.rowTries.hit + 1 end
+				local D = S.hitDiag
+				if S.rowTries.n >= 4 and S.rowTries.hit == 0 and (D.hoverYes or 0) == 0 then
+					DB.rowMode = "buttons"; S.rowTries = nil
+					pcall(UI.mentorSay, "Clicking a row did not reach its enemy (4 tries). The rows use their name buttons again. /wfui rows redirect to try again.")
+				end
+			end
+			S.boardLast = ("%s | click on row %d (mode %s, mouse on: %s) landed on row %s"):format(S.boardLast or "", t.row, t.mode, t.foci ~= "" and t.foci or "?", tostring(landed or "none"))
+			S.boardSendAt = 0
+		end)
+	end)
+end
+function UI.rowsMode(arg)
+	arg = (arg or ""):lower()
+	if arg == "buttons" or arg == "redirect" or arg == "auto" then DB.rowMode = arg; S.rowTries = nil end
+	pcall(function() if S.board then for r = 1, BOARD_ROWS do S.board.btn[r].wfWant = nil end end end)       -- applied again at the next calm moment
+	UI.mentorSay("enemy rows: " .. (DB.rowMode or "auto") .. (((DB.rowMode or "auto") == "redirect") and " (every click goes to the enemy's own nameplate)" or ((DB.rowMode == "buttons") and " (a click targets the enemy by name, duplicates too)" or " (a click targets the enemy by its name when the name is unique; otherwise through its nameplate)")) .. ". Applies between fights.")
+end
+function UI.boardTick()
+	local f = S.board or UI.boardBuild()
+	if not f then return end
+	if DB.rowModeVer ~= 2 then DB.rowMode, DB.rowModeVer = nil, 2 end      -- once: the new default (name button when unique, redirect otherwise)
+	local inCombat = truthy(call(InCombatLockdown))
+	-- the enemies of this fight that have a nameplate, by nameplate number
+	local enemies, n = {}, 0
+	local okT, threats = pcall(UI.comboThreats)
+	local inst = false
+	pcall(function() local a, kind = IsInInstance(); inst = (a == true or a == 1) and (kind == "party" or kind == "raid") end)
+	for _, info in ipairs(okT and threats or {}) do
+		local unit = info.unit
+		if unit == "target" then                                   -- the target has a nameplate too: find its number
+			-- by identity (id, or the nameplate frame both resolve to), because in a dungeon the game will not say outright
+			-- that "nameplate 3" and "target" are the same unit
+			local tkey = UI.unitKey("target")
+			for i = 1, 40 do
+				local np = "nameplate" .. i
+				if truthy(call(UnitExists, np)) and (truthy(call(UnitIsUnit, np, "target")) or (type(tkey) ~= "string" or tkey:sub(1, 2) ~= "n:") and UI.unitKey(np) == tkey) then unit = np; break end
+			end
+		end
+		local tok = tonumber(tostring(unit):match("^nameplate(%d+)$"))
+		if tok and not info.playerPet then info.plate = "nameplate" .. tok; enemies[tok] = info; n = n + 1 end
+	end
+	local rows = UI.boardAssign(f.slotOf, enemies, true)         -- a newcomer takes the top free row; nobody already listed moves
+	pcall(UI.hitApply, f)
+	if not inCombat then
+		-- aim each row's click at its enemy by name, where the game shows the name
+		-- how many rows carry each name: a name shared by two rows cannot pick the right one, so those rows are left to the redirect
+		local nameCount = {}
+		for r = 1, BOARD_ROWS do
+			local info = rows[r]
+			local n0 = info and info.name ~= "Enemy" and cleanName(info.name) or nil
+			if n0 and n0 ~= "" then nameCount[n0] = (nameCount[n0] or 0) + 1 end
+		end
+		for r = 1, BOARD_ROWS do
+			local info, b = rows[r], f.btn[r]
+			local nm = info and info.name ~= "Enemy" and cleanName(info.name) or nil
+			if nm == "" then nm = nil end
+			-- A row acts only when it can do the job: exact, by name, where the game shows the name (open world). Where it cannot
+			-- (dungeons hide enemy names and the game ignores clicks aimed at a nameplate or a mouseover) the row does nothing
+			-- instead of stepping to some other enemy. Exact picks there come from the strip beside the window.
+			-- Measured in his fights (all in combat): the nameplate redirect lands on the wrong enemy (the pointer on row 4, the target
+			-- became row 1's enemy) and the game never reports the enemy as the mouseover. A name button aimed before the pull is exact
+			-- and works in combat. So: a row whose name is unique gets its name button; only nameless or duplicate rows use the redirect.
+			-- /wfui rows redirect: the redirect only. /wfui rows buttons: a button for every named row, duplicates too.
+			local want = nm
+			if want and DB.rowMode == "redirect" then want = nil end
+			if want and DB.rowMode ~= "buttons" and (nameCount[want] or 0) > 1 then want = nil end
+			if b.wfWant ~= (want or false) then
+				b.wfWant = want or false
+				b.wfAimName = want
+				nm = want
+				if nm then
+					pcall(b.SetAttribute, b, "type1", "macro"); pcall(b.SetAttribute, b, "macrotext1", "/targetexact " .. nm)
+					pcall(b.SetAttribute, b, "type2", nil)
+				else
+					pcall(b.SetAttribute, b, "type1", nil); pcall(b.SetAttribute, b, "type2", nil)
+				end
+				b.wfAim = nm or "no pick (name hidden)"
+				-- A button that has nothing to do must not take the mouse: the click then falls through to the game world, where the
+				-- enemy's own nameplate (its click area moved onto this row, see UI.hitApply) takes it.
+				pcall(b.EnableMouse, b, nm ~= nil)
+				if b.SetMouseClickEnabled then pcall(b.SetMouseClickEnabled, b, nm ~= nil) end
+				if b.SetMouseMotionEnabled then pcall(b.SetMouseMotionEnabled, b, nm ~= nil) end
+			end
+		end
+		local P = S.panels["sys-combo"]
+		local body, at = P and P.body, P and P.boardAt
+		if body and at and P.frame:IsShown() and body:GetLeft() and body:GetTop() then
+			-- same scale as the window, so the window's own measurements can be used as they are
+			local sc = (body:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+			f:SetScale(sc)
+			f:ClearAllPoints(); f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", body:GetLeft() + at.x, body:GetTop() - at.y)
+			S.boardPlaced = { y = at.y, x = at.x }
+		end
+	end
+	-- how many rows the window has to keep room for
+	-- The window keeps the same room for the rows all the time, so it does not jump as enemies come and go: every row in a group,
+	-- two when alone (more only when more are used).
+	local top = truthy(call(UnitExists, "party1")) and BOARD_ROWS or 2
+	for _, r in pairs(f.slotOf) do if r > top then top = r end end
+	if top ~= (S.boardMax or 0) then S.boardMax = top; S.comboDue = 0 end
+	local seq = onlyKnown(inst and { "Bane of Agony", "Corruption", "Immolate" } or { "Fear", "Bane of Agony", "Corruption", "Immolate" })
+	for r = 1, BOARD_ROWS do
+		local row, info = f.row[r], rows[r]
+		local show = info ~= nil
+		row.bg:SetShown(show); row.edge:SetShown(show); row.face:SetShown(show); row.note:SetShown(show)
+		row.hp:SetShown(show); row.hpUnit = show and info.plate or nil
+		row.notch:SetShown(show)
+		if show then
+			local thr = S.comboThr or 0.25
+			row.notch:ClearAllPoints(); row.notch:SetPoint("TOPLEFT", f, "TOPLEFT", 1 + floor(131 * thr), row.notchY)
+			local owners = { "party1", "party2", "party3", "party4", "pet" }
+			for m, own in ipairs(owners) do
+				local t, tu = row.tags[m], own .. "target"
+				t:SetAlpha(0)
+				if truthy(call(UnitExists, own)) and truthy(call(UnitExists, tu)) then
+					local label = "pet"
+					if own ~= "pet" then local okn, nm = pcall(UnitName, own); label = ((okn and plainStr(nm)) or own):sub(1, 3) end
+					t:SetText(label)
+					local oku, same = pcall(UnitIsUnit, info.plate, tu)
+					local t3 = oku and tri(same)
+					if t3 == true then t:SetAlpha(1)
+					elseif oku and t3 == nil then
+						if not pcall(t.SetAlphaFromBoolean, t, same, 1, 0) then S.boardTagErr = "tags: SetAlphaFromBoolean refused"; t:SetAlpha(0) end
+					end
+				end
+			end
+			pcall(function() row.hp:SetMinMaxValues(0, UnitHealthMax(info.plate)); row.hp:SetValue(UnitHealth(info.plate)) end)
+			local cls = info.class and CLASS_NAME[info.class]
+			if cls then row.face:SetTexture("Interface\\Icons\\ClassIcon_" .. cls) else pcall(SetPortraitTexture, row.face, info.plate) end
+			local nmNow = info.name ~= "Enemy" and cleanName(info.name) or nil
+			local clickable = nmNow ~= nil and nmNow ~= "" and f.btn[r].wfAimName == nmNow
+			f.btn[r].wfClickable = clickable
+			-- his current target: a clear white frame round the picture and a light band across the whole row
+			local y0 = -(r - 1) * BOARD_H
+			row.edge:ClearAllPoints()
+			if info.isTarget then
+				S.boardTargetRowNew = r
+				row.edge:SetPoint("TOPLEFT", row.face, "TOPLEFT", -3, 3); row.edge:SetSize(30, 30); row.edge:SetColorTexture(1, 1, 1, 1)
+				row.bg:SetColorTexture(1, 1, 1, 0.16)
+			else
+				row.edge:SetPoint("TOPLEFT", row.face, "TOPLEFT", -1, 1); row.edge:SetSize(26, 26)
+				if info.onMe then row.edge:SetColorTexture(hex("#ff5a36")) else row.edge:SetColorTexture(0, 0, 0, 0.8) end
+				row.bg:SetColorTexture(0, 0, 0, 0)
+			end
+			row.face:SetAlpha(1)
+			row.note:SetText(info.onMe and "[on you]" or (info.casting and "cast" or ""))
+			local st = UI.comboStates(seq, info.guid, info.plate)
+			-- what is being cast on this enemy right now (or was, a moment ago)
+			local csp, cph = UI.castOn(info.guid)
+			if csp then
+				local tx = spellTexture(SPELL_IDS[csp]) or spellTexture(csp)
+				local pulse = (cph == "landed") or (floor(now() * 3) % 2 == 0)
+				row.castEdge:SetColorTexture(hex(CAST_COLOR[cph])); row.castEdge:SetAlpha(pulse and 1 or 0.45)
+				if tx then row.castIcon:SetTexture(tx); row.castIcon:Show(); row.castBack:Show() else row.castIcon:Hide(); row.castBack:Hide() end
+				row.note:SetText(csp .. (cph == "landed" and " done" or "..."))
+			else
+				row.castEdge:SetAlpha(0); row.castIcon:Hide(); row.castBack:Hide()
+			end
+			for k = 1, 4 do
+				local ic, name = row.icons[k], seq[k]
+				local x = name and st[k]
+				ic.glow:SetAlpha(0)
+				if name and csp and name == csp then ic.glow:SetColorTexture(hex(CAST_COLOR[cph])); ic.glow:SetAlpha((cph == "landed" or floor(now() * 3) % 2 == 0) and 1 or 0.45) end
+				ic.tex:SetShown(name ~= nil)
+				if name then
+					ic.tex:SetTexture(spellTexture(SPELL_IDS[name]) or "Interface\\Icons\\INV_Misc_QuestionMark")
+					local up, cd = x.state == "up", x.state == "cd"
+					ic.tex:SetAlpha((up or cd) and 0.4 or 1); if ic.tex.SetDesaturated then ic.tex:SetDesaturated(up or cd) end
+					ic.tick:SetShown(up or cd)
+					ic.fs:SetText((up or cd) and (((up and x.est) and "~" or "") .. tostring(floor(x.left + 0.5))) or "")
+					ic.fs:SetTextColor(hex(cd and "#ff5a36" or "#5fd35f"))
+				else ic.tick:Hide(); ic.fs:SetText("") end
+			end
+		else
+			for k = 1, 4 do local ic = row.icons[k]; ic.tex:Hide(); ic.tick:Hide(); ic.fs:SetText(""); ic.glow:SetAlpha(0) end
+			row.castEdge:SetAlpha(0); row.castIcon:Hide(); row.castBack:Hide()
+			for m = 1, 5 do row.tags[m]:SetAlpha(0) end
+		end
+	end
+	S.boardTargetRow, S.boardTargetRowNew = S.boardTargetRowNew, nil
+	if S.boardClickRow and now() - (S.boardClickAt or 0) > 0.2 then          -- what the last click led to, once the target has settled
+		local landed = S.boardTargetRow
+		S.boardHits = (S.boardHits or 0) + ((landed == S.boardClickRow) and 1 or 0)
+		S.boardLast = S.boardLast .. (", clicked row %d, white frame was on row %s, landed on row %s"):format(S.boardClickRow, tostring(S.boardWasRow or "none"), tostring(landed or "none (not on a row)"))
+		S.boardClickRow = nil
+		S.boardSendAt = 0
+	end
+	local aims = {}
+	for r = 1, BOARD_ROWS do if rows[r] then aims[#aims + 1] = ("row%d:%s"):format(r, (f.btn[r].wfAim == "next enemy") and "next" or "name") end end
+	S.boardDiag = ("rows %d, in combat %s, clicks %d, landed on the clicked row %d times, last click: %s | %s%s"):format(n, inCombat and "yes" or "no", S.boardClicks or 0, S.boardHits or 0, S.boardLast or "none",
+		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
+	do
+		local D = S.hitDiag
+		S.boardDiag = S.boardDiag .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
+			D.api == nil and "untested" or (D.api and "yes" or "NO"), D.bound, D.intactRows, D.rowsNow, D.lost, D.resets, D.rebound, D.resetRefused, D.refused, D.hooks, D.hoverYes, D.hoverNo, D.err and (", " .. D.err) or "")
+	end
+	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
+	if n > 0 and now() - (S.boardSendAt or -100) > 20 and (S.boardSent or 0) < 150 then
+		S.boardSendAt = now(); S.boardSent = (S.boardSent or 0) + 1
+		pcall(function() WoWFeedCoach.event("board_diag", { text = S.boardDiag:sub(1, 600), err = S.boardErr }) end)
+	end
+end
+function UI.assistTick()
+	local f = S.assist or UI.assistBuild()
+	if not f then return end
+	for _, b in ipairs(f.btn) do
+		if b:IsShown() then
+			pcall(SetPortraitTexture, b.tex, b.unit)
+			local who = (b.owner == "pet") and "demon" or ((b.owner == "target") and "its target" or nil)
+			if not who then local okn, nm = pcall(UnitName, b.owner); who = (okn and plainStr(nm)) or b.owner end
+			b.lab:SetText(tostring(who):sub(1, 8))
+		end
+	end
+	if truthy(call(InCombatLockdown)) then return end
+	local P = S.panels["sys-combo"]
+	local pf = P and P.frame
+	if pf and pf:IsShown() and pf:GetLeft() and pf:GetTop() then
+		local sc = (pf:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+		f:ClearAllPoints(); f:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", pf:GetLeft() * sc - 8, pf:GetTop() * sc)
+	end
+end
+-- redraw when the target changes at once, and a few times a second while anything is engaged (the driver calls comboTick)
+local comboEv = CreateFrame("Frame")
+for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
+	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
+comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
+	if e == "PLAYER_REGEN_ENABLED" then pcall(UI.radarRange) end
+	if (e == "NAME_PLATE_UNIT_ADDED" or e == "NAME_PLATE_UNIT_REMOVED") and S.board then pcall(UI.boardTick) end
+	if e == "PLAYER_TARGET_CHANGED" and S.hitHover and not (S.rowTry and now() - S.rowTry.at < 0.6) then
+		S.boardClicks = (S.boardClicks or 0) + 1
+		S.boardClickRow, S.boardClickAt, S.boardWasRow = S.hitHover, now(), S.boardTargetRow
+		S.boardLast = ("native hit-test: pointer on row %d when the target changed, mouseover unit %s"):format(S.hitHover, truthy(call(UnitExists, "mouseover")) and "yes" or "no")
+		S.boardSendAt = 0
+	end
+	if e == "NAME_PLATE_UNIT_REMOVED" and type(unit) == "string" then
+		pcall(function() local k = UI.unitKey(unit); if type(k) ~= "string" then S.myDots[k] = nil end end)     -- the frame will be reused for another enemy
+	end
+	if unit == "player" and (e == "UNIT_SPELLCAST_CHANNEL_STOP" or e == "UNIT_SPELLCAST_FAILED" or e == "UNIT_SPELLCAST_INTERRUPTED") then S.myCasting = nil; S.myChannel = nil end
+	if e == "PLAYER_REGEN_DISABLED" then
+		S.combatAt = now(); S.fightCasts = 0
+		if not S.groupCombatAt then S.lastCastAt = nil; S.fightIdle = 0; S.fightGap, S.fightGapAt = nil, nil end         -- the party started earlier: keep counting from then
+	end
+	if e == "PLAYER_REGEN_ENABLED" and S.combatAt then                      -- the fight's own numbers, for the line after it
+		S.lastFight = { casts = S.fightCasts or 0, secs = max(1, now() - S.combatAt), idle = (S.fightIdle or 0) + (S.idleNow or 0), at = now(), gap = S.fightGap, gapAt = S.fightGapAt }
+	end
+	if unit == "player" and e == "UNIT_SPELLCAST_SUCCEEDED" and truthy(call(UnitAffectingCombat, "player")) then S.fightCasts = (S.fightCasts or 0) + 1 end
+	if unit == "player" and (e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" or e == "UNIT_SPELLCAST_SUCCEEDED" or e == "UNIT_SPELLCAST_CHANNEL_UPDATE") then
+		S.lastCastAt = now()
+	end
+	if unit == "player" and (e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" or e == "UNIT_SPELLCAST_STOP" or e == "UNIT_SPELLCAST_SUCCEEDED") then
+		pcall(function()
+			local nm
+			if spellID and not (issecretvalue and issecretvalue(spellID)) then
+				local info = (C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(spellID)) or (GetSpellInfo and GetSpellInfo(spellID))
+				nm = type(info) == "table" and info.name or info
+			end
+			nm = plainStr(nm)
+			if e == "UNIT_SPELLCAST_CHANNEL_START" then S.myChannel = true end
+			if e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_CHANNEL_START" then
+				-- remember who the cast is going to: he may switch target before it lands, and it still lands on this one
+				S.myCasting = nm
+				S.myCastName, S.myCastAt = nm, now()
+				S.myCastKey = truthy(call(UnitExists, "target")) and (UI.unitKey("target")) or nil
+			elseif e == "UNIT_SPELLCAST_STOP" then S.myCasting = nil
+			elseif nm then
+				if not S.myChannel then S.myCasting = nil end        -- a channel keeps "casting" until it stops
+				local key
+				if S.myCastName == nm and S.myCastKey and now() - (S.myCastAt or 0) < 12 then key = S.myCastKey      -- a cast with a cast time: where it was aimed when it started
+				elseif truthy(call(UnitExists, "target")) then key = (UI.unitKey("target")) end                       -- an instant: the target right now
+				S.myCastName, S.myCastKey = nil, nil
+				UI.comboCast(nm, key)
+			end
+		end)
+	end
+	S.comboDue = min(S.comboDue or 0, now() + 0.1) end)       -- anything changed: redraw within a tenth of a second (many events collapse into one redraw)
+-- Is anyone in his party (or his demon) fighting, near enough to matter? Party members out of range (UnitInRange) do not count.
+function UI.groupInCombat()
+	for _, u in ipairs({ "pet", "party1", "party2", "party3", "party4", "partypet1", "partypet2", "partypet3", "partypet4" }) do
+		if truthy(call(UnitExists, u)) and truthy(call(UnitAffectingCombat, u)) then
+			local near = true
+			if u:sub(1, 5) == "party" then
+				local ok, r = pcall(UnitInRange, u)
+				if ok and r ~= nil and not (issecretvalue and issecretvalue(r)) then near = r and true or false end
+			end
+			if near then return true end
+		end
+	end
+	return false
+end
+function UI.comboTick()
+	if DB.hideCombo then return end
+	local t = now()
+	do                                                         -- in or out of a dungeon: told to the mentor, who writes the run's report
+		local inst, zone = false, nil
+		pcall(function() local a, kind = IsInInstance(); inst = (a == true or a == 1) and (kind == "party" or kind == "raid"); zone = GetRealZoneText and plainStr(GetRealZoneText()) end)
+		if S.inInst == nil then S.inInst = inst
+		elseif inst ~= S.inInst then
+			S.inInst = inst
+			pcall(function() WoWFeedCoach.event(inst and "instance_entered" or "instance_left", { zone = inst and zone or S.instZone }) end)
+		end
+		if inst then S.instZone = zone end
+	end
+	do                                                         -- when the party's fight started (the first pull, by anyone)
+		local any = truthy(call(UnitAffectingCombat, "player")) or UI.groupInCombat()
+		if any and not S.groupCombatAt then
+			S.groupCombatAt = t
+			if not truthy(call(UnitAffectingCombat, "player")) then S.lastCastAt = nil; S.fightIdle = 0 end
+			S.comboDue = 0
+		elseif not any then S.groupCombatAt = nil end
+	end
+	if S.comboDue and t < S.comboDue then return end
+	S.comboDue = t + ((truthy(call(UnitAffectingCombat, "player")) or S.groupCombatAt or truthy(call(UnitExists, "target"))) and 0.25 or 2.0)
+	pcall(UI.refreshBuiltin)
+	pcall(UI.assistTick)
+	do local okb, eb = pcall(UI.boardTick); if not okb then S.boardErr = tostring(eb):sub(1, 140) end end
+	if truthy(call(UnitAffectingCombat, "player")) and truthy(call(UnitExists, "party1")) and t - (S.comboDiagAt or 0) > 4 then
+		S.comboDiagAt = t
+		local okd, line = pcall(UI.comboDiag)
+		if okd and line and (not S.comboDiagLine or line:match("plates=(%d+)") ~= "0") then
+			S.comboDiagLine = line
+			pcall(function() WoWFeed_API.push("combo_diag", { line, "enemy board: " .. tostring(S.boardErr or S.boardDiag or "not built") .. (S.assistErr and (" | assist: " .. S.assistErr) or ""), ("health reactions: curves %d, applied %d, failed %d%s"):format(S.hpDiag.made, S.hpDiag.applied, S.hpDiag.failed, S.hpDiag.err and (" (" .. S.hpDiag.err .. ")") or "") }, 30) end)
+		end
+	end
+end
 
 ---------------------------------------------------------------- applying a document
 local function applyDoc(doc)
@@ -1861,6 +4711,7 @@ local function applyDoc(doc)
 	end
 	S.rules = type(doc.rules) == "table" and doc.rules or {}
 	S.watch = type(doc.watch) == "table" and doc.watch or {}
+	S.combos = type(doc.combos) == "table" and doc.combos or {}
 	S.watchSpells = type(doc.watch_spells) == "table" and doc.watch_spells or {}
 	S.verdicts = type(doc.verdicts) == "table" and doc.verdicts or {}
 	do      -- unit marks: only touch the nameplates when the list actually changed
@@ -2049,6 +4900,10 @@ local function stateLines()
 			(oka and tostring(a) == "1") and "on" or "off", type(np) == "table" and #np or -1)
 	end
 	if S.targetDiag then L[#L + 1] = "target any, last click: " .. S.targetDiag end
+	if S.comboDiagLine then L[#L + 1] = "combo, last group fight: " .. S.comboDiagLine end
+	L[#L + 1] = ("health reactions: curves %d, applied %d, failed %d%s"):format(S.hpDiag.made, S.hpDiag.applied, S.hpDiag.failed, S.hpDiag.err and (" (" .. S.hpDiag.err .. ")") or "")
+	if S.assistErr then L[#L + 1] = "assist strip: " .. S.assistErr end
+	if S.boardErr or S.boardDiag then L[#L + 1] = "enemy board: " .. tostring(S.boardErr or S.boardDiag) end
 	for _, spec in ipairs(BUILTINS) do
 		local bp = S.panels[spec.id]
 		L[#L + 1] = strfmt("builtin %s panel: %s", spec.key == "me" and "character" or spec.key, (bp and bp.data and not bp.removed) and ("on, shown=" .. tostring(bp.shown and true or false)) or "off")
@@ -2102,6 +4957,58 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "unlock" then DB.locked = false; say("unlocked: drag a panel by its title, or hold Shift and drag anywhere on it")
 	elseif cmd == "me" then DB.hideMe = not DB.hideMe; pcall(refreshBuiltin); say(DB.hideMe and "character panel hidden" or "character panel shown")
 	elseif cmd == "inbox" then DB.hideInbox = not DB.hideInbox; pcall(refreshBuiltin); say(DB.hideInbox and "coach inbox hidden" or "coach inbox shown")
+	elseif cmd == "icons" then local m = arg:lower(); DB.noIcons = (m == "off") and true or nil; iconCache, iconCacheN = {}, 0; for _, P in pairs(S.panels) do if P.data then P.dirty = true end end; say("spell icons in text " .. (DB.noIcons and "off" or "on"))
+	elseif cmd == "combo" and arg:lower() == "diag" then
+		-- what the game lets the addon see about each enemy nameplate right now (yes / no / hidden)
+		local function w(v) local r = tri(v); return (r == nil) and "hidden" or (r and "yes" or "no") end
+		local n, shown = 0, 0
+		for i = 1, 40 do
+			local u = "nameplate" .. i
+			if truthy(call(UnitExists, u)) then
+				n = n + 1
+				if shown < 6 then
+					shown = shown + 1
+					local okn, nm = pcall(UnitName, u)
+					say(("%s name=%s attackable=%s friend=%s combat=%s hasTarget=%s onMe=%s id=%s"):format(u, (okn and plainStr(nm)) or "hidden", w(call(UnitCanAttack, "player", u)), w(call(UnitIsFriend, "player", u)),
+						w(call(UnitAffectingCombat, u)), w(call(UnitExists, u .. "target")), w(call(UnitIsUnit, u .. "target", "player")), plainStr((call(UnitGUID, u))) and "readable" or "hidden"))
+				end
+			end
+		end
+		say(("nameplates: %d, listed by the combo window: %d, party: %s"):format(n, #UI.comboThreats(), w(call(UnitExists, "party1"))))
+	elseif cmd == "combo" then local m = arg:lower(); DB.hideCombo = (m == "off") and true or nil; pcall(UI.refreshBuiltin); say("combo window " .. (DB.hideCombo and "off" or "on"))
+	elseif cmd == "mouse" then UI.mouseTest(arg:lower() ~= "off")
+	elseif cmd == "pinned" then DB.glPinned = (arg:lower() == "on") and true or nil; pcall(UI.guidelimeInline); say("Guidelime pinned block " .. (DB.glPinned and "left as you set it in Guidelime" or "off: every step is in the one list, in order") .. ". Type /reload")
+	elseif cmd == "range" then
+		DB.noRadarRange = (arg:lower() == "off") and true or nil
+		local fx = UI.radarRange()
+		local d = S.radarDiag or {}
+		say(DB.noRadarRange and "nameplate settings left alone" or ("enemy nameplates: always shown, " .. tostring(d.dist or "?") .. " yards (the game's cap is 60)" .. ((fx and #fx > 0) and (", just fixed: " .. table.concat(fx, ", ")) or ", nothing needed fixing")))
+	elseif cmd == "hp" then
+		local d = S.hpDiag
+		say(("health reactions: curves made %d, applied %d times, failed %d%s"):format(d.made, d.applied, d.failed, d.err and (", last problem: " .. d.err) or ", no problems"))
+	elseif cmd == "rows" then UI.rowsMode(arg)
+	elseif cmd == "gear" then UI.gearView(arg)
+	elseif cmd == "dungeonaddons" then
+		local ok = UI.dungeonAddons(true)
+		say(ok and "Forever Dungeon Routes: position in dungeons and the fading route line are on." or "Forever Dungeon Routes is not loaded (restart the game once after installing it).")
+	elseif cmd == "idle" then
+		local a = arg:lower()
+		if a == "sound off" then DB.noIdleSound = true elseif a == "sound on" then DB.noIdleSound = nil
+		elseif a == "off" then DB.noIdle = true elseif a == "on" then DB.noIdle = nil
+		elseif tonumber(a) then DB.idleAt = max(1.5, min(10, tonumber(a))) end
+		say(("idle warning %s, after %s seconds without a cast (%s while moving), sound %s"):format(DB.noIdle and "off" or "on", tostring(DB.idleAt or IDLE_AT), tostring(IDLE_AT_MOVING), DB.noIdleSound and "off" or "on"))
+	elseif cmd == "rescue" then
+		say(("rescued %d stack(s): their windows are expanded and brought back (/wfui reset puts positions back to the defaults)"):format(UI.rescueStacks()))
+	elseif cmd == "restore" then
+		local ok, why = UI.restorePanel(arg:lower())
+		say(ok and ("the " .. arg:lower() .. " window is back in the middle of the screen, expanded") or ("could not restore: " .. tostring(why) .. " (windows: " .. (function() local t = {} for id in pairs(S.panels) do t[#t + 1] = id end table.sort(t) return table.concat(t, ", ") end)() .. ")"))
+	elseif cmd == "hit" then
+		DB.noHit = (arg:lower() == "off") and true or nil
+		local D = S.hitDiag
+		say(("nameplate click redirect %s: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets %d (put back %d), refused %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(DB.noHit and "off" or "on", D.api == nil and "untested" or (D.api and "yes" or "NO"),
+			D.bound, D.intactRows, D.rowsNow, D.lost, D.resets, D.rebound, D.refused, D.hooks, D.hoverYes, D.hoverNo, D.err and (" (" .. D.err .. ")") or ""))
+	elseif cmd == "unstack" then say(UI.unstackAll() .. " stacked window group(s) separated")
+	elseif cmd == "mentortab" then local m = arg:lower(); if m == "off" then DB.mentorTab = false elseif m == "on" then DB.mentorTab = nil end; local f = UI.mentorFrame(); say("Mentor chat tab " .. (DB.mentorTab == false and "off (messages go to the main chat window)" or (f ~= DEFAULT_CHAT_FRAME and "on (messages go to the Mentor tab)" or "on, but the tab could not be made: " .. tostring(S.mentorWhy or "try again in a moment"))))
 	elseif cmd == "voice" then local m = arg:lower(); if m == "on" or m == "off" then DB.voiceMode = m elseif m == "auto" then DB.voiceMode = nil end; say("spoken advice: " .. (DB.voiceMode or (S.voice and "on (the mentor turned it on)" or "off")) .. " (/wfui voice on|off|auto)")
 	elseif cmd == "edit" then manualEdit = not manualEdit; say(manualEdit and "edit mode on: drag any panel, /wfui edit again to finish" or "edit mode off")
 	elseif cmd == "alpha" then DB.alpha = max(0.1, min(1, tonumber(arg) or 1)); say("alpha " .. DB.alpha)
@@ -2109,7 +5016,7 @@ SlashCmdList.WFUI = function(msg)
 	elseif cmd == "reset" then DB.user = {}; for _, P in pairs(S.panels) do if P.data then P.dirty = true; placePanel(P) end end; say("positions, collapsed panels and ticks reset")
 	elseif cmd == "demo" then S.boot = true; pcall(applyDoc, DEMO); say("demo shown; the mentor replaces it on the next update")
 	elseif cmd == "dump" then for _, l in ipairs(stateLines()) do print(l) end
-	else say("/wfui show|hide|toggle|lock|unlock|edit|me|inbox|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
+	else say("/wfui show|hide|toggle|lock|unlock|edit|unstack|combo on|off|mouse|icons on|off|me|inbox|mentortab on|off|voice on|off|auto|alpha <0.1-1>|scale <0.5-2>|reset|demo|dump. Drag by the title, or hold Shift and drag anywhere on a panel; Blizzard Edit Mode also unlocks them.") end
 	S.dirtyState = true
 end
 
@@ -2117,8 +5024,30 @@ end
 local clock = 0
 local ticker = CreateFrame("Frame")
 ticker:RegisterEvent("PLAYER_LOGIN")
+-- Guidelime shows optional steps in a separate pinned block unless told otherwise. He wants one list in order, so the option
+-- "show ongoing steps: like any other step" is set for him (his own choice comes back with /wfui pinned on).
+function UI.guidelimeInline()
+	if DB.glPinned then return false end
+	local ok = pcall(function()
+		if type(GuidelimeDataChar) == "table" and GuidelimeDataChar.pinOngoingSteps ~= "DISABLED" then GuidelimeDataChar.pinOngoingSteps = "DISABLED" end
+	end)
+	return ok
+end
+-- Forever Dungeon Routes: his position in dungeons is switched on (gear menu, "My position in dungeons"), and the route line fades up to the
+-- last boss ticked so the way still to go stands out. Once; his own choice afterwards is left alone (/wfui dungeonaddons to apply again).
+function UI.dungeonAddons(force)
+	if DB.dungeonCfgVer == 1 and not force then return false end
+	local db = rawget(_G, "ForeverDungeonRoutesDB")
+	if type(db) ~= "table" then return false end
+	db.locate, db.locateOptIn, db.fadeWalked = true, true, true
+	DB.dungeonCfgVer = 1
+	return true
+end
 ticker:SetScript("OnEvent", function()
 	bindDB()
+	pcall(UI.guidelimeInline)
+	C_Timer.After(5, function() pcall(UI.dungeonAddons) end)
+	C_Timer.After(4, function() pcall(UI.radarRange) end)
 	C_Timer.After(2.5, function()
 		local ok, err = pcall(bootInbound)
 		if not ok then lerr("boot: " .. tostring(err)) end
@@ -2131,7 +5060,7 @@ ticker:SetScript("OnEvent", function()
 						pcall(function()
 							if d.kind == "progress" then d.update()
 							elseif d.kind == "text" then
-								local txt = expand(d.src)
+								local txt = UI.addIcons(expand(d.src))
 								if txt ~= d.last then d.last = txt; d.fs:SetText(txt); local h = d.fs:GetStringHeight(); if h and abs(h - d.h) > 1 then P.dirty = true end end
 							elseif d.kind == "timer" then d.fs:SetText(d.text()) end
 						end)
@@ -2141,6 +5070,7 @@ ticker:SetScript("OnEvent", function()
 			end
 			clock = clock + 1
 			if clock % 3 == 0 then pcall(refreshBuiltin) end
+			if clock % 2 == 0 then pcall(UI.stackWatch) end
 			if (S.dirtyState or clock % 10 == 0) and API.push then
 				S.dirtyState = false
 				pcall(API.push, "ui_state", stateLines(), 30)

@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from .. import config as cfgmod
-from . import autosquares, agentmem, events as eventsmod, gamedb as gamedbmod, tugapi, uidoc
+from . import autosquares, agentmem, events as eventsmod, gamedb as gamedbmod, tugapi, uidoc, wowhead as whmod
 
 # Filled in by serve(); module level so the request handler can reach them.
 READ = WRITE = UI = ""
@@ -18,7 +18,7 @@ ui_lock = threading.Lock()
 doc = uidoc.Doc()
 game = {"t": 0.0}      # last report from the bridge: what the addon applied and what the player did
 auto = None            # autosquares.AutoSquares: keeps the squares panel's Quests rows in step with his quest log and zone
-tug = mem = store = gdb = None
+tug = mem = store = gdb = wh = None
 UI_FILE = ""
 CFG = {}
 
@@ -263,6 +263,9 @@ class Handler(BaseHTTPRequestHandler):
             if route.startswith("db/"):
                 code, obj = gdb.handle("GET", route, self._query(), None)
                 return self._json(code, obj)
+            if route.startswith("wh/"):
+                code, obj = wh.handle("GET", route, self._query())
+                return self._json(code, obj)
             if route == "autosquares":
                 return self._json(200, dict({"ok": True, "map": auto.map if auto else None, "quests": auto.quests()[1] if auto else []},
                                             last=auto.last if auto else None))
@@ -400,7 +403,7 @@ def schema():
 
 def configure(cfg, data_path=None):
     """Load secrets and persistent state. Returns nothing; call serve() or use make_server() afterwards."""
-    global READ, WRITE, UI, doc, tug, mem, store, gdb, UI_FILE, CFG, auto
+    global READ, WRITE, UI, doc, tug, mem, store, gdb, wh, UI_FILE, CFG, auto
     CFG = dict(cfg)
     READ, WRITE, UI = cfg["read_token"], cfg["write_secret"], cfg["ui_secret"]
     d = data_path or cfgmod.data_dir()
@@ -419,6 +422,7 @@ def configure(cfg, data_path=None):
     mem = agentmem.AgentMemory(os.path.join(d, "agent_memory.json"))
     store = eventsmod.EventStore(os.path.join(d, "events.json"))
     gdb = gamedbmod.GameDB(d, _guide_text)
+    wh = whmod.Wowhead(d)
     auto = autosquares.AutoSquares(gdb, ui_lock, lambda: doc, save_doc, uidoc.apply_ops, normalize=uidoc.normalize_component,
                                    state_path=os.path.join(d, "autosquares.json"))
     try:                                   # events that arrived just before a restart: replay them (their own times decide)

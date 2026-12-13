@@ -43,6 +43,18 @@ class AgentCliTests(unittest.TestCase):
         doc = json.loads(self.wowui("doc").stdout)
         self.assertEqual(doc["builtin"], {"me": False})
 
+    def test_tug_new_queues_a_guide_and_chains_it(self):
+        r = self.wowui("tug", "new", "Zone/Fresh Guide", "--like", "Zone/Demo Guide", "--after", "Zone/Demo Guide", "--text", "Accept: [QA5]\\nTurnIn: [QT5]", "--note", "cli test")
+        res = json.loads(r.stdout)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["queued"][0]["guide"], "Zone/Fresh Guide")
+        shown = self.wowui("tug", "show", "Zone/Fresh Guide").stdout
+        self.assertIn("[NFresh Guide]", shown)
+        self.assertIn("Accept: [QA5]", shown)
+        self.assertIn("TurnIn: [QT5]", shown, "\\n in --text makes separate steps")
+        self.wowui("tug", "new", "Zone/Fresh Guide", "--like", "Zone/Demo Guide", "--text", "Accept: [QA1]", ok=False)       # a name that exists is refused
+        self.wowui("tug", "new", "../Evil", "--like", "Zone/Demo Guide", "--text", "Accept: [QA1]", ok=False)
+
     def test_tug_move_reorders_atomically_and_deaths_and_route_default_work(self):
         text = "Guidelime.registerGuide(\n[[\n[GA Alliance]\n[NMove Guide]\nOne [QA1]\nTwo [QA2]\nThree [QA3]\nFour [QA4]\nFive [QA5]\n]], \"P\")"
         jhttp(self.s.ui + "/tug/file", {"name": "Zone/Move Guide", "text": text})

@@ -27,7 +27,8 @@ PRIORITIES = ("high", "med", "low")
 COMBAT = ("show", "dim", "hide")
 FONTS = ("default", "friz", "arial", "morpheus", "skurri")
 SOUNDS = ("none", "ping", "warning", "quest", "levelup", "ready")
-ACTIONS = ("flash", "sound", "chat", "track_quest", "unfocus_quest", "guidelime", "speak", "tomtom_poi", "abandon_quest")
+ACTIONS = ("flash", "sound", "chat", "track_quest", "unfocus_quest", "guidelime", "speak", "tomtom_poi", "abandon_quest", "ah_list", "ui")
+UI_CMDS = ("restore", "rescue", "unstack")
 GUIDELIME_CMDS = ("skip", "complete", "toggle_window", "arrow_tomtom", "arrow_builtin", "arrow_show", "arrow_hide", "open_guide", "skip_to", "refresh", "unskip", "skip_step", "complete_step")
 MARK_ICONS = ("star", "circle", "diamond", "triangle", "moon", "square", "cross", "skull", "quest", "turnin", "talk")
 MAX_MARKS = 30
@@ -38,7 +39,7 @@ COLOR_NAMES = {
 }
 HEX = re.compile(r"^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 ID = re.compile(r"^[A-Za-z0-9_.:-]{1,40}$")
-COMPONENT_TYPES = ("heading", "text", "checklist", "progress", "kv", "callout", "timer", "icon", "divider", "spacer", "row")
+COMPONENT_TYPES = ("heading", "text", "checklist", "progress", "kv", "callout", "timer", "icon", "divider", "spacer", "row", "pager")
 
 
 class OpError(ValueError):
@@ -88,6 +89,12 @@ def _int(lo, hi):
     return f
 
 
+def _names(v):
+    if not isinstance(v, list) or not 1 <= len(v) <= 40 or not all(isinstance(x, str) and 0 < len(x) <= 60 and not re.search(r"[\\|\n\r;\"]", x) for x in v):
+        raise ValueError("a list of 1 to 40 item names (plain text, up to 60 characters each)")
+    return v
+
+
 def _bool(v):
     if not isinstance(v, bool):
         raise ValueError("must be true or false")
@@ -134,13 +141,16 @@ def _ctxlist(v):
     return list(dict.fromkeys(v))
 
 
+WINDOWS = ("auction", "merchant", "trainer", "bank", "mail")      # visibility.window: the panel shows only while that game window is open
+
+
 def _visibility(v):
     if not isinstance(v, dict):
         raise ValueError("must be an object")
     spec = {
         "combat": _enum(COMBAT), "dim": _num(0, 1), "mouseover": _bool, "idleFade": _num(0, 3600), "idleAlpha": _num(0, 1),
         "hideWhenMounted": _bool, "hideInInstance": _bool, "minLevel": _int(1, 80), "maxLevel": _int(1, 80),
-        "ctx": _ctxlist,
+        "ctx": _ctxlist, "window": _enum(WINDOWS),
     }
     out = {}
     for k, val in v.items():
@@ -177,6 +187,7 @@ COMPONENT_FIELDS = {
     "kv": {"keyColor": _color},
     "checklist": {"title": _str, "numbered": _bool},
     "row": {"gap": _num(0, 24)},
+    "pager": {"title": _str},        # pages: [{title, text}] the player flips through with < and > (newest first); the page is kept in the game
 }
 AUTO_TYPES = {
     "quest_done": {"quest": (_int(1, 10_000_000), True)},
@@ -257,9 +268,20 @@ def normalize_component(c, errs, path, depth=0):
         return None
     spec = dict(COMPONENT_COMMON)
     spec.update(COMPONENT_FIELDS[t])
-    out = _apply_fields(spec, c, errs, path, allow_extra=("type", "items", "rows", "children"))
+    out = _apply_fields(spec, c, errs, path, allow_extra=("type", "items", "rows", "children", "pages"))
     out["type"] = t
-    if t == "checklist":
+    if t == "pager":
+        pages = c.get("pages")
+        if not isinstance(pages, list) or not pages:
+            errs.append("%s.pages: pager needs a non-empty list of {title, text}" % path)
+        else:
+            out["pages"] = []
+            for i, pg in enumerate(pages[:80]):
+                if not isinstance(pg, dict) or not isinstance(pg.get("text"), str):
+                    errs.append("%s.pages[%d]: must be {title, text}" % (path, i))
+                    continue
+                out["pages"].append({"title": str(pg.get("title", ""))[:80], "text": pg["text"][:700]})
+    elif t == "checklist":
         items = c.get("items")
         if not isinstance(items, list) or not items:
             errs.append("%s.items: checklist needs a non-empty list of items" % path)
@@ -470,11 +492,12 @@ class Doc:
         self.watch_spells = [int(i) for i in d.get("watch_spells", []) if isinstance(i, int)][:MAX_WATCH]
         self.verdicts = {str(k): str(v)[:160] for k, v in dict(d.get("verdicts", {})).items()}
         self.marks = [m for m in d.get("marks", []) if isinstance(m, dict)][:MAX_MARKS]
+        self.combos = {str(k): v for k, v in dict(d.get("combos", {})).items() if isinstance(v, dict)}
         self.updated = d.get("updated", time.time())
 
     def to_dict(self):
         return {"v": VERSION, "rev": self.rev, "updated": self.updated, "theme": self.theme, "panels": self.panels,
-                "waypoints": self.waypoints, "toasts": self.toasts, "actions": self.actions, "builtin": self.builtin, "rules": self.rules, "inbox": self.inbox, "watch": self.watch, "guide_live": self.guide_live, "watch_spells": self.watch_spells, "verdicts": self.verdicts, "marks": self.marks}
+                "waypoints": self.waypoints, "toasts": self.toasts, "actions": self.actions, "builtin": self.builtin, "rules": self.rules, "inbox": self.inbox, "watch": self.watch, "guide_live": self.guide_live, "watch_spells": self.watch_spells, "verdicts": self.verdicts, "marks": self.marks, "combos": self.combos}
 
     def wire(self):
         d = self.to_dict()
@@ -651,8 +674,8 @@ class Doc:
             self.toasts = (self.toasts + [t])[-MAX_HISTORY:]
 
     def _op_action(self, b, errs, warns):
-        spec = {"name": _enum(ACTIONS), "text": _str, "sound": _enum(SOUNDS), "quest": _int(1, 10_000_000), "cmd": _enum(GUIDELIME_CMDS), "guide": _str,
-                "step": _int(1, 5000), "on": _bool}
+        spec = {"name": _enum(ACTIONS), "text": _str, "sound": _enum(SOUNDS), "quest": _int(1, 10_000_000), "cmd": _enum(GUIDELIME_CMDS + UI_CMDS), "guide": _str, "panel": _str,
+                "step": _int(1, 5000), "on": _bool, "items": _names}
         a = _apply_fields(spec, b, errs, "action")
         if "name" not in a:
             errs.append("action.name: required (one of %s)" % ", ".join(ACTIONS))
@@ -660,8 +683,14 @@ class Doc:
             errs.append("action.text: required for chat")
         elif a["name"] in ("track_quest", "abandon_quest") and "quest" not in a:
             errs.append("action.quest: required for %s" % a["name"])
+        elif a["name"] == "ah_list" and ("text" not in a or "items" not in a):
+            errs.append("action.text (the list name) and action.items (item names) are required for ah_list")
         elif a["name"] == "speak" and "text" not in a:
             errs.append("action.text: required for speak")
+        elif a["name"] == "ui" and a.get("cmd") not in UI_CMDS:
+            errs.append("action.cmd: required for ui (one of %s)" % ", ".join(UI_CMDS))
+        elif a["name"] == "ui" and a.get("cmd") == "restore" and not re.match(r"^[A-Za-z0-9_-]{1,40}$", str(a.get("panel", ""))):
+            errs.append("action.panel: the window id to restore (as `wowui state` lists it), required for ui restore")
         elif a["name"] == "guidelime" and "cmd" not in a:
             errs.append("action.cmd: required for guidelime (one of %s)" % ", ".join(GUIDELIME_CMDS))
         elif a["name"] == "tomtom_poi" and "on" not in a:
@@ -842,6 +871,45 @@ class Doc:
             c.setdefault("toast", False)
             self.inbox = (self.inbox + [c])[-MAX_HISTORY:]
 
+    def _op_combos(self, b, errs, warns):
+        """Replace the combo rows the game's combo window uses instead of its built-in ones: {rows: {key: {seq: [spell names], note}}}.
+        Keys: one, two, three, elite, pvp:<CLASS>. An empty rows object returns every situation to the built-in row."""
+        rows = b.get("rows")
+        if not isinstance(rows, dict) or len(rows) > 24:
+            errs.append("combos.rows: an object of at most 24 rows, key -> {seq, note}")
+            return
+        out = {}
+        for k, v in rows.items():
+            if not re.match(r"^(one|two|three|elite|pvp:[A-Z]{4,12})$", str(k)):
+                errs.append("combos.rows: key %r must be one, two, three, elite or pvp:<CLASS>" % k)
+                continue
+            seq = v.get("seq") if isinstance(v, dict) else None
+            if not isinstance(seq, list) or not 1 <= len(seq) <= 6 or not all(isinstance(x, str) and re.match(r"^[A-Za-z' :]{2,40}$", x) for x in seq):
+                errs.append("combos.rows[%s].seq: 1 to 6 spell names" % k)
+                continue
+            out[str(k)] = {"seq": seq, "note": str(v.get("note", ""))[:160]}
+        ttk = b.get("ttk")
+        if ttk is not None:
+            # how long his kills take, measured: {names: {mob name: seconds}, default: seconds}. The combo window sizes the row to it.
+            names = ttk.get("names") if isinstance(ttk, dict) else None
+            ok = isinstance(names, dict) and len(names) <= 200 and all(isinstance(k, str) and 1 <= len(k) <= 48 and isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= v <= 900 for k, v in names.items())
+            dflt = ttk.get("default") if isinstance(ttk, dict) else None
+            if not ok or not (isinstance(dflt, (int, float)) and not isinstance(dflt, bool) and 1 <= dflt <= 900):
+                errs.append("combos.ttk: {names: {mob name: seconds} (at most 200), default: seconds}")
+            else:
+                out["ttk"] = {"names": {k: round(v, 1) for k, v in names.items()}, "default": round(dflt, 1)}
+        elif isinstance(self.combos.get("ttk"), dict):
+            out["ttk"] = self.combos["ttk"]                   # rows changed, the measured kill times stay
+        if not errs:
+            self.combos = out
+
+    def _op_inbox_clear(self, b, errs, warns):
+        keep = b.get("keep", 0)
+        if not isinstance(keep, int) or isinstance(keep, bool) or keep < 0:
+            errs.append("inbox_clear.keep: a whole number from 0 up (how many of the newest messages to keep)")
+            return
+        self.inbox = self.inbox[-keep:] if keep else []
+
     def _op_waypoint_clear(self, b, errs, warns):
         self.waypoints = []
 
@@ -851,6 +919,13 @@ class Doc:
     def _op_reset(self, b, errs, warns):
         self.panels, self.waypoints, self.theme, self.toasts, self.actions, self.rules, self.inbox = [], [], {}, [], [], [], []
         self.marks = []
+
+
+def _content(d):
+    """The document without its revision counters: two documents with the same content draw the same overlay."""
+    x = d.to_dict()
+    x.pop("rev", None); x.pop("updated", None)
+    return json.dumps(x, sort_keys=True)
 
 
 def apply_ops(doc, payload):
@@ -872,7 +947,8 @@ def apply_ops(doc, payload):
     wire = trial.wire()
     if len(wire) > MAX_WIRE_BYTES:
         raise OpError(["document is %d bytes after encoding; the limit is %d. Remove components or shorten text." % (len(wire), MAX_WIRE_BYTES)])
-    doc.__dict__.update(trial.__dict__)
+    if _content(trial) != _content(doc):                # nothing changed: keep the revision, so the game does not spend a delivery slot on it
+        doc.__dict__.update(trial.__dict__)
     return warns
 
 
@@ -901,7 +977,8 @@ def apply_ops_partial(doc, payload):
     wire = trial.wire()
     if len(wire) > MAX_WIRE_BYTES:
         raise OpError(["document is %d bytes after encoding; the limit is %d." % (len(wire), MAX_WIRE_BYTES)])
-    doc.__dict__.update(trial.__dict__)
+    if _content(trial) != _content(doc):
+        doc.__dict__.update(trial.__dict__)
     return warns, rejected, applied
 
 
@@ -925,6 +1002,8 @@ def catalog():
             "rule": "upsert an addon-side rule: {id, when:{type,...}, then:[{do,...}], cooldown_s, once, enabled}. Evaluated instantly in the game, no polling",
             "rule_remove": {"id": "rule id"}, "rules_clear": "remove every rule",
             "coach": {"text": "message", "chat": "print a chat line (default true)", "toast": "also a banner (default false)", "level": list(LEVELS), "sound": list(SOUNDS)},
+            "combos": {"rows": "{key: {seq: [spell names, up to 6], note}} for keys one, two, three, elite, pvp:<CLASS>; replaces the combo window's built-in row for that situation; {} restores the built-in rows", "ttk": "optional {names: {mob name: seconds per kill}, default: seconds}: his measured kill times, used to size the row (short, normal, long fight)"},
+            "inbox_clear": {"keep": "how many of the newest coach inbox messages to keep (default 0 = clear them all)"},
             "watch": {"items": "[item ids] replace the list", "add": "[item ids]", "remove": "[item ids]", "note": "up to %d; the ITEM_WATCH feed section reports name, quality, level, slot, stats, vendor and AH price, and how many the player owns" % MAX_WATCH},
             "builtin": {"me": "true|false: show or hide the built-in character panel (professions, skills, gear, talents), on by default"},
             "action": {"name": list(ACTIONS), "text": "for chat", "sound": "for sound", "quest": "questID for track_quest and abandon_quest (abandon_quest drops that quest from his log, out of combat only: only for quests he asked to drop)"},
@@ -1083,7 +1162,7 @@ With partial the valid ops are applied and the bad ones come back as `rejected:[
 
 ### Model: one document, changed by ops
 Ops: panel (upsert), child (upsert a component by id), check (tick an item), remove, theme, toast, waypoint, waypoint_clear,
-action (flash | sound | chat | track_quest | unfocus_quest | abandon_quest (quest; only when he asked) | guidelime with cmd = skip, complete, toggle_window, arrow_tomtom, arrow_builtin, arrow_show, arrow_hide, open_guide or skip_to{{step}}; tomtom_poi{{on}}), mark (an icon over a unit), builtin (me on/off), watch (item ids to report in ITEM_WATCH), rule, rule_remove, rules_clear, coach, coach_answer, set (replace all), clear, reset.
+action (flash | sound | chat | track_quest | unfocus_quest | abandon_quest (quest; only when he asked) | guidelime with cmd = skip, complete, toggle_window, arrow_tomtom, arrow_builtin, arrow_show, arrow_hide, open_guide or skip_to{{step}}; tomtom_poi{{on}}), mark (an icon over a unit), builtin (me on/off), watch (item ids to report in ITEM_WATCH), rule, rule_remove, rules_clear, coach, coach_answer, inbox_clear, combos, set (replace all), clear, reset.
 Panel: id, title, subtitle, anchor (TOPLEFT..CENTER), x, y, w, maxH, scale, alpha, bg, bgAlpha, border, accent, fontSize, font,
 padding, gap, collapsed, collapsible, draggable, interactive, header, ttl, pin, visibility {{combat: show|dim|hide, dim, mouseover,
 idleFade, idleAlpha, hideWhenMounted, hideInInstance, minLevel, maxLevel}}, children[].

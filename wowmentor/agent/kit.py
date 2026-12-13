@@ -1,0 +1,75 @@
+"""Class kit check: what he could have by now and does not. Run at every level (the context watcher does it) or any time.
+
+Three lists, each from data, none from memory:
+  untrained   spells the class trainer teaches at or below his level that are not in his spellbook (Forever DB training list)
+  grimoires   demon grimoires at or below his level that What's Training has not seen him learn (Forever DB items)
+  unused      spells he knows that never appear in his stored fights
+"""
+import re
+
+PET_ABILITIES = ("Blood Pact", "Fire Shield", "Phase Shift", "Firebolt", "Torment", "Sacrifice", "Suffering", "Consume Shadows", "Seduction", "Soothing Kiss",
+                 "Lash of Pain", "Lesser Invisibility", "Devour Magic", "Tainted Blood", "Spell Lock", "Paranoia")
+UTILITY_ONLY = ("Summon ", "Create ", "Ritual of", "Eye of Kilrogg", "Sense Demons", "Detect ", "Unending Breath", "Demon Skin", "Demon Armor", "Soulstone")
+TALENT_GATED = {18867: "Shadowburn", 18868: "Shadowburn", 18869: "Shadowburn", 18870: "Shadowburn", 18871: "Shadowburn", 18937: "Dark Pact", 18938: "Dark Pact",
+                18879: "Siphon Life", 18880: "Siphon Life", 18881: "Siphon Life", 18930: "Conflagrate", 18931: "Conflagrate", 18932: "Conflagrate"}
+
+
+def spellbook(skills_text):
+    """SKILLS feed section -> ({name: [ids]}, set of ids) for the class tabs."""
+    known, ids, tab = {}, set(), None
+    for ln in (skills_text or "").splitlines():
+        m = re.match(r"^Spellbook tab: (.+)$", ln)
+        if m:
+            tab = m.group(1)
+            continue
+        m = re.match(r"^\s+(.+?) #(\d+)(?: \((.*?)\))?$", ln)
+        if m and tab and tab != "General":
+            known.setdefault(m.group(1), []).append(int(m.group(2)))
+            ids.add(int(m.group(2)))
+    return known, ids
+
+
+def untrained(train_spells, known_ids, level):
+    return [s for s in train_spells if s.get("level", 99) <= level and s.get("spell") not in known_ids and s.get("spell") not in TALENT_GATED]
+
+
+def missing_grimoires(items, learned_ids, level, pet_spells_text=""):
+    """items: [{id, name, requiredLevel}] of every 'Grimoire of' item; learned_ids from What's Training."""
+    out = []
+    for it in items:
+        rq = it.get("requiredLevel") or 0
+        if rq > level or it["id"] in learned_ids:
+            continue
+        base = re.sub(r"^Grimoire of ", "", it["name"])
+        ability = re.sub(r" \(Rank \d+\)$", "", base)
+        rank1 = "(Rank 1)" in base or "(Rank" not in base
+        if rank1 and re.search(r"\b%s #\d+" % re.escape(ability), pet_spells_text or ""):
+            continue                    # the current demon already has it (the learned list missed it)
+        out.append({"id": it["id"], "name": base, "level": rq})
+    return sorted(out, key=lambda x: (x["level"], x["name"]))
+
+
+def unused(known, fights):
+    seen = set()
+    for f in fights:
+        for s in f.get("spells", []):
+            seen.add(s["spell"])
+    return sorted(k for k in known if k not in seen and not k.startswith(UTILITY_ONLY))
+
+
+def compose(untr, names, grims, unused_list, level_hidden=True):
+    """Short lines for the overlay and the coach. `names`: {spell id: name}."""
+    L = {}
+    if untr:
+        cost = sum(s.get("cost_copper", 0) for s in untr)
+        nm = [names.get(s["spell"]) or ("spell %d" % s["spell"]) for s in untr]
+        L["train"] = "Train now (%d, about %dg %ds): %s." % (len(untr), cost // 10000, cost % 10000 // 100, ", ".join(nm[:8]))
+    else:
+        L["train"] = "Trainer: nothing new to learn."
+    if grims:
+        L["grimoires"] = "Demon grimoires to buy: " + ", ".join(g["name"] for g in grims[:6]) + "."
+    else:
+        L["grimoires"] = "Demon grimoires: all bought."
+    if unused_list:
+        L["unused"] = "Known but never cast in a fight: " + ", ".join(unused_list[:8]) + "."
+    return L

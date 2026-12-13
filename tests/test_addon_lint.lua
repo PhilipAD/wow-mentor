@@ -35,6 +35,16 @@ for _, n in ipairs(FILES) do
 	if jit then check(loadfile(DIR .. n .. ".lua") ~= nil, n .. ".lua does not compile under LuaJIT (Lua 5.1 syntax)") end
 end
 
+---------------------------------------------------------------- 0b. Blizzard globals are never reassigned (that taints them: secure macros reading SlashCmdList got blocked)
+for _, n in ipairs(FILES) do
+	for i, l in ipairs(lines[n]) do
+		local c = code(l)
+		for _, g in ipairs({ "SlashCmdList", "ChatTypeInfo", "StaticPopupDialogs", "UnitPopupMenus", "DEFAULT_CHAT_FRAME", "SELECTED_CHAT_FRAME", "UIParent", "GameTooltip" }) do
+			if c:find("^%s*" .. g .. "%s*=[^=]") then check(false, n .. ".lua:" .. i .. " assigns the Blizzard global " .. g .. " (taints it): " .. l:sub(1, 90)) end
+		end
+	end
+end
+
 ---------------------------------------------------------------- 1. forbidden calls
 local FORBIDDEN = {
 	"EquipItemByName", "EquipCursorItem", "AutoEquipCursorItem", "EquipPendingItem", "UseContainerItem", "PickupContainerItem", "PickupInventoryItem", "PickupItem",

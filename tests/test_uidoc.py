@@ -9,6 +9,57 @@ class UiDocTests(unittest.TestCase):
         uidoc.apply_ops(d, uidoc.catalog()["example"])
         return d
 
+    def test_ui_action(self):
+        d = uidoc.Doc() if hasattr(uidoc, "Doc") else None
+        self.assertIsNotNone(d)
+        uidoc.apply_ops(d, {"op": "action", "name": "ui", "cmd": "restore", "panel": "fights"})
+        self.assertEqual(d.actions[-1]["panel"], "fights")
+        uidoc.apply_ops(d, {"op": "action", "name": "ui", "cmd": "rescue"})
+        with self.assertRaises(Exception):
+            uidoc.apply_ops(d, {"op": "action", "name": "ui", "cmd": "restore"})
+        with self.assertRaises(Exception):
+            uidoc.apply_ops(d, {"op": "action", "name": "ui", "cmd": "skip"})
+
+    def test_combos_op(self):
+        d = self.doc()
+        uidoc.apply_ops(d, {"op": "combos", "rows": {"one": {"seq": ["Corruption", "Bane of Agony"], "note": "from your fights"}, "pvp:MAGE": {"seq": ["Fear"]}}})
+        self.assertEqual(d.combos["one"]["seq"], ["Corruption", "Bane of Agony"])
+        self.assertIn('"combos":{"one"', d.wire())
+        uidoc.apply_ops(d, {"op": "combos", "rows": {}, "ttk": {"names": {"Gnoll": 12.34}, "default": 15}})
+        self.assertEqual(d.combos["ttk"], {"names": {"Gnoll": 12.3}, "default": 15})
+        uidoc.apply_ops(d, {"op": "combos", "rows": {"one": {"seq": ["Corruption"]}}})
+        self.assertEqual(d.combos["ttk"]["default"], 15, "kill times stay when only the rows change")
+        with self.assertRaises(Exception):
+            uidoc.apply_ops(d, {"op": "combos", "rows": {"bogus": {"seq": ["Fear"]}}})
+        with self.assertRaises(Exception):
+            uidoc.apply_ops(d, {"op": "combos", "rows": {"one": {"seq": ["|cffEvil"]}}})
+        uidoc.apply_ops(d, {"op": "combos", "rows": {}})
+        self.assertEqual({k: v for k, v in d.combos.items() if k != "ttk"}, {})
+
+    def test_an_update_that_changes_nothing_keeps_the_revision(self):
+        d = self.doc()
+        op = {"op": "child", "panel": "plan", "component": {"id": "same", "type": "text", "text": "hello"}}
+        uidoc.apply_ops(d, op)
+        r = d.rev
+        uidoc.apply_ops(d, op)
+        uidoc.apply_ops_partial(d, [op, op])
+        self.assertEqual(d.rev, r, "identical content: no new revision, no delivery slot spent")
+        uidoc.apply_ops(d, dict(op, component=dict(op["component"], text="changed")))
+        self.assertGreater(d.rev, r)
+
+    def test_inbox_clear(self):
+        d = uidoc.Doc() if hasattr(uidoc, "Doc") else None
+        if d is None:
+            self.skipTest("no Doc class")
+        for n in range(4):
+            uidoc.apply_ops(d, {"op": "coach", "text": "m%d" % n})
+        uidoc.apply_ops(d, {"op": "inbox_clear", "keep": 1})
+        self.assertEqual([m["text"] for m in d.inbox], ["m3"])
+        uidoc.apply_ops(d, {"op": "inbox_clear"})
+        self.assertEqual(d.inbox, [])
+        with self.assertRaises(Exception):
+            uidoc.apply_ops(d, {"op": "inbox_clear", "keep": -1})
+
     def test_example_applies_and_wire_is_small_ascii_json(self):
         d = self.doc()
         wire = d.wire()

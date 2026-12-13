@@ -1,8 +1,50 @@
 # Changelog
 
+- Combo window (built in the game, instant): spell icons for the situation in front of the player (one mob, elite, 2, 3, 4 or more, a player by class), an action icon beside every other enemy on him or his demon (Fear or Seduction on one, Corruption on the rest), and out of combat reminders for buff, demon, Healthstone and Soul Shard. `/wfui combo off` hides it.
+
+- `wowui insights`: findings measured from the player's own stored fights (fights.jsonl keeps every fight with its numbers): kills per minute and death rate by pull size, damage per mana and per second of casting by spell, demon comparison, curses, Fear, the mobs that hurt most, mana. Each finding carries its count and is marked early below 15 fights a side. The combat watcher recomputes after every fight and shows the top three on the Fights panel.
+- `wowui kit`: spells not trained, demon grimoires not bought, spells never used; runs by itself at every new level and tells the coach.
+
+- Gear upgrades at the auction house: a built-in panel shown only there rates every item in Crafter's Journal's newest scan with Forever Leveling BiS (`ForeverLevelingBiS_API.GetGain`) and lists the best upgrade per slot with its lowest price, or none.
+
+- Live addon data: the addon reads Warledger, Warlords Forever, RareNet, Crafter's Journal, NeedRoll and Leveling BiS from memory into an ADDONS feed section (read only, no /reload needed). New `visibility.window` (auction, merchant, trainer, bank, mail): a panel that shows only while that window is open. New panels kept current by the context watcher: `ah` (scan steps, price ages, what to buy) and `pvp` (honor, kill log, who killed you with the matchup key, first PvP item).
+
+- Stacked overlay panels: drop a panel on another panel's title and they become one window with tabs; click a tab to show that panel, drag a tab away to separate it. `/wfui unstack` separates everything.
+
+- `wowui context --watch` (launchd service): when the zone, the quest log or the level changes (and every 10 minutes) it rebuilds the `here` panel (title, kill list from the database, hand-ins, rares), the playbook Now line and the skill numbers in `crafts`, refreshes unit marks, and logs a zone_entered incident so the mentor re-researches the zone next session.
+
+- Error guard: the addon reports Lua errors and Guidelime guide parse errors as `addon_error` events; `wowui guard --watch` (a launchd service) records them as incidents (`wowui incidents`), undoes a guide edit that made a guide fail to parse, and restarts dead services. The tug linter now rejects a wrong zone name in `[G x,y Zone]`.
+
+- Mentor chat tab: Mentor chat lines now go to their own chat tab named "Mentor" (made once, out of combat; right-click the tab to move it to its own window). `/wfui mentortab off` returns them to the main window.
+
+- `wowui points`: reads your talent ranks from the feed and shows the next talent points (Wrack path, with the 20 and 30 point gates) and the next Legacy point on the `points` overlay panel; `--watch` keeps it current. Legacy points are not visible to addons, so their state is a small file set with `--legacy-free` and `--legacy-spent`.
+
+- Combat log review: `wowui combat` reads WoWCombatLog*.txt, splits fights (pack 1-4, boss, pvp), reports damage by spell, DoT uptime, idle time, mana, deaths, and a rotation model for 1-4 targets built from the player's own numbers (including Wrack speeding up DoTs). `--watch --coach` tells the coach after each fight. The addon switches /combatlog on at login.
+
 **What this is for:** what changed in each release. **Who it is for:** players deciding whether to update, and contributors. The format is based on Keep a Changelog; version numbers follow Semantic Versioning.
 
 ## Unreleased
+
+### The reload panel names new guides; armor buff wording
+
+- The "Guide changed: type /reload" panel now says when the mentor added a new guide: it is available after the reload, and the game loads it by itself from the next full start (a `/reload` does not re-read the guide pack's file list). `tug status` shows the names in `reload.created`.
+- The debrief hint says "Demon Armor from level 20, else Demon Skin" instead of only Demon Skin.
+
+### Wowhead pages through a window you approve
+
+- `wowui whb start|status|get|stop` reads Wowhead Forever list, search and entity pages (for example `/forever/quests/zone:33`, `/forever/npc=227853`) through a dedicated, visible Chrome window on your own computer, using Chrome's local debugging port and a small standard-library WebSocket client (no Playwright, no downloads). It extracts what the page embeds: list-view rows, `g_<type>[id]` entity objects, Gatherer data and map pins.
+- It never solves Wowhead's human check: when one appears it stops with `needs_human` and pauses for ten minutes, you complete the check in the window yourself, then `get ... --retry-now`. Pages are read at least 2 s apart, at most 200 an hour, only on `/forever/...` and `/search`, and cached for a week. It is meant to be used with Wowhead's permission.
+
+### Wowhead Forever tooltip lookups
+
+- `wowui wh quest|npc|item|spell|zone|item-set <id>` asks the server to fetch Wowhead's open Forever tooltip (`nether.wowhead.com/forever/tooltip/<type>/<id>`) and returns the name, level, plain tooltip text and, for NPCs and objects, map coordinates. For ids the offline database lacks, such as quests added in a hotfix. Answers are cached for a week (a missing id for a day), requests are limited to one every 0.6 s and 120 an hour, redirects are never followed, and a cached copy is served when Wowhead is unreachable. `wowui wh status` shows the usage. Only that one open endpoint is used; nothing behind Wowhead's bot protection is touched. `WOWMENTOR_WH_OFF=1` switches it off and `WOWMENTOR_WH_KEY` sends an API key if Wowhead ever issues one. See PRIVACY.md.
+
+### The mentor can create new guides
+
+- `wowui tug new "Alliance/36-37 City of Dalaran" --like "Alliance/32-33 Excavation Site" --after "Alliance/32-33 Stranglethorn Vale"` creates a brand-new Guidelime guide, not just edits to existing ones. It is modelled on an existing guide (same pack, same file wrapper, same line endings), gets its `[GA]`, `[N]`, `[NX]` and `[D]` headers built for it, and the guide named in `--after` is re-linked so the leveling chain runs through the new guide.
+- The bridge writes the new file next to the model guide, adds one line to the pack's `.toc` (after the model guide's line, with a backup in `guide-backups/versions/_toc`), and the running game registers the guide live, like an edit. The `.toc` line is what makes the game load it at the next full game start (a `/reload` does not re-read the `.toc`).
+- `--next TITLE` says which guide should follow the new one (default: the old next guide of `--after`); a guide that would point at itself is refused. If the new guide cannot be written, the re-link of the `--after` guide is cancelled too, and the server drops the planned guide from its cache, so a failed create never leaves a broken chain.
+- Safety: the name is checked (letters, digits, spaces and `& , ' _ -`, at most four folders, no `.` or `..`), the file must land inside the guide pack folder, no folder is ever created, an existing file is never overwritten, and if the `.toc` cannot be written the new file is removed again. Nothing else in the `.toc` changes.
 
 ### Bigger agent memory
 

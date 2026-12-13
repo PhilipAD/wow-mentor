@@ -141,9 +141,19 @@ def ingest_evj(text):
 
 sess = {"t0": None, "kv0": None, "prev": None, "gained_xp": 0, "levelups": []}
 def parse_kv(lines):
+    # "KV ..." carries the tokens that fit one strip message; the rest follow on "KV2 ...", "KV3 ..." lines. All of them are read:
+    # the overlay slot counter (uislot) lives on KV2 on a narrow strip, and without it deliveries stop after slot 60.
+    out = None
     for l in lines:
-        if l.startswith("KV "): return dict(x.split("=", 1) for x in l[3:].split() if "=" in x)
-    return None
+        m = re.match(r"^KV\d* ", l)
+        if m:
+            d = dict(x.split("=", 1) for x in l[m.end():].split() if "=" in x)
+            if out is None:
+                out = d
+            else:
+                for k, v in d.items():
+                    out.setdefault(k, v)
+    return out
 def vitals():
     sm = sections.get("summary"); kv = parse_kv(sm[1]) if sm else None
     if not kv or time.time() - bars["t"] > 5: return ["(no recent bar measurement)"]

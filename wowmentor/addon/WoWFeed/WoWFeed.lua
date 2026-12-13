@@ -879,6 +879,37 @@ local function sProfessions()
 	return L
 end
 
+-- Forever Leveling BiS gain for the items asked about (wowui watch), under each weapon setup his spec can use: the same numbers
+-- the BiS window shows, one per setup, so an item can be judged against the staff plan and the one-hander plan at once. Read only.
+-- A line says "loading" while the game fetches the item, or why no gain is shown; it never stops the ITEM_WATCH section.
+local function sBisGains()
+	local L = {}
+	local ids = WoWFeedUI and WoWFeedUI.watchList and WoWFeedUI.watchList() or {}
+	if #ids == 0 then return { "(empty: `wowui watch <ids>` asks for the BiS gain of items too)" } end
+	local FLB = rawget(_G, "ForeverLevelingBiS_API")
+	local gbs = FLB and FLB.GetGainBySetup
+	if not gbs then return { "(no per-setup gain: the Forever Leveling BiS addon is missing or older than this)" } end
+	local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+	for _, id in ipairs(ids) do
+		local name, link = getInfo(id)
+		if not link then
+			if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+			L[#L+1] = strfmt("#%d BiS gain: loading (item data not cached yet)", id)
+		else
+			local okG, gains, loading = pcall(gbs, link)
+			if not okG then L[#L+1] = strfmt("#%d %s | BiS gain: error %s", id, clean(name or "?"), clean(tostring(gains)))
+			elseif type(gains) == "table" then
+				local parts = {}
+				for key, g in pairs(gains) do parts[#parts+1] = strfmt("%s %s", tostring(key), g and strfmt("%+.1f", g) or "no gain") end
+				table.sort(parts)
+				L[#L+1] = #parts > 0 and strfmt("#%d %s | BiS gain by setup: %s", id, clean(name), tconcat(parts, ", ")) or strfmt("#%d %s | BiS gain: no setup to judge it in", id, clean(name))
+			elseif loading then L[#L+1] = strfmt("#%d %s | BiS gain: loading (gear data not ready)", id, clean(name))
+			else L[#L+1] = strfmt("#%d %s | BiS gain: not available (not gear, or no BiS data for it)", id, clean(name)) end
+		end
+	end
+	return L
+end
+
 -- Flight paths: the node list is only readable while the taxi map is open, so it is saved when the map opens.
 local function captureTaxi()
 	if not NumTaxiNodes then return end
@@ -887,7 +918,14 @@ local function captureTaxi()
 		local nm, ty = try(TaxiNodeName, i), try(TaxiNodeGetType, i)
 		if nm then nodes[#nodes+1] = { n = clean(nm), t = tostring(ty) } end
 	end
-	if #nodes > 0 and WoWFeedDB then WoWFeedDB.taxi = { t = time(), zone = clean(GetRealZoneText and GetRealZoneText() or ""), nodes = nodes } end
+	if #nodes > 0 and WoWFeedDB then
+		WoWFeedDB.taxi = { t = time(), zone = clean(GetRealZoneText and GetRealZoneText() or ""), nodes = nodes }
+		-- the map only shows one continent, so the points he really knows are remembered across maps (REACHABLE or CURRENT = known)
+		WoWFeedDB.taxiKnown = WoWFeedDB.taxiKnown or {}
+		for _, nd in ipairs(nodes) do
+			if nd.t == "REACHABLE" or nd.t == "CURRENT" then WoWFeedDB.taxiKnown[nd.n] = time() elseif nd.t == "DISTANT" then WoWFeedDB.taxiKnown[nd.n] = nil end
+		end
+	end
 end
 local recipes = {}
 local function captureTradeSkill()
@@ -1239,13 +1277,72 @@ local function sItemWatch()
 end
 
 -- Flight paths: the node list is only readable while the taxi map is open, so it is saved when the map opens and reported from the saved copy.
+-- Other addons' data read live from memory (their saved tables are globals), so the mentor does not wait for a /reload.
+-- Read only: nothing here changes another addon. Missing addons simply give no line.
+local function dig(t, ...)
+	for i = 1, select("#", ...) do
+		if type(t) ~= "table" then return nil end
+		t = t[(select(i, ...))]
+	end
+	return t
+end
+local function firstValue(t) if type(t) == "table" then for _, v in pairs(t) do return v end end end
+local function countKeys(t) local n = 0; if type(t) == "table" then for _ in pairs(t) do n = n + 1 end end; return n end
+local function sAddons()
+	local L = {}
+	local wl = firstValue(dig(rawget(_G, "WarledgerDB"), "characters"))
+	if type(wl) == "table" then
+		L[#L+1] = strfmt("warledger honor=%s honor_cap=%s rank=%s wishlist=%d", tostring(num(wl.honor)), tostring(num(wl.honorMax)), tostring(num(wl.rank)), countKeys(wl.wishlist))
+	end
+	local wf = rawget(_G, "WarlordsForeverCharDB")
+	if type(wf) == "table" then
+		local t = type(wf.totals) == "table" and wf.totals or {}
+		L[#L+1] = strfmt("warlords kills=%s deaths=%s killing_blows=%s", tostring(num(t.kills) or 0), tostring(num(t.deaths) or 0), tostring(num(t.killingBlows) or 0))
+		local log, last = wf.log, nil
+		if type(log) == "table" then for _, e in pairs(log) do if type(e) == "table" and (not last or (num(e.t) or 0) > (num(last.t) or 0)) then last = e end end end
+		if last then L[#L+1] = strfmt("warlords last=%s class=%s name=%s zone=%s t=%s", clean(tostring(last.kind)), clean(tostring(last.class)), clean(tostring(last.name)), clean(tostring(last.zone)), tostring(num(last.t))) end
+		local n = 0
+		if type(wf.players) == "table" then
+			for _, p in pairs(wf.players) do
+				if type(p) == "table" and (num(p.deaths) or 0) > 0 and n < 5 then n = n + 1; L[#L+1] = strfmt("warlords killed_by=%s class=%s deaths=%s", clean(tostring(p.name)), clean(tostring(p.class)), tostring(num(p.deaths))) end
+			end
+		end
+	end
+	local rn = rawget(_G, "RareNetDB")
+	if type(rn) == "table" then L[#L+1] = strfmt("rarenet alive=%d journal=%d", countKeys(rn.alive), countKeys(rn.journal)) end
+	local cj = rawget(_G, "CraftersJournalDB")
+	if type(cj) == "table" then
+		local newest = 0
+		if type(cj.scans) == "table" then for _, sc in pairs(cj.scans) do if type(sc) == "table" and (num(sc.time) or 0) > newest then newest = num(sc.time) end end end
+		local fail = 0
+		if type(cj.lastScanFail) == "table" then for _, f in pairs(cj.lastScanFail) do if type(f) == "table" and (num(f.time) or 0) > fail then fail = num(f.time) end end end
+		L[#L+1] = strfmt("craftersjournal scan_t=%d scan_fail_t=%d", newest, fail)
+	end
+	local nr = rawget(_G, "NeedRollDB")
+	if type(nr) == "table" then
+		local n = 0
+		local lists = dig(nr, "wishlist", "lists")
+		if type(lists) == "table" then for _, l in pairs(lists) do n = n + countKeys(type(l) == "table" and l.items or nil) end end
+		L[#L+1] = strfmt("needroll wishlist=%d", n)
+	end
+	local bis = firstValue(dig(rawget(_G, "ForeverLevelingBiSDB"), "chars"))
+	if type(bis) == "table" and bis.spec then L[#L+1] = "levelingbis spec=" .. clean(tostring(bis.spec)) end
+	local ok, t = pcall(function() return time() end)
+	L[#L+1] = "now=" .. tostring(ok and t or 0)
+	return L
+end
+
 local function sFlightPaths()
 	local T = WoWFeedDB and WoWFeedDB.taxi
 	local L = {}
 	if UnitOnTaxi and tb(try(UnitOnTaxi, "player")) then L[#L+1] = "IN FLIGHT right now (destination is not exposed by the game)" end
 	if not T then L[#L+1] = "(no flight map seen yet: opens when the player talks to a flight master)"; return L end
-	L[#L+1] = strfmt("Nodes seen when the map was last opened (%dh ago, from %s). CURRENT = here, REACHABLE = known and flyable from here, DISTANT = known but needs another stop, NONE = not usable.", math.floor((time() - (T.t or 0)) / 3600), T.zone or "?")
+	L[#L+1] = strfmt("Nodes seen when the map was last opened (%dh ago, from %s). CURRENT = here, REACHABLE = known, he can fly there. DISTANT = NOT discovered yet (shown greyed on his map): never plan a flight to it. NONE = not usable.", math.floor((time() - (T.t or 0)) / 3600), T.zone or "?")
 	for _, nd in ipairs(T.nodes or {}) do L[#L+1] = strfmt("  %s [%s]", nd.n, nd.t) end
+	local known = {}
+	for n in pairs(WoWFeedDB.taxiKnown or {}) do known[#known + 1] = n end
+	table.sort(known)
+	L[#L+1] = "KNOWN flight points on every continent seen so far (plan only with these): " .. (#known > 0 and tconcat(known, "; ") or "none recorded yet")
 	return L
 end
 
@@ -1364,11 +1461,11 @@ local tickN = 0
 local function tickBody()
 	tickN = tickN + 1
 	push("summary", safe(sSummary), 5); push("fast", safe(sPlayerFast), 5)
-	if tickN % 3 == 0 then push("guides", safe(sGuides), 40); push("guides_done", safe(sGuidesDone), 120); push("readiness", safe(sReadiness), 30); push("spell_watch", safe(sSpellWatch), 30); push("marks", safe(sMarks), 30); push("item_watch", safe(sItemWatch), 60); push("merchant", safe(sMerchant), 30); push("auras", safe(sAuras), 20); push("group", safe(sGroup), 30); push("nearby", safe(sNearby), 30) end
+	if tickN % 3 == 0 then push("guides", safe(sGuides), 40); push("guides_done", safe(sGuidesDone), 120); push("readiness", safe(sReadiness), 30); push("spell_watch", safe(sSpellWatch), 30); push("marks", safe(sMarks), 30); push("item_watch", safe(sItemWatch), 60); push("bis_gain", safe(sBisGains), 60); push("merchant", safe(sMerchant), 30); push("auras", safe(sAuras), 20); push("group", safe(sGroup), 30); push("nearby", safe(sNearby), 30) end
 	if tickN % 15 == 0 or dirty.slow then
 		dirty.slow = false
 		push("stats", safe(sStats), 120); push("equipment", safe(sEquipment), 300); push("bags", safe(sBags), 300)
-		push("quests", safe(sQuests), 300); push("pvp", safe(sPvP), 120); push("professions", safe(sProfessions), 120); push("talents_traits", safe(sTalents2), 300); push("social", safe(sSocial), 300); push("misc", safe(sMisc), 120); push("bag_value", safe(sItemsValue), 120); push("recipes", safe(sRecipes), 600); push("flightpaths", safe(sFlightPaths), 300); push("cooldowns", safe(sCooldowns), 30); push("system", safe(sSystem), 60)
+		push("quests", safe(sQuests), 300); push("pvp", safe(sPvP), 120); push("professions", safe(sProfessions), 120); push("talents_traits", safe(sTalents2), 300); push("social", safe(sSocial), 300); push("misc", safe(sMisc), 120); push("addons", safe(sAddons), 60); push("bag_value", safe(sItemsValue), 120); push("recipes", safe(sRecipes), 600); push("flightpaths", safe(sFlightPaths), 300); push("cooldowns", safe(sCooldowns), 30); push("system", safe(sSystem), 60)
 	end
 	if tickN % 60 == 1 then
 		push("talents", safe(sTalents), 600); push("skills", safe(sSkills), 600); push("reputation", safe(sRep), 600); push("currency", safe(sCurrency), 600)
@@ -1401,6 +1498,9 @@ boot:SetScript("OnEvent", function()
 			local gf = CreateFrame("Frame")
 			for _, e in ipairs({ "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED" }) do pcall(gf.RegisterEvent, gf, e) end
 			gf:SetScript("OnEvent", function() pcall(refreshGeometry) end)
+		-- the mentor reads WoWCombatLog.txt to review fights, so logging is switched on at login (once per session, only if it is off)
+		pcall(function() if LoggingCombat and not LoggingCombat() then LoggingCombat(true); print("|cff00ff00WoWFeed|r combat log on (the mentor reviews your fights)") end end)
+		C_Timer.After(4, function() pcall(function() if WoWFeedUI and WoWFeedUI.mentorFrame then WoWFeedUI.mentorFrame() end end) end)
 		tick()
 	end)
 end)

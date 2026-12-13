@@ -182,6 +182,69 @@ class TugAPI:
         self.save()
         return 200, {"ok": True, "queued": replies, "note": "applied to the guide file within a few seconds; the player then gets a /reload prompt"}
 
+    # ---------------------------------------------------------------- new guides
+    def r_create(self, method, q, body):
+        """Create a brand-new guide modelled on an existing one (same pack, same wrapper). Body: {"name": "Alliance/36-37 X",
+        "like": <an existing guide>, "text": <steps, one per line>, "after": <optional guide whose [NX] should point at the new
+        one; the new guide then points at that guide's old next guide>, "note": ...}. The bridge writes the file, lists it in the
+        pack's .toc, and the running game registers it live; the .toc line is what loads it at the next full game start."""
+        if method == "GET":
+            try:
+                raw = q["b"][0]
+                body = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+            except Exception as e:
+                raise tugdoc.TugError(["GET /tug/create needs ?b=<base64url JSON>: %s" % e])
+        if not isinstance(body, dict):
+            raise tugdoc.TugError(['body must be {"name": ..., "like": ..., "text": ...}'])
+        name = tugdoc.check_new_name(body.get("name"))
+        failed = {e["guide"] for e in self.s["queue"] if e.get("create") and e["status"] == "failed"}
+        if any((k.lower() == name.lower() or k.lower() == name.lower() + ".lua") and k not in failed for k in self.s["guides"]):
+            raise tugdoc.TugError(["a guide named %r already exists (edit it with `wowui tug replace` or pick another name)" % name])
+        like = self.resolve(body.get("like", ""))
+        after = self.resolve(body["after"]) if body.get("after") else None
+        next_title = None
+        relink = None
+        if body.get("next"):
+            nt = body["next"]
+            if not isinstance(nt, str) or len(nt) > 80 or "[" in nt or "]" in nt or "\n" in nt:
+                raise tugdoc.TugError(["next: the title of the guide that follows, e.g. \"32-33 Stranglethorn Vale\""])
+            next_title = nt.strip() or None
+        if after:
+            after_lines = self.lines_of(after)
+            if next_title is None:
+                next_title = next((re.match(r"^\[NX\s*(.*?)\]", l).group(1) for l in after_lines if re.match(r"^\[NX", l)), None) or None
+            if any(re.match(r"^\[NX", l) for l in after_lines):
+                relink = [{"op": "replace", "match": "[NX", "expect": "[NX", "text": "[NX%s]" % name.split("/")[-1]}]
+            else:                                   # the guide had no next guide yet: add the [NX] line right after its [N] header
+                relink = [{"op": "insert", "after_match": "[N%s]" % self.guide_title(after_lines), "text": "[NX%s]" % name.split("/")[-1]}]
+        if next_title and next_title == name.split("/")[-1]:
+            raise tugdoc.TugError(["the new guide would point at itself: %r is also the guide that already follows --after; give the guide that should follow it with --next" % next_title])
+        if after:
+            try:
+                relinked, _, _, _ = tugdoc.apply_to_text(self.s["guides"][after]["text"], relink)
+            except tugdoc.TugError as err:
+                raise tugdoc.TugError(["after %s: %s" % (after, m) for m in err.errors])
+        text, lines = tugdoc.build_new_file(self.s["guides"][like]["text"], name, body.get("text"), next_title)
+        note = str(body.get("note", ""))[:200]
+        self.s["seq"] += 1
+        entry = {"id": self.s["seq"], "guide": name, "ops": None, "restore": None, "create": {"like": like, "text": text},
+                 "note": note, "t": time.time(), "status": "queued", "summary": ["created guide %s (%d lines) modelled on %s" % (name, len(lines), like)]}
+        self.s["queue"].append(entry)
+        self.s["guides"][name] = {"text": text, "hash": tugdoc.sha(text), "t": time.time()}
+        replies = [{"id": entry["id"], "guide": name, "summary": entry["summary"], "warnings": [], "lines": len(lines)}]
+        if after:
+            self.s["seq"] += 1
+            e2 = {"id": self.s["seq"], "guide": after, "ops": relink, "restore": None, "note": ("link to new guide: " + note)[:200], "t": time.time(),
+                  "status": "queued", "summary": ["[NX] of %s now points at %s" % (after, name.split("/")[-1])],
+                  "needs": entry["id"], "undo": self.s["guides"][after]["text"]}
+            self.s["queue"].append(e2)
+            self.s["guides"][after] = {"text": relinked, "hash": tugdoc.sha(relinked), "t": time.time()}
+            replies.append({"id": e2["id"], "guide": after, "summary": e2["summary"], "warnings": []})
+        self.s["queue"] = self.s["queue"][-200:]
+        self.save()
+        return 200, {"ok": True, "queued": replies, "note": "the new guide file is written and listed in the pack's .toc within a few seconds and registered in the running game; "
+                     "it is loaded by the game itself at the next full game start (not /reload)"}
+
     # ---------------------------------------------------------------- bridge
     def r_file(self, method, q, body):
         self.s["bridge_t"] = time.time()
@@ -198,7 +261,7 @@ class TugAPI:
     def r_pending(self, method, q, body):
         self.s["bridge_t"] = time.time()
         self._maybe_notice()
-        return 200, {"ok": True, "queue": [e for e in self.s["queue"] if e["status"] == "queued"][:20]}
+        return 200, {"ok": True, "queue": [{k: v for k, v in e.items() if k != "undo"} for e in self.s["queue"] if e["status"] == "queued"][:20]}
 
     def r_applied(self, method, q, body):
         self.s["bridge_t"] = time.time()
@@ -208,6 +271,8 @@ class TugAPI:
             raise tugdoc.TugError(["unknown edit id"])
         ok = bool(body.get("ok"))
         entry["status"] = "applied" if ok else "failed"
+        if ok:
+            entry.pop("undo", None)
         entry["errors"] = body.get("errors", [])
         entry["done"] = time.time()
         self.s["results"].append({"id": eid, "guide": entry["guide"], "ok": ok, "note": entry["note"], "summary": entry["summary"][:4], "errors": entry["errors"][:3], "t": time.time()})
@@ -222,6 +287,8 @@ class TugAPI:
             if not r["needed"]:
                 r.update(needed=True, edits=[], boot=body.get("boot"), since=time.time())
             r["edits"] = (r["edits"] + [line[:90]])[-6:]
+            if entry.get("create"):
+                r["created"] = (r.get("created", []) + [entry["guide"].split("/")[-1][:40]])[-5:]
             r["last_edit_id"] = max(r.get("last_edit_id", 0), eid)
             self._live(eid, entry["guide"], body.get("text"))
             # Wait until the agent has gone quiet (one prompt per batch of edits), but never longer than MAX_WAIT after the first edit:
@@ -233,6 +300,11 @@ class TugAPI:
             r["notify_due"] = min(now + quiet, (r.get("since") or now) + float(os.environ.get("WOWMENTOR_RELOAD_MAX_WAIT_S", "300")))
             self._maybe_notice()
         else:
+            if entry.get("create") and entry["guide"] in self.s["guides"] and self.s["guides"][entry["guide"]].get("hash") == tugdoc.sha(entry["create"]["text"]):
+                del self.s["guides"][entry["guide"]]            # the file was never written: do not keep a phantom guide in the cache
+            if isinstance(entry.get("undo"), str) and entry["guide"] in self.s["guides"]:
+                self.s["guides"][entry["guide"]] = {"text": entry["undo"], "hash": tugdoc.sha(entry["undo"]), "t": time.time()}   # a skipped re-link: back to the real text
+            entry.pop("undo", None)
             self.overlay([{"op": "toast", "title": "Guide edit failed", "text": ("; ".join(entry["errors"])[:160] or "unknown error"), "level": "bad"}])
         self.save()
         return 200, {"ok": True}
@@ -261,7 +333,7 @@ class TugAPI:
         self.s["reload"]["live_acked"] = max(self.s["reload"].get("live_acked", 0), eid)
         self.overlay([{"op": "guide_live_clear", "upto": eid}])
         if r.get("needed") and eid >= r.get("last_edit_id", 0):
-            r.update(needed=False, edits=[], since=0, notify_due=None, notified=False)
+            r.update(needed=False, edits=[], created=[], since=0, notify_due=None, notified=False)
             self.overlay([{"op": "remove", "panel": "tug-reload"}], panel_exists="tug-reload")
         self.save()
         return 200, {"ok": True}
@@ -286,14 +358,15 @@ class TugAPI:
              "accent": "orange", "bgAlpha": 0.7, "collapsible": False, "draggable": True, "visibility": {"combat": "dim", "mouseover": True},
              "children": [
                  {"type": "callout", "level": "warn", "text": "Your mentor edited the leveling guide (%d change(s)). Type /reload when you are out of combat to load it." % len(r["edits"])},
-                 {"type": "text", "muted": True, "size": 11, "text": text[:600]}]},
+                 {"type": "text", "muted": True, "size": 11, "text": text[:600]}] +
+                ([{"type": "text", "size": 11, "text": "New guide: %s. It is in Guidelime's list after the reload; the game loads it by itself from the next full start (a /reload does not re-read the pack's file list)." % ", ".join(r["created"])[:200]}] if r.get("created") else [])},
         ] + ([{"op": "toast", "text": "Guide edited: type /reload to load the changes", "level": "warn", "sound": "ping", "ttl": 10}] if first else []))
 
     def r_reloaded(self, method, q, body):
         self.s["bridge_t"] = time.time()
         r = self.s["reload"]
         if r["needed"]:
-            r.update(needed=False, edits=[], since=0, notify_due=None, notified=False)
+            r.update(needed=False, edits=[], created=[], since=0, notify_due=None, notified=False)
             self.overlay([{"op": "remove", "panel": "tug-reload"}, {"op": "toast", "text": "Guide reloaded", "level": "good", "ttl": 4}], panel_exists="tug-reload")
             self.save()
         return 200, {"ok": True}

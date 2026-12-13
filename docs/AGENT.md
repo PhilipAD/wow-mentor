@@ -8,7 +8,7 @@
 - **A way to draw on your screen**: panels with checklists, progress bars, notes, waypoints (map pins), toasts, chat lines and sounds. The commands are in a small program called `wowui`.
 - **Instant rules** that run inside the game (for example "warn me when my bags are almost full") and **events** that tell the AI what happened between its checks. See [RULES.md](RULES.md).
 - **A persistent memory** on your computer (`wowui memory`), so the AI can pick up where it left off after its own context resets, and `wowui brief` to read it all back in one go.
-- **Optional guide editing** for Guidelime guides (`wowui tug ...`), always with a backup.
+- **Optional guide editing** for Guidelime guides (`wowui tug ...`), always with a backup. It can also create a new guide (`wowui tug new`) and chain it into your leveling route.
 
 What it cannot do: press keys, click, move, target, cast, loot or accept quests. The game does not allow addons to do those things, and WoW Mentor does not try.
 
@@ -98,10 +98,21 @@ The skill page contains a one-line Python example of the base64 step. Whether a 
 | `wowui ops -f file.json` | Send raw operations (including rules) from a file or from standard input |
 | `wowui schema` / `wowui guide` / `wowui example` | The full schema, a short briefing and an example |
 | `wowui tug ...` | Read and edit Guidelime guides (`wowui tug --help`) |
+| `wowui wh quest <id>` (also `npc`, `item`, `spell`, `zone`, `item-set`, `status`) | Look an id up on Wowhead's open Forever tooltip endpoint through the server: name, level, tooltip text and map coordinates. Cached for a week and rate limited. Use `wowui db` first, it is offline |
+| `wowui whb start` / `status` / `get <path>` / `stop` | Read Wowhead Forever list, search and entity pages (for example `/forever/quests/zone:33`) through a visible Chrome window you open and approve on this computer. If Wowhead shows a human check the tool stops with `needs_human`: you complete it in the window, it never solves it. Slow (2 s gap, 200 pages an hour), cached for a week. Only with Wowhead's permission |
+| `wowui tug new "<name>" --like <guide> [--after <guide>] [--next <title>]` | Create a new guide in the same pack as an existing one and link it into the `[NX]` chain; the steps come from `--text`, `-f file` or standard input. The new file is listed in the pack's `.toc` and registered in the running game; the game loads it itself from the next full start |
 
 The task text format is `'Text'`, `'id::Text'` or `'id::Text::note'`. With one `::` the first part is the item id, not a note.
 
 Every `wowui` command prints one JSON object and exits 0 on success. On failure it prints `{"ok": false, "errors": [...]}` and exits 1, so an agent can fix the input and retry.
+
+## Combat review (`wowui combat`)
+
+Reads `Logs/WoWCombatLog*.txt` (the addon turns `/combatlog` on at login). Splits it into fights (pack of 1 to 4, boss, PvP) and reports damage by spell, DoT uptime, idle time, mana used, damage taken, deaths and kills, then replays your own measured spell numbers to compare rotations for 1 to 4 targets. Spells you never cast in a log cannot be modelled; the report lists them under `missing`.
+
+- `wowui combat [--brief] [--model] [--last N] [--kind pack2|boss|pvp] [--file F]`: one-shot report.
+- `wowui combat --watch --coach`: keeps reading, writes `~/.wowmentor/coach/combat-latest.md` and `combat-history.jsonl`, and posts one line per finished fight to the coach inbox. `--status` shows whether the watcher is alive.
+- The log lists everyone nearby; the parser finds your character from the casts flagged as yours. Pass `--me <player GUID>` if it cannot.
 
 ## Instant reactions and events (new in 1.0.0)
 

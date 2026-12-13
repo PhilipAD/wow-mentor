@@ -181,3 +181,11 @@ class BlindWindowTests(unittest.TestCase):
 
     def test_closed_game_never_exits(self):
         self.assertEqual(self.run_frames(False), [])
+
+
+class KvLinesTests(unittest.TestCase):
+    def test_kv2_lines_are_read(self):
+        from wowmentor.bridge import app
+        kv = app.parse_kv(["x", "KV afk=0 uirev=5", "KV2 hpmax=1 uislot=83 uirev=9"])
+        self.assertEqual((kv["uislot"], kv["uirev"]), ("83", "5"), "uislot comes from KV2; the first line wins on a repeat")
+        self.assertIsNone(app.parse_kv(["nothing"]))
