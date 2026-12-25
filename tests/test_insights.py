@@ -81,6 +81,11 @@ class InsightsTests(unittest.TestCase):
                  {"id": 3, "name": "Grimoire of Torment (Rank 3)", "requiredLevel": 30}, {"id": 4, "name": "Grimoire of Firebolt (Rank 2)", "requiredLevel": 8}]
         g = K.missing_grimoires(items, {4}, 28, "pet spells:\n  Soothing Kiss #6360 autocast=on")
         self.assertEqual([x["name"] for x in g], ["Seduction"], "learned, above his level, and already on the demon are left out")
+        self.assertEqual(K.missing_grimoires(items, {4}, 28, "", {"Imp"}), [], "grimoires for demons he cannot summon are left out")
+        self.assertEqual(K.learned_ids({16327: True, "SUC:16380": True, "x": True}), {16327, 16380})
+        chain = [{"level": 24, "spell": 18867, "requires": [17877]}, {"level": 32, "spell": 18868, "requires": [18867]},
+                 {"level": 38, "spell": 18879, "requires": [18265]}, {"level": 30, "spell": 2941, "requires": [1094]}, {"level": 20, "spell": 1094, "requires": []}]
+        self.assertEqual([s["spell"] for s in K.untrained(chain, {18265}, 40)], [18879, 2941, 1094], "a talent rank 2 is gated through rank 1")
         self.assertEqual(K.unused(known, [fight()]), ["Curse of Tongues"])
         lines = K.compose(u[:1], {710: "Banish"}, g, ["Curse of Tongues"])
         self.assertEqual(lines["train"], "Train now (1, about 0g 60s): Banish.")

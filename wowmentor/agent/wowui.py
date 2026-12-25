@@ -1739,8 +1739,9 @@ def kit_check(a, announce=False):
                     items[it["id"]] = it
             except ValueError:
                 pass
-    learned = set(int(k) for k in (AD.load_sv("WhatsTraining").get("WT_LearnedPetAbilities") or {}) if str(k).isdigit())
-    grims = KT.missing_grimoires(list(items.values()), learned, level, feed_section(feed, "PET"))
+    learned = KT.learned_ids(AD.load_sv("WhatsTraining").get("WT_LearnedPetAbilities"))
+    demons = {n[len("Summon "):] for n in known if n.startswith("Summon ")}
+    grims = KT.missing_grimoires(list(items.values()), learned, level, feed_section(feed, "PET"), demons)
     lines = KT.compose(untr, names, grims, KT.unused(known, fight_store(C)))
     try:
         with open(os.path.join(combat_home(), "kit.md"), "w", encoding="utf-8") as fh:

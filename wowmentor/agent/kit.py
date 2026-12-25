@@ -28,15 +28,39 @@ def spellbook(skills_text):
 
 
 def untrained(train_spells, known_ids, level):
-    """Spells he could train now. A spell that needs a spell he cannot train and does not know (a talent he has not taken, such as
-    Forever's Conflagrate or Shadowburn) is left out; a higher rank of a talent he has (Siphon Life 2) is kept."""
-    trainable = {s.get("spell") for s in train_spells}
-    return [s for s in train_spells if s.get("level", 99) <= level and s.get("spell") not in known_ids
-            and all(r in known_ids or r in trainable for r in s.get("requires") or [])]
+    """Spells he could train now. A spell whose chain of requirements leads to a spell he neither knows nor can train (a talent
+    he has not taken: Shadowburn, Forever's Conflagrate) is left out; a higher rank of a talent he has (Siphon Life 2) is kept."""
+    by_id = {s.get("spell"): s for s in train_spells}
+    ok = set(known_ids)
+    changed = True
+    while changed:                      # grow the set of spells he can reach: known ones, then trainers' spells whose needs are reachable
+        changed = False
+        for sid, s in by_id.items():
+            if sid not in ok and all(r in ok for r in s.get("requires") or []):
+                ok.add(sid)
+                changed = True
+    return [s for s in train_spells if s.get("level", 99) <= level and s.get("spell") not in known_ids and s.get("spell") in ok]
 
 
-def missing_grimoires(items, learned_ids, level, pet_spells_text=""):
-    """items: [{id, name, requiredLevel}] of every 'Grimoire of' item; learned_ids from What's Training."""
+DEMON_OF = {"Blood Pact": "Imp", "Fire Shield": "Imp", "Phase Shift": "Imp", "Firebolt": "Imp",
+            "Torment": "Voidwalker", "Sacrifice": "Voidwalker", "Suffering": "Voidwalker", "Consume Shadows": "Voidwalker",
+            "Seduction": "Succubus", "Soothing Kiss": "Succubus", "Lash of Pain": "Succubus", "Lesser Invisibility": "Succubus",
+            "Devour Magic": "Felhunter", "Tainted Blood": "Felhunter", "Spell Lock": "Felhunter", "Paranoia": "Felhunter"}
+
+
+def learned_ids(wt_learned):
+    """What's Training's WT_LearnedPetAbilities keys -> grimoire item ids. Keys are numbers or "SUC:16380"-style (demon prefix)."""
+    out = set()
+    for k in (wt_learned or {}):
+        tail = str(k).split(":")[-1]
+        if tail.isdigit():
+            out.add(int(tail))
+    return out
+
+
+def missing_grimoires(items, learned_ids, level, pet_spells_text="", demons=None):
+    """items: [{id, name, requiredLevel}] of every 'Grimoire of' item; learned_ids from What's Training.
+    demons: the demons he can summon ({"Imp", "Succubus", ...}); grimoires for any other demon are left out. None means all."""
     out = []
     for it in items:
         rq = it.get("requiredLevel") or 0
@@ -44,6 +68,8 @@ def missing_grimoires(items, learned_ids, level, pet_spells_text=""):
             continue
         base = re.sub(r"^Grimoire of ", "", it["name"])
         ability = re.sub(r" \(Rank \d+\)$", "", base)
+        if demons is not None and DEMON_OF.get(ability) and DEMON_OF[ability] not in demons:
+            continue
         rank1 = "(Rank 1)" in base or "(Rank" not in base
         if rank1 and re.search(r"\b%s #\d+" % re.escape(ability), pet_spells_text or ""):
             continue                    # the current demon already has it (the learned list missed it)
