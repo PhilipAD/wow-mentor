@@ -27,7 +27,8 @@ class GuardTests(unittest.TestCase):
         r = G.read_incidents()
         self.assertEqual((len(r), r[0]["eid"], len(r[0]["text"])), (1, 7, 300))
         up = "123\t0\tcom.wowmentor.bridge\n-\t0\tdev.wowfeed.tunnel\n456\t0\tdev.wowmentor.points\n"
-        self.assertEqual(G.dead_services(up), ["dev.wowfeed.tunnel", "dev.wowmentor.combatwatch", "dev.wowmentor.context"])
+        self.assertEqual(G.dead_services(up), ["dev.wowfeed.tunnel"], "labels not installed on this Mac are never restarted")
+        self.assertEqual(G.dead_services("-\t-15\tdev.wowmentor.points\n99\t0\tdev.wowfeed.bridge\n"), ["dev.wowmentor.points"])
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@
 import json, os, re, time
 
 HOME = os.path.join(os.path.expanduser("~"), ".wowmentor", "coach")
-SERVICES = ("com.wowmentor.bridge", "dev.wowfeed.tunnel", "dev.wowmentor.combatwatch", "dev.wowmentor.points", "dev.wowmentor.context")
+SERVICES = ("com.wowmentor.bridge", "dev.wowfeed.bridge", "dev.wowfeed.tunnel", "dev.wowmentor.combatwatch", "dev.wowmentor.points", "dev.wowmentor.context")
 REVERT_WINDOW = 3            # only an edit among the newest few can be the cause
 MAX_REVERTS_PER_HOUR = 3
 
@@ -71,10 +71,13 @@ def read_incidents(since=0, limit=50):
 
 
 def dead_services(launchctl_text):
-    """`launchctl list` text -> labels in SERVICES that are not running (no pid)."""
-    up = set()
+    """`launchctl list` text -> labels in SERVICES that are installed on this Mac (listed) but not running (no pid).
+    A label that is not listed at all is not installed here (each Mac names its bridge differently), so it is never "restarted"."""
+    up, listed = set(), set()
     for ln in (launchctl_text or "").splitlines():
         parts = ln.split()
-        if len(parts) >= 3 and parts[0].isdigit():
-            up.add(parts[2])
-    return [s for s in SERVICES if s not in up]
+        if len(parts) >= 3:
+            listed.add(parts[2])
+            if parts[0].isdigit():
+                up.add(parts[2])
+    return [s for s in SERVICES if s in listed and s not in up]
