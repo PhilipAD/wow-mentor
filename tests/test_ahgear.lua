@@ -23,7 +23,8 @@ ForeverLevelingBiS_API = { version = 2, GetGain = function(link)
 	local id = tonumber(link:match("item:(%d+)")); asked[id] = (asked[id] or 0) + 1
 	if loadingOnce[id] then loadingOnce[id] = nil; return nil, true end
 	return ({ [1] = 5, [2] = 12, [3] = 3, [5] = -4, [6] = 7 })[id]
-end }
+end, ScoreItem = function(link) return 100 end }      -- one worn item scoring 100: a gain of n points is n% of his gear
+GetInventoryItemLink = function(_, slot) if slot == 16 then return "|cff0070dd|Hitem:999::::::::37:::::|h[Worn Staff]|h|r" end end
 CraftersJournalDB = { scans = { old = { time = 10, items = { [1] = { minUnit = 1 } } },
 	new = { time = 500, items = { [1] = { minUnit = 900 }, [2] = { minUnit = 45000 }, [3] = { minUnit = 120 }, [4] = { minUnit = 5 }, [5] = { minUnit = 50 }, [6] = { minUnit = 77 } } } } }
 GetMoney = function() return 10000 end
@@ -43,18 +44,23 @@ local P = S.panels["sys-ahgear"]
 check(P and P.data and not P.removed, "panel shown at the auction house")
 local text = ""
 for _, c in ipairs(P.data.children) do text = text .. (c.text or "") .. "\n" end
-check(text:find("TOO DEAR", 1, true) and text:find("Head:", 1, true) and text:find("+12%", 1, true) and text:find("4g 50s", 1, true), "head: big gain but more than his gold: " .. text)
+check(text:find("TOO DEAR", 1, true) and text:find("Head:", 1, true) and text:find("+12% (+12)", 1, true) and text:find("4g 50s", 1, true), "head: big gain but more than his gold: " .. text)
 check(text:find("None: ", 1, true) and text:find("Chest", 1, true) and text:find("Trinket", 1, true), "slots without an upgrade are listed as none")
-check(text:find("instead: ", 1, true) and text:find("+5%", 1, true) and text:find("9s", 1, true), "the best head is too dear: the cheaper upgrade that is a buy is shown under it: " .. text)
+check(text:find("instead: ", 1, true) and text:find("+5.0% (+5)", 1, true) and text:find("9s", 1, true), "the best head is too dear: the cheaper upgrade that is a buy is shown under it: " .. text)
 check(text:find("Buy list: 3 items for 10s 97c", 1, true), "buy list totals what is worth buying, the cheaper head included: " .. text)
 -- the verdict math
 local function v(g, p, m) return (UI.gearVerdict(g, p, m)) end
-check(v(12, 500, 10000) == "BUY" and v(6, 900, 10000) == "BUY" and v(12, 2400, 10000) == "BUY", "BUY: gain 5+ under 10% of gold, or 10+ under 25%")
-check(v(3, 200, 10000) == "CHEAP WIN", "CHEAP WIN: small gain for 3% or less")
-check(v(15, 4000, 10000) == "BIG, PRICEY", "BIG, PRICEY: 10+ gain for 25 to 60% of gold")
+check(v(2, 1000, 10000) == "BUY" and v(4, 2500, 10000) == "BUY" and v(12, 500, 10000) == "BUY", "BUY: 2%+ of his gear under 10% of gold, or 4%+ under 25%")
+check(v(1, 300, 10000) == "CHEAP WIN", "CHEAP WIN: 1%+ for 3% of gold or less")
+check(v(4, 4000, 10000) == "BIG, PRICEY", "BIG, PRICEY: 4%+ for 25 to 60% of gold")
 check(v(43, 7000, 10000) == "TOO DEAR" and v(5, 20000, 10000) == "TOO DEAR", "TOO DEAR: over 60% of gold")
-check(v(4, 1500, 10000) == "WORTH IT" and v(3, 1400, 10000) == "WORTH IT", "WORTH IT: 3% or more for under 15% of gold")
-check(v(4, 2000, 10000) == "SKIP" and v(1, 10, 10000) == "SKIP" and v(2, 900, 10000) == "SKIP", "SKIP: small gain that is not cheap, or under 2")
+check(v(1.5, 1500, 10000) == "WORTH IT" and v(3, 1400, 10000) == "WORTH IT", "WORTH IT: 1.5%+ for under 15% of gold")
+check(v(1.4, 2000, 10000) == "SKIP" and v(0.9, 10, 10000) == "SKIP" and v(1.2, 900, 10000) == "SKIP", "SKIP: under 1%, or a small gain that is not cheap")
+-- the gain is Forever Leveling BiS score points: shown as a share of his whole worn gear (13 points on a gear score of 221 is +5.9%)
+check(math.abs(UI.gearPct(13, 221) - 5.88) < 0.01 and UI.gearPct(11, nil) == 5, "points -> percent of the worn gear; 220 assumed before it can be scored")
+check(UI.gearTotal() == 100, "worn gear total from ScoreItem")
+check(UI.gearPctText(5.88, 13) == "+5.9% (+13)" and UI.gearPctText(12.4, 27) == "+12% (+27)", "percent with one decimal under 10, points in brackets")
+check(text:find("Gains are a share of your whole gear's score (100 points", 1, true), "the window says what the percent means")
 -- a name that is not cached yet shows "loading..." and is replaced as soon as the game delivers the item
 local known = false
 GetItemInfo = function(id) if id == 3 and not known then return nil end return "Item" .. id, nil, 2 end

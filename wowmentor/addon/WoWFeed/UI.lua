@@ -2936,24 +2936,48 @@ local function livePrice(id, fallback)
 	end
 	return fallback
 end
+-- Forever Leveling BiS's GetGain is score points (the green number on its tooltip), not a percent. The window turns it into a
+-- percent of his whole worn gear's score, so a gain means the same thing at level 20 and at 60 (points grow with the gear).
+-- (kept on UI, not as file locals: this file is at Lua 5.1's limit of 200 locals in one chunk)
+UI.GEAR_WORN = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 }
+UI.GEAR_NOMINAL_TOTAL = 220         -- used only while the worn gear cannot be scored yet (a level 37 caster's total)
+function UI.gearTotal()
+	local F = rawget(_G, "ForeverLevelingBiS_API")
+	if not (type(F) == "table" and F.ScoreItem) then return nil end
+	local sum = 0
+	for _, slot in ipairs(UI.GEAR_WORN) do
+		local ok, link = pcall(GetInventoryItemLink, "player", slot)
+		if ok and type(link) == "string" then
+			local okS, sc = pcall(F.ScoreItem, link, slot == 17)
+			sc = okS and plainNum(sc) or nil
+			if sc and sc > 0 then sum = sum + sc end
+		end
+	end
+	return sum > 0 and sum or nil
+end
+function UI.gearPct(points, total) return (plainNum(points) or 0) * 100 / ((total and total > 0) and total or UI.GEAR_NOMINAL_TOTAL) end
+function UI.gearPctText(pct, points)
+	return strfmt(pct < 10 and "+%.1f%% (+%d)" or "+%d%% (+%d)", pct < 10 and pct or floor(pct + 0.5), floor((plainNum(points) or 0) + 0.5))
+end
 function UI.gearWindow(open)
 	if open then S.gearForce = true; S.gearView = nil; pcall(UI.gearScanStart) end
 	pcall(UI.refreshBuiltin)
 end
--- The verdict for one upgrade, from two numbers: the gain (Forever Leveling BiS, percent) and the price as a share of his gold.
--- Leveling gear is replaced within a few levels, so no single item should take most of the purse.
---   BUY         a real gain for small money:  gain >= 5 and price <= 10% of gold, or gain >= 10 and price <= 25%
---   CHEAP WIN   any gain of 2 or more for pocket change (price <= 3% of gold)
---   BIG, PRICEY gain >= 10 but it takes 25% to 60% of his gold: his call
+-- The verdict for one upgrade, from two numbers: the gain as a percent of his whole gear's score (UI.gearPct) and the price as a
+-- share of his gold. Leveling gear is replaced within a few levels, so no single item should take most of the purse.
+--   BUY         a real gain for small money:  gain >= 2% and price <= 10% of gold, or gain >= 4% and price <= 25%
+--   CHEAP WIN   a gain of 1% or more for pocket change (price <= 3% of gold)
+--   WORTH IT    1.5% or more for 15% of gold or less
+--   BIG, PRICEY gain >= 4% but it takes 25% to 60% of his gold: his call
 --   TOO DEAR    price above 60% of his gold (or more than he has)
---   SKIP        gain under 2, or a small gain that is not cheap
-function UI.gearVerdict(gain, price, money)
+--   SKIP        gain under 1%, or a small gain that is not cheap
+function UI.gearVerdict(pct, price, money)
 	local share = (money and money > 0) and (price / money) or 99
 	if share > 0.6 then return "TOO DEAR", "#ff5a36" end
-	if (gain >= 5 and share <= 0.10) or (gain >= 10 and share <= 0.25) then return "BUY", "#5bd37a" end
-	if gain >= 2 and share <= 0.03 then return "CHEAP WIN", "#5bd37a" end
-	if gain >= 3 and share <= 0.15 then return "WORTH IT", "#9be36a" end
-	if gain >= 10 then return "BIG, PRICEY", "#f5c518" end
+	if (pct >= 2 and share <= 0.10) or (pct >= 4 and share <= 0.25) then return "BUY", "#5bd37a" end
+	if pct >= 1 and share <= 0.03 then return "CHEAP WIN", "#5bd37a" end
+	if pct >= 1.5 and share <= 0.15 then return "WORTH IT", "#9be36a" end
+	if pct >= 4 then return "BIG, PRICEY", "#f5c518" end
 	return "SKIP", "#8a8a8a"
 end
 local QUALITY_HEX = { [0] = "#9d9d9d", [1] = "#ffffff", [2] = "#1eff00", [3] = "#0070dd", [4] = "#a335ee", [5] = "#ff8000" }
@@ -3032,39 +3056,41 @@ local function buildAhGear()
 		add({ type = "text", text = strfmt("Rating random-stat items: %d of %d auctions...", min(G.repI or 0, G.repN or 0), G.repN or 0), muted = true })
 	else
 		local money = plainNum(call(GetMoney)) or 0
+		local total = UI.gearTotal()
+		local function pct(g) return UI.gearPct(g, total) end
 		local buyN, buyCost, none = 0, 0, {}
 		local deals = {}                                       -- what the Buy all button walks through, in this order
 		S.gearBought = S.gearBought or {}
 		for _, slot in ipairs(GEAR_ORDER) do
 			local b = G.best[slot]
 			if b and not b.link then b.price = livePrice(b.id, b.price) end   -- Auctionator's newest price (by base item: not for an exact random-stat link)
-			if b and b.gain >= 1 then
-				local verdict, hex = UI.gearVerdict(b.gain, b.price, money)
+			if b and pct(b.gain) >= 0.5 then
+				local verdict, hex = UI.gearVerdict(pct(b.gain), b.price, money)
 				local label = itemLabel(b.id, b.link)
 				if not label then G.needNames = true; label = "loading..." end
 				local GOOD = { BUY = 3, ["CHEAP WIN"] = 2, ["WORTH IT"] = 1 }
 				local bought = S.gearBought[b.link or b.id]
 				if GOOD[verdict] then buyN = buyN + 1; buyCost = buyCost + b.price; if not bought then deals[#deals + 1] = { id = b.id, link = b.link, gain = b.gain, price = b.price, slot = slot } end end
-				add({ type = "text", size = 11, text = strfmt("[c=%s]%s[/c]  %s: %s  +%d%%  %s%s", hex, verdict, slot, label, floor(b.gain + 0.5), coin(b.price), bought and "  [c=#5bd37a]bought[/c]" or "") })
+				add({ type = "text", size = 11, text = strfmt("[c=%s]%s[/c]  %s: %s  %s  %s%s", hex, verdict, slot, label, UI.gearPctText(pct(b.gain), b.gain), coin(b.price), bought and "  [c=#5bd37a]bought[/c]" or "") })
 				-- the best one is not a buy: the biggest upgrade for this slot that IS (any quality), so a cheap green is not missed
 				if not GOOD[verdict] then
 					local alt, altV, altHex
 					for _, c in ipairs((G.cands and G.cands[slot]) or {}) do
-						if c ~= b and (c.link or c.id) ~= (b.link or b.id) and c.gain >= 2 then
-							local cv, ch = UI.gearVerdict(c.gain, c.price, money)
+						if c ~= b and (c.link or c.id) ~= (b.link or b.id) and pct(c.gain) >= 1 then
+							local cv, ch = UI.gearVerdict(pct(c.gain), c.price, money)
 							if GOOD[cv] and (not alt or c.gain > alt.gain or (c.gain == alt.gain and c.price < alt.price)) then alt, altV, altHex = c, cv, ch end
 						end
 					end
 					if alt then
 						if not alt.link then alt.price = livePrice(alt.id, alt.price) end
-						altV, altHex = UI.gearVerdict(alt.gain, alt.price, money)
+						altV, altHex = UI.gearVerdict(pct(alt.gain), alt.price, money)
 						if GOOD[altV] then
 							local al = itemLabel(alt.id, alt.link)
 							if not al then G.needNames = true; al = "loading..." end
 							buyN = buyN + 1; buyCost = buyCost + alt.price
 							local altBought = S.gearBought[alt.link or alt.id]
 							if not altBought then deals[#deals + 1] = { id = alt.id, link = alt.link, gain = alt.gain, price = alt.price, slot = slot } end
-							add({ type = "text", size = 11, indent = 10, text = strfmt("[c=%s]%s[/c]  instead: %s  +%d%%  %s%s", altHex, altV, al, floor(alt.gain + 0.5), coin(alt.price), altBought and "  [c=#5bd37a]bought[/c]" or "") })
+							add({ type = "text", size = 11, indent = 10, text = strfmt("[c=%s]%s[/c]  instead: %s  %s  %s%s", altHex, altV, al, UI.gearPctText(pct(alt.gain), alt.gain), coin(alt.price), altBought and "  [c=#5bd37a]bought[/c]" or "") })
 						end
 					end
 				end
@@ -3103,7 +3129,9 @@ local function buildAhGear()
 		end
 		local okT, clock = pcall(function() return date("%H:%M") end)
 		add({ type = "text", size = 10, muted = true, text = strfmt("Updated %s. It rates when you open the auction house and after a new scan; /wfui gear rate rates now. Gold changes only change the verdicts.", okT and clock or "now") })
-		add({ type = "text", size = 10, muted = true, text = "BUY: clear gain for under a tenth of your gold. CHEAP WIN: small gain, pocket change. WORTH IT: 3% or more for under 15% of your gold. When the best item for a slot is not a buy, the line under it is the biggest upgrade that is. BIG, PRICEY: 10% or more but a quarter or more of your gold. TOO DEAR: over 60% of your gold. " ..
+		add({ type = "text", size = 10, muted = true, text = total and strfmt("Gains are a share of your whole gear's score (%d points in Forever Leveling BiS), with the points in brackets. Its tooltip's %% compares only with the one item replaced, so it reads higher.", floor(total + 0.5))
+			or strfmt("[c=#f5c518]Your worn gear could not be scored yet, so the %% assumes a gear score of %d.[/c]", UI.GEAR_NOMINAL_TOTAL) })
+		add({ type = "text", size = 10, muted = true, text = "BUY: 2% or more for under a tenth of your gold, or 4% for under a quarter. CHEAP WIN: 1% or more for pocket change (3% of your gold). WORTH IT: 1.5% or more for under 15%. When the best item for a slot is not a buy, the line under it is the biggest upgrade that is. BIG, PRICEY: 4% or more but a quarter or more of your gold. TOO DEAR: over 60% of your gold. " ..
 			(((G.variants or 0) + (G.browsed or 0)) > 0 and strfmt("Random-stat items (of the Owl and so on): %d rated from this visit's scan, %d from what you browsed.", G.variants or 0, G.browsed or 0)
 				or "Random-stat items (of the Owl and so on) are rated from exact auctions: run the Crafter's Journal scan this visit, or search or browse for an item, and they join this list.") })
 	end
@@ -3193,7 +3221,7 @@ do
 		local list = {}
 		for _, d in ipairs(deals) do if not (S.gearBought and S.gearBought[d.link or d.id]) then list[#list + 1] = d end end
 		if #list == 0 then UI.mentorSay("nothing left to buy"); return end
-		S.gearBuy = { state = "browse", list = list, i = 0, money = S.gearDealsMoney or plainNum(call(GetMoney)) or 0, bought = 0, spent = 0, skipped = 0 }
+		S.gearBuy = { state = "browse", list = list, i = 0, money = S.gearDealsMoney or plainNum(call(GetMoney)) or 0, total = UI.gearTotal(), bought = 0, spent = 0, skipped = 0 }
 		UI.gearBuyNext()
 	end
 	-- the browse answer: every row of this item (each random suffix is its own row); the deal's own suffix is searched first
@@ -3237,7 +3265,7 @@ do
 				end
 				if gain and gain >= d.gain - 0.5 then
 					if not cheapest or buy < cheapest then cheapest = buy end
-					local v = UI.gearVerdict(gain, buy, B.money)
+					local v = UI.gearVerdict(UI.gearPct(gain, B.total), buy, B.money)
 					if GOOD[v] and buy <= money and (not best or buy < best.price or (buy == best.price and gain > best.gain)) then
 						best = { auctionID = r.auctionID, price = buy, gain = gain, verdict = v, link = link }
 					end
@@ -3265,7 +3293,7 @@ do
 		S.gearBought = S.gearBought or {}
 		S.gearBought[d.link or d.id] = true
 		B.bought, B.spent = (B.bought or 0) + 1, (B.spent or 0) + c.price
-		UI.mentorSay(strfmt("bought %s for %s (+%d%%)", c.link or shown(d), coin(c.price), floor(c.gain + 0.5)))
+		UI.mentorSay(strfmt("bought %s for %s (%s)", c.link or shown(d), coin(c.price), UI.gearPctText(UI.gearPct(c.gain, B.total), c.gain)))
 		UI.gearBuyNext()
 	end
 	-- the button's words and colour for each step
