@@ -988,7 +988,13 @@ def cmd_points(a):
     while True:
         if a.watch:
             wait_for_local_game()
-        feed = read_feed(a)
+            try:
+                feed = read_feed(a)
+            except SystemExit:                        # feed unreachable (tunnel or Tailscale down): keep watching, do not exit
+                time.sleep(a.every)
+                continue
+        else:
+            feed = read_feed(a)
         if a.watch:                                   # once a minute while playing: the XP and gold series for `wowui insights`
             try:
                 from . import progress as PG

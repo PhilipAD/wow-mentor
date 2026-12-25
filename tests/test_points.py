@@ -24,6 +24,23 @@ class PointsTests(unittest.TestCase):
         self.assertNotRegex(text.lower(), r"\blevel\b|\bxp\b|—|–")
         self.assertIn("Spend on", P.compose(TAL, "", {"free": 1, "spent": {}})["legacy"])
 
+    def test_live_27_points_go_to_shadow_mastery_then_wrack(self):
+        live = ("  Soul Siphon #17804 rank 3/3\n  Siphon Life #18265 rank 1/1\n  Nightfall #18094 rank 2/2\n  Amplify Curse #18288 rank 1/1\n"
+                "  Pandemic #427712 rank 3/3\n  Fel Concentration #17783 rank 3/3\n  Improved Drains #403511 rank 3/3\n"
+                "  Improved Life Tap #18182 rank 2/2\n  Improved Corruption #17810 rank 5/5\n  Suppression #18174 rank 4/5\nHasUnspentTalentPoints: true")
+        t = P.parse_talents(live)
+        self.assertEqual(t["spent"], 27)
+        picks = [p[0] for p in P.next_talents(t["ranks"], t["spent"], 6)]
+        self.assertEqual(picks, ["Shadow Mastery", "Shadow Mastery", "Shadow Mastery", "Wrack", "Shadow Mastery", "Shadow Mastery"])
+        self.assertNotIn("Curse of Exhaustion", " ".join(P.compose(live, "", {"free": 0, "spent": {}}).values()))
+        self.assertIn("Shadow Mastery (1 of 5)", P.compose(live, "", {"free": 0, "spent": {}})["talent"])
+
+    def test_no_talents_read_never_restarts_the_plan(self):
+        lines = P.compose("", "", {"free": 0, "spent": {}})
+        self.assertIn("not read from the game yet", lines["talent"])
+        self.assertNotIn("Improved Corruption", lines["talent"])
+        self.assertEqual(lines["then"], "")
+
     def test_unspent_point_is_flagged(self):
         lines = P.compose(TAL.replace("false", "true"), "", {"free": 0, "spent": {}})
         self.assertTrue(lines["talent"].startswith("Talent point to spend now"))
