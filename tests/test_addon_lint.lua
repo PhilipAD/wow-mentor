@@ -133,7 +133,7 @@ for _, n in ipairs(FILES) do
 		if code(l):find('SetScript%("OnUpdate"') and not code(l):find("OnUpdate\"%s*,%s*nil") then onupdate[#onupdate + 1] = { n, i } end
 	end
 end
-check(#onupdate == 3, "expected exactly 3 OnUpdate scripts (panel driver, toast fade, waypoint HUD), found " .. #onupdate)
+check(#onupdate == 5, "expected exactly 5 OnUpdate scripts (panel driver, toast fade, waypoint HUD, range ruler, AH buy-all button), found " .. #onupdate)
 for _, o in ipairs(onupdate) do
 	local n, i = o[1], o[2]
 	local body = table.concat(lines[n], "\n", i, math.min(#lines[n], i + 8))

@@ -1000,6 +1000,108 @@ render.hpbar = function(P, c, x, w, y)
 	end
 	return (c.height or 5) + 3
 end
+-- The range ruler (added 12 Dec 2026): 0 to 40 yards, coloured by what each distance means against this target's class
+-- (Range.lua), a white marker where he is now, and under it the distance and which way to step. It redraws itself ten times a
+-- second from UI.rangeNow, so it moves while the window stands still; in his danger zone the whole ruler pulses red.
+do   -- own block: the file is at Lua's 200 top-level locals limit
+local RCOL = { red = { 0.86, 0.2, 0.18 }, gold = { 0.96, 0.77, 0.09 }, green = { 0.3, 0.8, 0.3 } }
+local GENERIC = { { 0, 6, "red", "out", "melee range" }, { 6, 20, "green", "hold", "Fear and Drain range" },
+	{ 20, 30, "green", "hold", "DoT range" }, { 30, 40, "gold", "in", "out of your range" } }
+local RMAX = 40
+local function rangeFrame(P)
+	if P.range then return P.range end
+	local f = CreateFrame("Frame", nil, P.body)
+	f.bg = f:CreateTexture(nil, "BACKGROUND"); f.bg:SetColorTexture(0, 0, 0, 0.6)
+	f.zone = {}
+	for i = 1, 6 do f.zone[i] = f:CreateTexture(nil, "BORDER") end
+	f.tick, f.tickT = {}, {}
+	for i, yd in ipairs({ 10, 20, 30 }) do
+		f.tick[i] = f:CreateTexture(nil, "ARTWORK"); f.tick[i]:SetColorTexture(0, 0, 0, 0.7)
+		f.tickT[i] = f:CreateFontString(nil, "OVERLAY"); f.tickT[i]:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 8, "OUTLINE"); f.tickT[i]:SetText(yd)
+	end
+	f.span = f:CreateTexture(nil, "ARTWORK"); f.span:SetColorTexture(1, 1, 1, 0.28)
+	f.mark = f:CreateTexture(nil, "OVERLAY"); f.mark:SetColorTexture(1, 1, 1, 1)
+	f.edge = {}
+	for i = 1, 4 do f.edge[i] = f:CreateTexture(nil, "OVERLAY"); f.edge[i]:SetColorTexture(1, 0.15, 0.1, 1) end
+	f.dist = f:CreateFontString(nil, "OVERLAY"); f.dist:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 14, "OUTLINE")
+	f.adv = f:CreateFontString(nil, "OVERLAY"); f.adv:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 12, "OUTLINE"); f.adv:SetJustifyH("LEFT")
+	f.acc = 0
+	f:SetScript("OnUpdate", function(self, el)
+		self.acc = self.acc + el
+		if self.acc < 0.1 then return end
+		self.acc = 0
+		if not S.rangeWanted then self:Hide() return end
+		pcall(UI.rangeDraw, self)
+	end)
+	P.range = f
+	return f
+end
+function UI.rangeDraw(f)
+	local w, barH = f.w, 12
+	local hostile = truthy(call(UnitExists, "target")) and truthy(call(UnitCanAttack, "player", "target")) and not truthy(call(UnitIsDead, "target"))
+	local zones = GENERIC
+	if hostile and truthy(call(UnitIsPlayer, "target")) then
+		local _, cls = UnitClass("target")
+		if not (issecretvalue and issecretvalue(cls)) then zones = (UI.rangeZones and UI.rangeZones(cls)) or GENERIC end
+	end
+	if f.zonesFor ~= zones then                                    -- lay the coloured zones out once per class
+		f.zonesFor = zones
+		for i, t in ipairs(f.zone) do
+			local z = zones[i]
+			if z then
+				local a, b = floor(w * z[1] / RMAX), floor(w * min(RMAX, z[2]) / RMAX)
+				local c = RCOL[z[3]] or RCOL.gold
+				t:SetColorTexture(c[1], c[2], c[3], 0.55); t:ClearAllPoints(); t:SetPoint("TOPLEFT", f, "TOPLEFT", a, 0); t:SetSize(max(1, b - a), barH); t:Show()
+			else t:Hide() end
+		end
+	end
+	local r = hostile and UI.rangeNow and UI.rangeNow("target")
+	if not r then
+		f.mark:Hide(); f.span:Hide(); for _, e in ipairs(f.edge) do e:Hide() end
+		f.dist:SetText(""); f.adv:SetText("|cff9a9a9arange: no enemy targeted|r")
+		return
+	end
+	local d = min(RMAX, r.d or RMAX)
+	f.mark:ClearAllPoints(); f.mark:SetPoint("TOPLEFT", f, "TOPLEFT", floor(w * d / RMAX) - 1, 3); f.mark:SetSize(3, barH + 6); f.mark:Show()
+	local hi = min(RMAX, r.hi or RMAX)
+	if r.live then f.span:Hide()
+	else                                                           -- only the game's bracket: show where he can be
+		local a = floor(w * min(RMAX, r.lo) / RMAX)
+		f.span:ClearAllPoints(); f.span:SetPoint("TOPLEFT", f, "TOPLEFT", a, 0); f.span:SetSize(max(2, floor(w * hi / RMAX) - a), barH); f.span:Show()
+	end
+	local z = UI.rangeZoneAt(zones, d)
+	local c = RCOL[z and z[3] or "gold"]
+	local hexc = ("%02x%02x%02x"):format(floor(c[1] * 255), floor(c[2] * 255), floor(c[3] * 255))
+	local yd = r.live and ("%d yd"):format(floor(d + 0.5)) or (r.hi and ("%d-%d yd"):format(r.lo, r.hi) or (">%d yd"):format(r.lo))
+	f.dist:SetText("|cff" .. hexc .. yd .. "|r")
+	local step = (z and z[4] == "out") and "<< BACK UP  " or ((z and z[4] == "in") and "CLOSE IN >>  " or "HOLD  ")
+	f.adv:SetText("|cff" .. hexc .. step .. "|r|cffffffff" .. (z and z[5] or "") .. "|r")
+	local danger = z and z[3] == "red"
+	local a = danger and (0.55 + 0.45 * math.sin(GetTime() * 10)) or 0
+	for _, e in ipairs(f.edge) do e:SetShown(danger); e:SetAlpha(a) end
+end
+render.rangebar = function(P, c, x, w, y)
+	local f = rangeFrame(P)
+	f:ClearAllPoints(); f:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y); f:SetSize(w, 34); f.w = w
+	f.bg:SetAllPoints(f); f.bg:SetHeight(12); f.bg:ClearAllPoints(); f.bg:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0); f.bg:SetSize(w, 12)
+	for i, yd in ipairs({ 10, 20, 30 }) do
+		local px = floor(w * yd / RMAX)
+		f.tick[i]:ClearAllPoints(); f.tick[i]:SetPoint("TOPLEFT", f, "TOPLEFT", px, 0); f.tick[i]:SetSize(1, 12)
+		f.tickT[i]:ClearAllPoints(); f.tickT[i]:SetPoint("TOP", f, "TOPLEFT", px, -1)
+	end
+	local e = f.edge
+	e[1]:ClearAllPoints(); e[1]:SetPoint("BOTTOMLEFT", f, "TOPLEFT", -2, 0); e[1]:SetSize(w + 4, 2)
+	e[2]:ClearAllPoints(); e[2]:SetPoint("TOPLEFT", f, "TOPLEFT", -2, -12); e[2]:SetSize(w + 4, 2)
+	e[3]:ClearAllPoints(); e[3]:SetPoint("TOPRIGHT", f, "TOPLEFT", 0, 2); e[3]:SetSize(2, 16)
+	e[4]:ClearAllPoints(); e[4]:SetPoint("TOPLEFT", f, "TOPLEFT", w, 2); e[4]:SetSize(2, 16)
+	f.dist:ClearAllPoints(); f.dist:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -16)
+	f.adv:ClearAllPoints(); f.adv:SetPoint("LEFT", f.dist, "RIGHT", 8, 0); f.adv:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+	f.zonesFor = nil
+	f:Show()
+	pcall(UI.rangeDraw, f)
+	return 36
+end
+end
 -- a plain filled bar (0 to 1) drawn from a number the window already holds (the idle meter)
 render.meter = function(P, c, x, w, y)
 	local b = nextBar(P)
@@ -2931,6 +3033,8 @@ local function buildAhGear()
 	else
 		local money = plainNum(call(GetMoney)) or 0
 		local buyN, buyCost, none = 0, 0, {}
+		local deals = {}                                       -- what the Buy all button walks through, in this order
+		S.gearBought = S.gearBought or {}
 		for _, slot in ipairs(GEAR_ORDER) do
 			local b = G.best[slot]
 			if b and not b.link then b.price = livePrice(b.id, b.price) end   -- Auctionator's newest price (by base item: not for an exact random-stat link)
@@ -2939,8 +3043,9 @@ local function buildAhGear()
 				local label = itemLabel(b.id, b.link)
 				if not label then G.needNames = true; label = "loading..." end
 				local GOOD = { BUY = 3, ["CHEAP WIN"] = 2, ["WORTH IT"] = 1 }
-				if GOOD[verdict] then buyN = buyN + 1; buyCost = buyCost + b.price end
-				add({ type = "text", size = 11, text = strfmt("[c=%s]%s[/c]  %s: %s  +%d%%  %s", hex, verdict, slot, label, floor(b.gain + 0.5), coin(b.price)) })
+				local bought = S.gearBought[b.link or b.id]
+				if GOOD[verdict] then buyN = buyN + 1; buyCost = buyCost + b.price; if not bought then deals[#deals + 1] = { id = b.id, link = b.link, gain = b.gain, price = b.price, slot = slot } end end
+				add({ type = "text", size = 11, text = strfmt("[c=%s]%s[/c]  %s: %s  +%d%%  %s%s", hex, verdict, slot, label, floor(b.gain + 0.5), coin(b.price), bought and "  [c=#5bd37a]bought[/c]" or "") })
 				-- the best one is not a buy: the biggest upgrade for this slot that IS (any quality), so a cheap green is not missed
 				if not GOOD[verdict] then
 					local alt, altV, altHex
@@ -2957,7 +3062,9 @@ local function buildAhGear()
 							local al = itemLabel(alt.id, alt.link)
 							if not al then G.needNames = true; al = "loading..." end
 							buyN = buyN + 1; buyCost = buyCost + alt.price
-							add({ type = "text", size = 11, indent = 10, text = strfmt("[c=%s]%s[/c]  instead: %s  +%d%%  %s", altHex, altV, al, floor(alt.gain + 0.5), coin(alt.price)) })
+							local altBought = S.gearBought[alt.link or alt.id]
+							if not altBought then deals[#deals + 1] = { id = alt.id, link = alt.link, gain = alt.gain, price = alt.price, slot = slot } end
+							add({ type = "text", size = 11, indent = 10, text = strfmt("[c=%s]%s[/c]  instead: %s  +%d%%  %s%s", altHex, altV, al, floor(alt.gain + 0.5), coin(alt.price), altBought and "  [c=#5bd37a]bought[/c]" or "") })
 						end
 					end
 				end
@@ -2977,7 +3084,12 @@ local function buildAhGear()
 		add({ type = "divider" })
 		if buyN > 0 then
 			add({ type = "text", size = 11, text = strfmt("[c=#5bd37a]Buy list: %d item%s for %s[/c] (%d%% of your gold).", buyN, buyN == 1 and "" or "s", coin(buyCost), floor(buyCost / max(money, 1) * 100 + 0.5)) })
-		else
+		end
+		S.gearDeals, S.gearDealsMoney = deals, money
+		if #deals > 0 or (S.gearBuy and S.gearBuy.state ~= "idle") then
+			add({ type = "ahbuy" })
+		end
+		if buyN == 0 then
 			add({ type = "text", size = 11, muted = true, text = "Nothing here is worth buying right now." })
 		end
 		local T = (not showSnap) and G.timing or (showSnap and showSnap.scan)
@@ -3000,6 +3112,230 @@ local function buildAhGear()
 		visibility = { window = "auction" }, children = kids }
 end
 UI.registerBuiltin({ id = "sys-ahgear", key = "ahgear", hide = "hideAhGear", build = buildAhGear })
+---------------------------------------------------------------- Buy all: the deals in the auction gear window, one click each
+-- The game lets an addon buy an auction only inside the player's own click (PlaceBid needs a hardware event), so one click can
+-- buy one auction. Buy all walks the list for him: it finds the next deal's live auction by itself (a search by name, then the
+-- item's auctions), and the button then reads "CLICK: buy <item> <price>". Each found auction is rated again before it is
+-- offered: Forever Leveling BiS gain, and the price against the gold he had when he pressed Buy all. Only a BUY, CHEAP WIN or
+-- WORTH IT he can pay for is offered; anything gone, dearer or weaker is skipped with a line in chat. Right-click stops.
+do
+	local GOOD = { BUY = true, ["CHEAP WIN"] = true, ["WORTH IT"] = true }
+	S.gearBuy = { state = "idle" }
+	local function sorts()
+		local po = (Enum and Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price) or 0
+		return { { sortOrder = po, reverseSort = false } }
+	end
+	local function nameOf(id, link)
+		local ok, n = pcall((C_Item and C_Item.GetItemInfo) or GetItemInfo, id)
+		n = ok and plainStr(n) or nil
+		if not n and C_Item and C_Item.GetItemNameByID then local ok2, n2 = pcall(C_Item.GetItemNameByID, id); n = ok2 and plainStr(n2) or nil end
+		if not n and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+		return n
+	end
+	local function shown(d) return (d and (d.link and d.link:match("%[(.-)%]") or nameOf(d.id))) or ("item " .. tostring(d and d.id)) end
+	-- the random suffix a deal's link carries: a real link's 7th field, or the number a browse-built link ends with
+	local function suffixOf(link)
+		if not link then return nil end
+		local body = link:match("item:[^|]+") or link
+		local parts, n = {}, 0
+		for f in (body .. ":"):gmatch("([^:]*):") do n = n + 1; parts[n] = f end
+		local s = tonumber(parts[8] or "")
+		if s and s ~= 0 then return math.abs(s) end
+		s = tonumber(body:match(":1:(%-?%d+)$") or "")
+		return s and math.abs(s) or nil
+	end
+	local function redraw() pcall(UI.refreshBuiltin) end
+	function UI.gearBuyStop(why)
+		local B = S.gearBuy
+		if B.state ~= "idle" and why then UI.mentorSay(why) end
+		S.gearBuy = { state = "idle" }
+		redraw()
+	end
+	local function skip(why)
+		local B = S.gearBuy
+		B.skipped = (B.skipped or 0) + 1
+		UI.mentorSay(strfmt("skipped %s: %s", shown(B.list[B.i]), why))
+		UI.gearBuyNext()
+	end
+	-- sends the query the current step needs; waits (the pump retries) while the auction house is throttled or the name is not loaded
+	local function send()
+		local B, AH = S.gearBuy, C_AuctionHouse
+		if not AH then return UI.gearBuyStop("the auction house is not available") end
+		if AH.IsThrottledMessageSystemReady and not AH.IsThrottledMessageSystemReady() then B.waitSend = true; return end
+		local d = B.list[B.i]
+		if B.state == "browse" then
+			local name = nameOf(d.id)
+			if not name then B.waitSend = true; return end
+			B.waitSend = nil
+			local ok, err = pcall(AH.SendBrowseQuery, { searchString = name, sorts = sorts(), filters = {}, itemClassFilters = {} })
+			if not ok then return skip("the search failed (" .. tostring(err):sub(1, 60) .. ")") end
+		elseif B.state == "search" then
+			B.waitSend = nil
+			local ok, err = pcall(AH.SendSearchQuery, B.keys[B.ki], sorts(), true)
+			if not ok then return skip("the search failed (" .. tostring(err):sub(1, 60) .. ")") end
+		end
+		B.sentAt, B.reAt = now(), nil
+	end
+	function UI.gearBuyNext()
+		local B = S.gearBuy
+		B.i = (B.i or 0) + 1
+		B.cand, B.keys, B.ki, B.waitSend, B.reAt = nil, nil, nil, nil, nil
+		if B.i > #B.list then
+			B.state, B.doneAt = "done", now()
+			UI.mentorSay(strfmt("Buy all finished: %d bought for %s, %d skipped. The items are in your mailbox.", B.bought or 0, coin(B.spent or 0), B.skipped or 0))
+			redraw(); return
+		end
+		B.state = "browse"
+		send(); redraw()
+	end
+	function UI.gearBuyStart()
+		local deals = S.gearDeals or {}
+		local list = {}
+		for _, d in ipairs(deals) do if not (S.gearBought and S.gearBought[d.link or d.id]) then list[#list + 1] = d end end
+		if #list == 0 then UI.mentorSay("nothing left to buy"); return end
+		S.gearBuy = { state = "browse", list = list, i = 0, money = S.gearDealsMoney or plainNum(call(GetMoney)) or 0, bought = 0, spent = 0, skipped = 0 }
+		UI.gearBuyNext()
+	end
+	-- the browse answer: every row of this item (each random suffix is its own row); the deal's own suffix is searched first
+	local function onBrowse()
+		local B, AH = S.gearBuy, C_AuctionHouse
+		local d = B.list[B.i]
+		local rows = AH.GetBrowseResults() or {}
+		local want, first, rest = suffixOf(d.link), {}, {}
+		for _, r in ipairs(rows) do
+			local k = r.itemKey
+			if k and plainNum(k.itemID) == d.id then
+				local suf = math.abs(plainNum(k.itemSuffix) or 0)
+				if want and suf == want then first[#first + 1] = k else rest[#rest + 1] = k end
+			end
+		end
+		for _, k in ipairs(rest) do first[#first + 1] = k end
+		if #first == 0 then return skip("not on the auction house any more") end
+		B.keys, B.ki, B.state = first, 1, "search"
+		send()
+	end
+	-- the item's auctions: the cheapest one that is still a deal (rated again, same or better stats) and that he can pay for
+	local function onSearch(itemKey)
+		local B, AH = S.gearBuy, C_AuctionHouse
+		local d = B.list[B.i]
+		local key = B.keys[B.ki]
+		if type(itemKey) == "table" and plainNum(itemKey.itemID) ~= d.id then return end
+		local FLB = rawget(_G, "ForeverLevelingBiS_API")
+		local money = plainNum(call(GetMoney)) or 0
+		local n = plainNum(AH.GetNumItemSearchResults(key)) or 0
+		local best, cheapest, loading
+		for i = 1, min(n, 100) do
+			local r = AH.GetItemSearchResultInfo(key, i)
+			local buy = type(r) == "table" and plainNum(r.buyoutAmount)
+			if buy and buy > 0 and not r.containsOwnerItem and not r.containsAccountItem then
+				local link = plainStr(r.itemLink)
+				local gain = d.gain
+				if link and FLB and FLB.GetGain then
+					local ok, g, ld = pcall(FLB.GetGain, link)
+					if ok and ld then loading = true end
+					gain = ok and plainNum(g) or gain
+				end
+				if gain and gain >= d.gain - 0.5 then
+					if not cheapest or buy < cheapest then cheapest = buy end
+					local v = UI.gearVerdict(gain, buy, B.money)
+					if GOOD[v] and buy <= money and (not best or buy < best.price or (buy == best.price and gain > best.gain)) then
+						best = { auctionID = r.auctionID, price = buy, gain = gain, verdict = v, link = link }
+					end
+				end
+			end
+		end
+		if best then B.cand, B.state = best, "ready"; redraw(); return end
+		if loading and not B.reAt then B.reAt = now() + 0.6; return end      -- item records still arriving: look once more
+		if B.ki < #B.keys then B.ki = B.ki + 1; send(); return end
+		if cheapest then
+			if cheapest > money then return skip(strfmt("cheapest is %s, more than your gold", coin(cheapest))) end
+			return skip(strfmt("cheapest is now %s, no longer a deal", coin(cheapest)))
+		end
+		skip("already sold")
+	end
+	function UI.gearBuyClick(btn)
+		local B = S.gearBuy
+		if btn == "RightButton" then return UI.gearBuyStop("Buy all stopped") end
+		if B.state == "idle" or B.state == "done" then return UI.gearBuyStart() end
+		if B.state ~= "ready" or not B.cand then return end
+		local d, c = B.list[B.i], B.cand
+		if c.price > (plainNum(call(GetMoney)) or 0) then return skip("not enough gold left") end
+		local ok, err = pcall(C_AuctionHouse.PlaceBid, c.auctionID, c.price)
+		if not ok then return skip("the game refused the buy (" .. tostring(err):sub(1, 60) .. ")") end
+		S.gearBought = S.gearBought or {}
+		S.gearBought[d.link or d.id] = true
+		B.bought, B.spent = (B.bought or 0) + 1, (B.spent or 0) + c.price
+		UI.mentorSay(strfmt("bought %s for %s (+%d%%)", c.link or shown(d), coin(c.price), floor(c.gain + 0.5)))
+		UI.gearBuyNext()
+	end
+	-- the button's words and colour for each step
+	function UI.gearBuyLabel()
+		local B = S.gearBuy
+		local deals = S.gearDeals or {}
+		if B.state == "ready" and B.cand then
+			return strfmt("CLICK: buy %s  %s  (%d of %d)", shown(B.list[B.i]), coin(B.cand.price), B.i, #B.list), 0.36, 0.83, 0.48, true
+		elseif B.state == "browse" or B.state == "search" then
+			return strfmt("finding %s... (%d of %d)  right-click stops", shown(B.list[B.i]), B.i, #B.list), 0.96, 0.77, 0.09, false
+		end
+		local total = 0
+		for _, d in ipairs(deals) do total = total + (d.price or 0) end
+		local head = (B.state == "done") and strfmt("Bought %d, skipped %d.  ", B.bought or 0, B.skipped or 0) or ""
+		if #deals == 0 then return head .. "Nothing left to buy", 0.5, 0.5, 0.5, false end
+		return strfmt("%sBUY ALL  %d deal%s  ~%s", head, #deals, #deals == 1 and "" or "s", coin(total)), 0.36, 0.83, 0.48, true
+	end
+	render.ahbuy = function(P, c, x, w, y)
+		local size = (c.size or P.t.size) + 1
+		local label, r, g, b, on = UI.gearBuyLabel()
+		local fs = nextFS(P); setFont(fs, P, size); fs:SetJustifyH("CENTER"); fs:SetTextColor(1, 1, 1, 1)
+		fs:SetPoint("TOPLEFT", P.body, "TOPLEFT", x + 4, -(y + 5))
+		local th = measure(fs, w - 8, label, size)
+		local h = th + 10
+		local bg = nextTex(P, "BACKGROUND"); bg:SetColorTexture(r, g, b, on and 0.45 or 0.2)
+		bg:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y); bg:SetSize(w, h)
+		local row = nextRow(P)
+		row:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y); row:SetSize(w, h); row:EnableMouse(true)
+		pcall(row.RegisterForClicks, row, "LeftButtonUp", "RightButtonUp")
+		row:SetScript("OnClick", function(_, btn) local ok, err = pcall(UI.gearBuyClick, btn); if not ok then UI.mentorSay("Buy all: " .. tostring(err):sub(1, 80)) end end)
+		row:SetScript("OnEnter", function(self)
+			if not GameTooltip then return end
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:AddLine("Buy all deals")
+			GameTooltip:AddLine("Buys the BUY, CHEAP WIN and WORTH IT items, one click per item (the game allows only one purchase per click).", 1, 1, 1, true)
+			GameTooltip:AddLine("Each auction is checked again first: still a deal at its live price, and you can pay for it. Right-click stops.", 1, 1, 1, true)
+			GameTooltip:Show()
+		end)
+		row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+		return h + 4
+	end
+	local bf = CreateFrame("Frame")
+	for _, ev in ipairs({ "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" }) do pcall(bf.RegisterEvent, bf, ev) end
+	bf:SetScript("OnEvent", function(_, ev, a1)
+		local B = S.gearBuy
+		if B.state == "idle" or B.state == "done" then return end
+		local ok, err = pcall(function()
+			if ev == "AUCTION_HOUSE_CLOSED" then UI.gearBuyStop("Buy all stopped: the auction house closed")
+			elseif ev == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then if B.waitSend then send() end
+			elseif ev == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" and B.state == "browse" and not B.waitSend then onBrowse()
+			elseif ev == "ITEM_SEARCH_RESULTS_UPDATED" and B.state == "search" and not B.waitSend then onSearch(a1) end
+		end)
+		if not ok then UI.gearBuyStop("Buy all stopped: " .. tostring(err):sub(1, 80)) end
+	end)
+	-- the pump: retries a waiting query, looks again once item records arrive, and gives up on a step with no answer in 8 s
+	local acc = 0
+	bf:SetScript("OnUpdate", function(_, el)
+		acc = acc + (el or 0)
+		if acc < 0.25 then return end
+		acc = 0
+		local B = S.gearBuy
+		if B.state ~= "browse" and B.state ~= "search" then return end
+		local ok, err = pcall(function()
+			if B.waitSend then send()
+			elseif B.reAt and now() >= B.reAt then B.reAt = now() + 999; onSearch(nil)
+			elseif B.sentAt and now() - B.sentAt > 8 then skip("the auction house did not answer") end
+		end)
+		if not ok then UI.gearBuyStop("Buy all stopped: " .. tostring(err):sub(1, 80)) end
+	end)
+end
 -- the game says when an item's record has arrived: redraw at once so a name replaces "loading..."
 local gearEv = CreateFrame("Frame")
 for _, e in ipairs({ "GET_ITEM_INFO_RECEIVED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_MONEY" }) do pcall(gearEv.RegisterEvent, gearEv, e) end
@@ -3271,7 +3607,7 @@ local CAST_COLOR = { casting = "#f5c518", landed = "#5fd35f" }
 function UI.comboCast(name, guid, t)                         -- he finished casting `name` (on `guid`, when it is a lasting spell)
 	t = t or now()
 	if guid ~= nil then S.lastCast = { spell = name, key = guid, at = t } end
-	if COOLDOWN[name] then S.myCds[name] = t end
+	if COOLDOWN[name] or (DB.cdLen and DB.cdLen[name] and DB.cdLen[name] >= 8) then S.myCds[name] = t end
 	if name == "Rain of Fire" then S.rofCastAt = t end
 	if DUR[name] and guid then
 		local g = S.myDots[guid]; if not g then g = {}; S.myDots[guid] = g end
@@ -3293,13 +3629,19 @@ function UI.comboLeft(name, guid, unit)
 	-- enemies' auras and the question then answers "not there" for a DoT that is ticking. So a found aura is always believed, and
 	-- "not there" only counts once the game HAS shown that very aura (then it really ended, or was dispelled).
 	local found, left = false, nil
-	pcall(function()
+	-- only ask the game about THIS enemy: a row without its own unit used to read the main target's auras, so its timer jumped
+	-- between two enemies and cleared itself. Not sure it is him: keep the timer from the cast.
+	local u = unit or "target"
+	-- a row with its own unit reads that unit; a row without one reads "target" only when it IS the main target (same key, whatever
+	-- form the key has: id, nameplate, or name inside dungeons)
+	local same = unit ~= nil or guid == nil or guid == S.comboMainKey
+	if same then pcall(function()
 		if not (AuraUtil and AuraUtil.FindAuraByName) then return end
-		local r = { AuraUtil.FindAuraByName(name, unit or "target", "HARMFUL|PLAYER") }
+		local r = { AuraUtil.FindAuraByName(name, u, "HARMFUL|PLAYER") }
 		if r[1] == nil or (issecretvalue and issecretvalue(r[1])) then return end
 		found = true
 		if not (issecretvalue and issecretvalue(r[6])) and type(r[6]) == "number" and r[6] > 0 then left = max(0, r[6] - now()) end
-	end)
+	end) end
 	local e = guid and S.myDots[guid] and S.myDots[guid][name]
 	local est = e and max(0, DUR[name] - (now() - e.at)) or 0
 	if found then
@@ -3307,20 +3649,32 @@ function UI.comboLeft(name, guid, unit)
 		if left then return left, false end
 		return (est > 0) and est or DUR[name], true
 	end
-	if e and e.seen and now() - e.at > 1.5 then S.myDots[guid][name] = nil; return 0, false end   -- it was visible and is gone: ended early
+	if same and e and e.seen and now() - e.at > 1.5 then S.myDots[guid][name] = nil; return 0, false end   -- it was visible and is gone: ended early
 	return est, true
 end
+-- Cooldowns survive from one fight to the next: whenever the game shows a cooldown, its end time is kept (S.cdEnd) and its length
+-- learned for good (DB.cdLen), so when the game hides cooldowns in the next fight the spell still shows as cooling down instead of
+-- ready. Before, only five spells had a fallback and every other one looked ready again as each new fight began.
+S.cdEnd = S.cdEnd or {}
 function UI.comboCooldown(name)
 	local left
 	pcall(function()
 		local cd = C_Spell and C_Spell.GetSpellCooldown and C_Spell.GetSpellCooldown(name)
 		if type(cd) == "table" and not (issecretvalue and (issecretvalue(cd.startTime) or issecretvalue(cd.duration))) and type(cd.duration) == "number" then
-			left = (cd.duration > 1.6) and max(0, cd.startTime + cd.duration - now()) or 0      -- 1.5 sec is only the global cooldown
+			if cd.duration > 1.6 and type(cd.startTime) == "number" then                    -- 1.5 sec is only the global cooldown
+				left = max(0, cd.startTime + cd.duration - now())
+				S.cdEnd[name] = cd.startTime + cd.duration
+				DB.cdLen = DB.cdLen or {}
+				if cd.duration >= 8 and (not DB.cdLen[name] or cd.duration > DB.cdLen[name]) then DB.cdLen[name] = floor(cd.duration + 0.5) end   -- under 8 s is an interrupt lockout, not a cooldown
+			else left = 0; S.cdEnd[name] = nil end
 		end
 	end)
 	if left ~= nil then return left end
+	local fromEnd = S.cdEnd[name] and max(0, S.cdEnd[name] - now()) or 0
 	local at = S.myCds[name]
-	return at and max(0, COOLDOWN[name] - (now() - at)) or 0
+	local len = (DB.cdLen and DB.cdLen[name] and DB.cdLen[name] >= 8 and DB.cdLen[name]) or COOLDOWN[name]
+	local fromCast = (at and len) and max(0, len - (now() - at)) or 0
+	return max(fromEnd, fromCast)
 end
 -- what each icon of the row looks like right now: up (seconds left), cd (seconds), casting, next (the one to press), or ready
 function UI.comboStates(seq, guid, unit)
@@ -3334,8 +3688,8 @@ function UI.comboStates(seq, guid, unit)
 		-- "casting" belongs to the enemy the cast is going to. On every other row the spell keeps showing what is on THAT enemy
 		-- (before: casting Immolate on a second mob hid the first mob's Immolate timer until the cast ended).
 		if casting == name and (S.myCastKey == nil or guid == nil or S.myCastKey == guid) then st = { state = "casting" }
-		elseif cd > 0.5 then st = { state = "cd", left = cd }
-		elseif left and left > 0.3 then st = { state = "up", left = left, est = est } end
+		elseif left and left > 0.3 then st = { state = "up", left = left, est = est }
+		elseif cd > 0.5 then st = { state = "cd", left = cd } end
 		if st.state == "ready" and not nextSet and casting == nil then st.state = "next"; nextSet = true end
 		out[i] = st
 	end
@@ -3367,6 +3721,10 @@ REACT["Summon Imp"] = { "nuke", "Summoning a demon" }; REACT["Summon Voidwalker"
 UI.comboReact = REACT
 function UI.comboNow(t)
 	if not t then return nil end
+	if t.player and UI.pvpNow then                            -- enemy player: the matchup coach (PvPCoach.lua) decides first
+		local okP, r = pcall(UI.pvpNow, t)
+		if okP and type(r) == "table" then return r end
+	end
 	local lost
 	pcall(function()
 		if C_LossOfControl and C_LossOfControl.GetActiveLossOfControlData then local d = C_LossOfControl.GetActiveLossOfControlData(1); lost = d and (plainStr(d.locType) or "control") end
@@ -3491,6 +3849,7 @@ function UI.comboFor(threats, pet, me)
 	local quiet = #threats == 0
 	if quiet then threats[1] = watching[1] end
 	local t = threats[1]
+	S.comboMainKey = t and t.guid or nil                       -- the DoT timers read "target" only for this key
 	if not t then                                              -- only an enemy player's pet or totem in view: its owner is close
 		if not pets[1] then return nil end
 		return { title = "Enemy pet in view", seq = onlyKnown({ "Fear", "Bane of Agony", "Corruption" }), note = pets[1].name .. " belongs to an enemy player. Its owner is close: look around.",
@@ -3546,6 +3905,10 @@ function UI.comboFor(threats, pet, me)
 		res.seq, res.note = onlyKnown({ "Fear", "Bane of Agony", "Corruption", "Drain Life" }), "Fear the nearest, Corruption on each, move toward guards or leave."
 	elseif t.player then
 		local c = PVP_COMBO[t.class or ""] or { { "Bane of Agony", "Corruption", "Fear", "Drain Life" }, "DoT, Fear, drain." }
+		do   -- the researched matchup row (PvPCoach.lua), when that file loaded
+			local okR, r = pcall(function() return UI.pvpRow and UI.pvpRow(t.class) end)
+			if okR and type(r) == "table" and type(r[1]) == "table" and #r[1] > 0 then c = r end
+		end
 		res.title = (quiet and "Player nearby" or "Player") .. (t.class and CLASS_NAME[t.class] and (": " .. CLASS_NAME[t.class]) or "") .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
 		res.seq, res.note, res.tuned = rowFor("pvp:" .. (t.class or "?"), c[1], c[2])
 	elseif n >= 4 then
@@ -3726,6 +4089,7 @@ function UI.idleSeconds(t, lastCast, combatAt, casting, moving, inCombat, contro
 	return nil
 end
 local function buildCombo()
+	S.rangeWanted = false          -- the range ruler shows only while the combo window holds it (set on every build, drawn or not)
 	if DB.hideCombo then return nil end
 	local threats = UI.comboThreats()
 	local shards
@@ -3838,7 +4202,22 @@ local function buildCombo()
 			else strip[#strip + 1] = { type = "spacer", height = 1 } end
 			-- his own health: the lifesavers light up when he is low
 			for _, sv in ipairs({ { "Healthstone", 0.5 }, { "Drain Life", 0.6 } }) do
-				local ok = (sv[1] == "Healthstone") or knows(sv[1])
+				local ok
+				if sv[1] == "Healthstone" then                      -- only a stone he carries and can use now (it has its own cooldown)
+					ok = false
+					pcall(function()
+						local cnt = (C_Item and C_Item.GetItemCount) or GetItemCount
+						local cdf = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+						for _, id in ipairs({ 5512, 19004, 19005, 5511, 19006, 19007, 5509, 19008, 19009, 5510, 19010, 19011, 9421, 19012, 19013 }) do
+							if (plainNum(cnt(id)) or 0) > 0 then
+								local s, d = cdf(id)
+								s, d = plainNum(s), plainNum(d)
+								ok = not (s and d and d > 1.6 and s + d - now() > 0.5)
+								return
+							end
+						end
+					end)
+				else ok = knows(sv[1]) end
 				strip[#strip + 1] = ok and { type = "icon", spell = SPELL_IDS[sv[1]], iconSize = 22, glow = "#ff5a36", tip = sv[1] .. ": your health is low", hp = { unit = "player", mode = "below", thr = sv[2], fallback = 0 } } or { type = "spacer", height = 1 }
 			end
 			add({ type = "row", gap = 4, children = strip })
@@ -3852,9 +4231,17 @@ local function buildCombo()
 		end
 		-- The other enemies, one row each, inside this window. Everything above this point has a fixed height on purpose: the rows
 		-- carry click-to-target buttons, and the game does not let those move during a fight.
+		if not DB.hideRange then add({ type = "rangebar" }); S.rangeWanted = true end      -- live distance ruler for this matchup (fixed height, Range.lua)
 		add({ type = "board", rows = S.boardMax or 0 })
 		if combo.now then
-			add({ type = "icon", spell = combo.now.spell and SPELL_IDS[combo.now.spell] or nil, texture = combo.now.texture, iconSize = 26, text = "[c=#ff5a36]" .. combo.now.text .. "[/c]" })
+			add({ type = "icon", spell = (combo.now.spell and SPELL_IDS[combo.now.spell]) or combo.now.spellId, item = combo.now.item, texture = combo.now.texture, iconSize = 26, text = "[c=#ff5a36]" .. combo.now.text .. "[/c]" })
+			if type(combo.now.also) == "table" then             -- the matchup coach's second and third hints (a potion, a buff to Devour)
+				for i, x in ipairs(combo.now.also) do
+					if i <= 2 and type(x) == "table" and x.text then
+						add({ type = "icon", spell = (x.spell and SPELL_IDS[x.spell]) or x.spellId, item = x.item, texture = x.texture, iconSize = 22, text = "[c=#f5c518]" .. x.text .. "[/c]" })
+					end
+				end
+			end
 		end
 		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] next  [c=#5fd35f]green[/c] on him  [c=#ff5a36]red[/c] cooldown" }) end
 		if combo.predict then add({ type = "text", size = 10, muted = true, text = combo.predict.sure and ("About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. ((combo.predict.len == "burst") and "burst it" or (combo.predict.len .. " fight"))) or ("Length not known yet for this one (" .. combo.predict.from .. " " .. combo.predict.secs .. " sec)") }) end
@@ -3862,7 +4249,11 @@ local function buildCombo()
 		-- every other enemy: picture, his own icons, then one line saying who he is and what he is doing
 		local function enemyRow(o, label)
 			local rc = { faceFor(o, 24) }
-			for i, name in ipairs(o.seq or {}) do rc[#rc + 1] = cellFor(name, o.states and o.states[i], 24) end
+			for i, name in ipairs(o.seq or {}) do   -- no cooldowns on the enemy rows: only whether each DoT is up or not
+				local st = o.states and o.states[i]
+				if st and st.state == "cd" then st = nil end
+				rc[#rc + 1] = cellFor(name, st, 24)
+			end
 			while #rc < 7 do rc[#rc + 1] = { type = "spacer", height = 1 } end
 			add({ type = "row", gap = 4, children = rc })
 			if label and label ~= "" and label ~= "Enemy" then add({ type = "text", size = 10, text = label }) end
@@ -4494,7 +4885,7 @@ function UI.boardTick()
 				ic.tex:SetShown(name ~= nil)
 				if name then
 					ic.tex:SetTexture(spellTexture(SPELL_IDS[name]) or "Interface\\Icons\\INV_Misc_QuestionMark")
-					local up, cd = x.state == "up", x.state == "cd"
+					local up, cd = x.state == "up", false          -- no cooldowns on the board: only whether each DoT is up or not
 					ic.tex:SetAlpha((up or cd) and 0.4 or 1); if ic.tex.SetDesaturated then ic.tex:SetDesaturated(up or cd) end
 					ic.tick:SetShown(up or cd)
 					ic.fs:SetText((up or cd) and (((up and x.est) and "~" or "") .. tostring(floor(x.left + 0.5))) or "")

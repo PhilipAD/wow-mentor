@@ -1,0 +1,355 @@
+-- PvPCoach.lua: warlock matchup knowledge for the combo window (researched 12 Dec 2026 from Wowhead Forever spell data,
+-- Blizzard hotfix notes and Forever fan guides; mirrors Stage 12 of the "60 PvP Pre-Honor Gear" guide).
+-- Advice only: nothing is cast, used or targeted for the player. Every game call is guarded, and anything the game hides
+-- (secret values in combat) simply gives no advice. If this file fails to load, the combo window falls back to its old rows.
+local UI = WoWFeedUI
+if type(UI) ~= "table" then return end
+local pcall, type, pairs, ipairs, tostring, tonumber = pcall, type, pairs, ipairs, tostring, tonumber
+local max = math.max
+
+local function now() return GetTime and GetTime() or 0 end
+local function secret(v) return (issecretvalue and v ~= nil and issecretvalue(v)) and true or false end
+local function num(v) if type(v) ~= "number" or secret(v) then return nil end return v end
+local function str(v) if type(v) ~= "string" or secret(v) then return nil end return v end
+
+local function knows(name)
+	local ok, info = pcall(function() return (C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(name)) or (GetSpellInfo and GetSpellInfo(name)) end)
+	return ok and info ~= nil
+end
+-- seconds left on one of his own spells (0 when ready or unknown)
+local function cdLeft(name)
+	local ok, v = pcall(function() return UI.comboCooldown and UI.comboCooldown(name) end)
+	if ok and type(v) == "number" then return v end
+	return 0
+end
+local function ready(name) return knows(name) and cdLeft(name) < 0.5 end
+
+-- the demon's own spells (Spell Lock, Devour Magic) live on the pet action bar
+local function petSpell(name)
+	local found, left = false, 0
+	pcall(function()
+		if not (UnitExists and UnitExists("pet")) then return end
+		for i = 1, 10 do
+			local n = str((GetPetActionInfo(i)))
+			if n == name then
+				found = true
+				local s, d = GetPetActionCooldown(i)
+				s, d = num(s), num(d)
+				if s and d and d > 1.6 then left = max(0, s + d - now()) end
+				return
+			end
+		end
+	end)
+	return found, left
+end
+local function petReady(name) local f, l = petSpell(name); return f and l < 0.5 end
+local function petFamily()
+	local ok, fam = pcall(UnitCreatureFamily, "pet")
+	return ok and str(fam) or nil
+end
+
+local function aura(unit, name, filter)
+	if not unit then return false end
+	local ok, r = pcall(function() return AuraUtil and AuraUtil.FindAuraByName and AuraUtil.FindAuraByName(name, unit, filter) end)
+	return ok and r ~= nil and not secret(r)
+end
+local function anyAura(unit, list, filter)
+	for _, n in ipairs(list) do if aura(unit, n, filter) then return n end end
+	return nil
+end
+
+-- items: count in bags, cooldown left, first usable
+local function count(id)
+	local ok, c = pcall((C_Item and C_Item.GetItemCount) or GetItemCount, id)
+	return (ok and num(c)) or 0
+end
+local function itemCd(id)
+	local left = 0
+	pcall(function()
+		local f = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+		local s, d = f(id)
+		s, d = num(s), num(d)
+		if s and d and d > 1.6 then left = max(0, s + d - now()) end
+	end)
+	return left
+end
+local function usable(ids)
+	for _, id in ipairs(ids) do if count(id) > 0 and itemCd(id) < 0.5 then return id end end
+	return nil
+end
+-- PvP trinket (Insignia / Medallion) in a trinket slot: item id and whether it is ready
+local function trinket()
+	local id, rdy
+	pcall(function()
+		for _, slot in ipairs({ 13, 14 }) do
+			local link = str(GetInventoryItemLink("player", slot))
+			if link and (link:find("Insignia") or link:find("Medallion")) then
+				id = GetInventoryItemID("player", slot)
+				local s, d = GetInventoryItemCooldown("player", slot)
+				s, d = num(s), num(d)
+				rdy = not (s and d and d > 1.6 and s + d - now() > 0.5)
+				return
+			end
+		end
+	end)
+	return id, rdy
+end
+
+local ITEMS = {
+	freeAction = { 5634, 287976 }, livingAction = { 20008 }, limitedInvuln = { 3387 }, restorative = { 9030 },
+	shadowProt = { 13459, 6048 }, frostProt = { 13456, 6050 }, fireProt = { 13457, 6049 }, natureProt = { 13458, 6052 },
+	swiftness = { 2459, 287975, 288898 }, purification = { 13462, 223912 }, jujuChill = { 12457 }, jujuEmber = { 12455 },
+	healing = { 18839, 13446, 223913, 3928, 288896, 1710, 223914, 287977, 929 },
+	healthstone = { 5512, 19004, 19005, 5511, 19006, 19007, 5509, 19008, 19009, 5510, 19010, 19011, 9421, 19012, 19013 },
+}
+local ICON = { devour = { id = 19505, tex = "Spell_Nature_Purge" }, lock = { id = 19244, tex = "Spell_Shadow_MindRot" },
+	perception = { id = 20600, tex = "Spell_Nature_Sleep" }, note = { tex = "INV_Misc_Note_01" }, wait = { tex = "Spell_Holy_DivineIntervention" } }
+
+-- One row per class: the opener in order. A table entry is "first of these he knows" (Exhaustion comes with talents, so
+-- Weakness or Tongues stands in until then). Unknown spells drop out of the row on their own.
+local ROWS = {
+	ROGUE = { { "Death Coil", "Fear", "Bane of Agony", "Corruption", { "Curse of Exhaustion", "Curse of Weakness" }, "Drain Life" },
+		{ { "Let Cheap Shot run, break Kidney Shot with Will to Survive.", "Will to Survive" }, { "Then Death Coil and Fear.", "Death Coil" }, { "Then Fear.", "-Death Coil" },
+		  { "Keep a DoT on him so Vanish fails." }, { "Kicked: Searing Pain.", "Searing Pain" }, { "Never Life Tap with a rogue near." } } },
+	WARRIOR = { { "Corruption", "Bane of Agony", { "Curse of Exhaustion", "Curse of Weakness" }, "Drain Life", "Death Coil", "Fear" },
+		{ { "DoT from 25 yd: a DoT on him stops Charge." }, { "No Fear while Berserker Rage or Death Wish is up:" }, { "Coil, then", "Death Coil" }, { "Fear as it ends." },
+		  { "Stay over 20% (Execute)." } } },
+	HUNTER = { { "Corruption", "Bane of Agony", { "Curse of Exhaustion", "Curse of Tongues" }, "Fear", "Drain Life", "Death Coil" },
+		{ { "Close in behind cover, fight inside 8 yd." }, { "Devour his trap or roots off you.", "fel" }, { "Bestial Wrath: Coil him.", "Death Coil" }, { "Feign Death: keep him targeted." } } },
+	MAGE = { { "Bane of Agony", "Curse of Tongues", "Corruption", "Immolate", "Searing Pain", "Fear" },
+		{ { "Devour Ice Barrier.", "fel" }, { "He clears one curse per cast: keep both on." }, { "Fear only after his Counterspell." }, { "Counterspelled: Fire spells." },
+		  { "Polymorph: Devour it.", "fel" }, { "Polymorph: trinket it.", "trinket" } } },
+	PRIEST = { { "Bane of Agony", "Curse of Tongues", "Corruption", "Immolate", "Fear", "Drain Life" },
+		{ { "He cannot remove your bane or curse." }, { "Devour Fear Ward and Shield, then Fear.", "fel" }, { "Coil ignores Fear Ward.", "Death Coil" },
+		  { "Stay 9+ yd from Scream." }, { "Spell Lock Mind Blast or heals.", "fel" } } },
+	WARLOCK = { { "Curse of Tongues", "Corruption", "Bane of Agony", "Fear", "Siphon Life", "Drain Life" },
+		{ { "Bait his Spell Lock with Searing Pain.", "Searing Pain" }, { "Spell Lock his Fear, Banish his Felhunter.", "fel" }, { "Banish his Felhunter.", "-fel", "Banish" },
+		  { "Shadow Ward on cooldown.", "Shadow Ward" }, { "Never trinket a Coil.", "trinket" } } },
+	SHAMAN = { { "Curse of Tongues", "Bane of Agony", "Corruption", "Immolate", "Fear", "Drain Life" },
+		{ { "Kill Tremor and Grounding totems first (wand)." }, { "Fear only with no Tremor up." }, { "Earth Shock lock: Immolate.", "Immolate" },
+		  { "Purge took your armor: recast it." } } },
+	DRUID = { { "Corruption", "Bane of Agony", "Curse of Tongues", "Immolate", "Fear", "Drain Life" },
+		{ { "He removes bane and curse: reapply." }, { "Fear his heals in caster form." }, { "Spell Lock them instead when it is ready.", "fel" },
+		  { "Devour Rejuvenation, Barkskin, Innervate.", "fel" } } },
+	PALADIN = { { "Curse of Tongues", "Bane of Agony", "Corruption", "Immolate", "Fear", "Drain Life" },
+		{ { "Stay out of melee." }, { "Devour Blessing of Freedom, Spell Lock Holy Light.", "fel" }, { "Bubble: wait, DoT again after." } } },
+}
+-- a note piece shows only when he has what it needs: "fel" (Felhunter out), "trinket" (PvP trinket worn), a spell name he knows,
+-- or the same with "-" in front for "does not have"
+local function has(need)
+	if need == nil then return true end
+	local neg = need:sub(1, 1) == "-"
+	if neg then need = need:sub(2) end
+	local r
+	if need == "fel" then r = petFamily() == "Felhunter"
+	elseif need == "trinket" then r = (trinket()) ~= nil
+	else r = knows(need) end
+	if neg then return not r end
+	return r
+end
+function UI.pvpRow(class)
+	local r = ROWS[class or ""]
+	if not r then return nil end
+	local seq = {}
+	for _, e in ipairs(r[1]) do
+		if type(e) == "table" then
+			for _, n in ipairs(e) do if knows(n) then seq[#seq + 1] = n; break end end
+		else seq[#seq + 1] = e end
+	end
+	local parts = {}
+	for _, piece in ipairs(r[2]) do
+		local ok = true
+		for i = 2, #piece do if not has(piece[i]) then ok = false end end
+		if ok then parts[#parts + 1] = piece[1] end
+	end
+	return { seq, table.concat(parts, " ") }
+end
+
+local HEALS = {}
+for _, n in ipairs({ "Heal", "Greater Heal", "Lesser Heal", "Flash Heal", "Prayer of Healing", "Penance", "Holy Light", "Flash of Light", "Healing Touch", "Regrowth",
+	"Wild Growth", "Healing Wave", "Lesser Healing Wave", "Chain Heal" }) do HEALS[n] = true end
+-- casts worth a Spell Lock (locks that school 8 sec): his big spells and his CC
+local LOCKABLE = {}
+for _, n in ipairs({ "Polymorph", "Frostbolt", "Fireball", "Pyroblast", "Frostfire Bolt", "Arcane Blast", "Mind Blast", "Mind Flay", "Mana Burn", "Mind Control", "Smite", "Holy Fire",
+	"Fear", "Shadow Bolt", "Incinerate", "Soul Fire", "Drain Life", "Starfire", "Wrath", "Hibernate", "Entangling Roots", "Lightning Bolt", "Chain Lightning", "Hex", "Repentance" }) do LOCKABLE[n] = true end
+local SHADOW_CASTS = { ["Shadow Bolt"] = true, ["Mind Blast"] = true, ["Mind Flay"] = true, ["Drain Life"] = true, ["Shadow Word: Death"] = true, ["Incinerate"] = false }
+-- his buffs that the Felhunter's Devour Magic should take, most important first
+local DEVOUR_BUFFS = { "Fear Ward", "Power Word: Shield", "Ice Barrier", "Blessing of Freedom", "Innervate", "Nature's Swiftness", "Presence of Mind", "Power Infusion",
+	"Barkskin", "Blessing of Protection", "Divine Favor", "Mana Shield", "Fingers of Frost", "Arcane Power", "Rejuvenation", "Regrowth", "Renew", "Wild Growth" }
+-- his buffs that make Fear useless right now
+local NO_FEAR = { "Berserker Rage", "Death Wish", "Recklessness", "Fear Ward", "Will of the Forsaken" }
+-- control on him (the player) that the Felhunter can Devour off him: magic effects
+local MAGIC_CC = { ["Polymorph"] = true, ["Fear"] = true, ["Psychic Scream"] = true, ["Seduction"] = true, ["Howl of Terror"] = true, ["Freezing Trap Effect"] = true,
+	["Freezing Trap"] = true, ["Hammer of Justice"] = true, ["Repentance"] = true, ["Silence"] = true, ["Frost Nova"] = true, ["Frostbite"] = true, ["Entangling Roots"] = true,
+	["Entrapment"] = true, ["Nature's Grasp"] = true, ["Chastise"] = true, ["Confounding Flash"] = true, ["Death Coil"] = false }
+
+local function spellName(id)
+	local ok, n = pcall(function() return (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id)) end)
+	return ok and str(n) or nil
+end
+local function myHealth()
+	local ok, h, m = pcall(function() return UnitHealth("player"), UnitHealthMax("player") end)
+	h, m = ok and num(h), ok and num(m)
+	if h and m and m > 0 then return h / m end
+	return nil
+end
+local function inCombat() local ok, v = pcall(UnitAffectingCombat, "player"); return ok and v == true end
+-- a totem of the enemy in view (nameplates)
+local function totemInView(name)
+	local seen = false
+	pcall(function()
+		for i = 1, 40 do
+			local u = "nameplate" .. i
+			if UnitExists(u) and str(UnitName(u)) == name and UnitCanAttack("player", u) == true then seen = true; return end
+		end
+	end)
+	return seen
+end
+
+local function spellHint(name, text, extra)
+	local h = { spell = name, text = text }
+	if extra then for k, v in pairs(extra) do h[k] = v end end
+	return h
+end
+local function iconHint(icon, text, extra)
+	local h = { spellId = icon.id, texture = icon.tex, text = text }
+	if extra then for k, v in pairs(extra) do h[k] = v end end
+	return h
+end
+local function itemHint(id, text) return { item = id, text = text } end
+
+-- The potion to drink as the fight starts, by class (all potions share one 2 minute cooldown, so one per fight).
+local OPEN_POTION = {
+	ROGUE = { { "freeAction", "Free Action Potion before his opener: no stunlock" }, { "livingAction", "Living Action Potion: breaks his stuns" } },
+	WARRIOR = { { "limitedInvuln", "Limited Invulnerability Potion when he pops Recklessness or Death Wish" }, { "freeAction", "Free Action Potion: no Hamstring or Intercept" } },
+	HUNTER = { { "swiftness", "Swiftness Potion to close the gap" }, { "restorative", "Restorative Potion: clears his stings" } },
+	MAGE = { { "frostProt", "Greater Frost Protection Potion (Fire one if he is Fire)" }, { "restorative", "Restorative Potion" } },
+	PRIEST = { { "shadowProt", "Greater Shadow Protection Potion" }, { "restorative", "Restorative Potion: clears Silence and his DoTs" } },
+	WARLOCK = { { "shadowProt", "Greater Shadow Protection Potion" }, { "restorative", "Restorative Potion" } },
+	PALADIN = { { "freeAction", "Free Action Potion before he closes: no Hammer of Justice" }, { "limitedInvuln", "Limited Invulnerability against his burst" } },
+	SHAMAN = { { "natureProt", "Greater Nature Protection Potion when he bursts" }, { "freeAction", "Free Action Potion" } },
+	DRUID = { { "freeAction", "Free Action Potion: no Bash or Roots" }, { "limitedInvuln", "Limited Invulnerability against a Cat" } },
+}
+local FEL_CLASSES = { HUNTER = true, MAGE = true, PRIEST = true, PALADIN = true, DRUID = true, WARLOCK = true, SHAMAN = true }
+
+-- What to press right now against this enemy player. Returns { spell | spellId | item, texture, text, immune, also = {...} } or nil.
+function UI.pvpNow(t)
+	if type(t) ~= "table" or not t.player then return nil end
+	local class = t.class or ""
+	local fel = petFamily() == "Felhunter"
+	local devour = fel and petReady("Devour Magic")
+	local lock = fel and petReady("Spell Lock")
+	local main, also = nil, {}
+	local immune = false
+	local function addAlso(h) if h and #also < 2 then also[#also + 1] = h end end
+	local function set(h) if not main then main = h else addAlso(h) end end
+
+	-- 1. control on him (the game always shows his own loss of control)
+	pcall(function()
+		local d = C_LossOfControl and C_LossOfControl.GetActiveLossOfControlData and C_LossOfControl.GetActiveLossOfControlData(1)
+		if type(d) ~= "table" then return end
+		local loc = str(d.locType) or ""
+		local cc = str(d.displayText) or (num(d.spellID) and spellName(d.spellID)) or loc
+		local src = num(d.spellID) and spellName(d.spellID) or cc
+		local tid, tready = trinket()
+		if loc == "STUN" or loc == "STUN_MECHANIC" then
+			if src == "Cheap Shot" and class == "ROGUE" then set(iconHint(ICON.note, "Cheap Shot: let it run, save Will to Survive for Kidney Shot"))
+			elseif ready("Will to Survive") then set(spellHint("Will to Survive", "Stunned (" .. src .. "): Will to Survive"))
+			elseif tid and tready then set(itemHint(tid, "Stunned (" .. src .. "): PvP trinket"))
+			elseif MAGIC_CC[src] and devour then set(iconHint(ICON.devour, src .. ": Devour Magic on yourself"))
+			else set(iconHint(ICON.note, "Stunned (" .. src .. "): wait it out")) end
+		elseif loc == "SCHOOL_INTERRUPT" then
+			local school = num(d.lockoutSchool) or 0
+			if school % 64 >= 32 then                                  -- Shadow is locked: Fire still works
+				if knows("Searing Pain") then set(spellHint("Searing Pain", "Shadow locked: Searing Pain and Immolate until it ends")) end
+			else set(iconHint(ICON.note, "Locked out: cast Shadow spells")) end
+		elseif loc == "SILENCE" or loc == "PACIFYSILENCE" then
+			if devour then set(iconHint(ICON.devour, "Silenced: Devour Magic on yourself")) else set(iconHint(ICON.note, "Silenced: wand or wait")) end
+		elseif loc == "ROOT" then
+			if MAGIC_CC[src] and devour then set(iconHint(ICON.devour, src .. ": Devour Magic on yourself"))
+			else set(iconHint(ICON.note, src .. ": rooted, you can still cast. DoT and Fear")) end
+		elseif loc ~= "" then                                      -- fear, charm, confuse, polymorph, sleep, incapacitate
+			if src == "Death Coil" then set(iconHint(ICON.note, "Death Coil: only 3 sec, do not trinket it"))
+			elseif MAGIC_CC[src] and devour then set(iconHint(ICON.devour, src .. ": Devour Magic on yourself"))
+			elseif tid and tready then set(itemHint(tid, src .. ": PvP trinket if he can follow up"))
+			else set(iconHint(ICON.note, src .. ": wait it out")) end
+		end
+	end)
+
+	-- 2. his health
+	local hp = myHealth()
+	if hp and hp < 0.35 then
+		if ready("Death Coil") then set(spellHint("Death Coil", "Low health: Death Coil heals you"))
+		else
+			local hs = usable(ITEMS.healthstone)
+			if hs then set(itemHint(hs, "Low health: Healthstone"))
+			else local hpot = usable(ITEMS.healing); if hpot then set(itemHint(hpot, "Low health: healing potion")) end end
+		end
+	end
+
+	-- 3. the enemy's buffs: immune, cannot be Feared, or worth a Devour
+	local u = t.unit
+	if aura(u, "Divine Shield", "HELPFUL") or aura(u, "Ice Block", "HELPFUL") then
+		immune = true
+		local b = aura(u, "Ice Block", "HELPFUL") and "Ice Block" or "Divine Shield"
+		if b == "Ice Block" and knows("Life Tap") then set(spellHint("Life Tap", "Ice Block: Life Tap" .. (knows("Health Funnel") and " and Health Funnel" or "") .. ", DoT again after", { immune = true }))
+		else set(iconHint(ICON.wait, b .. ": stop spending, DoT again when it drops", { immune = true })) end
+	end
+	local nf = anyAura(u, NO_FEAR, "HELPFUL")
+	if nf then
+		immune = true
+		if nf == "Fear Ward" and devour then set(iconHint(ICON.devour, "Fear Ward: Devour Magic it, then Fear", { immune = true }))
+		elseif ready("Death Coil") then set(spellHint("Death Coil", nf .. ": no Fear now. Death Coil instead", { immune = true }))
+		else set(iconHint(ICON.note, nf .. ": no Fear now. DoT and drain until it ends", { immune = true })) end
+	end
+	if aura(u, "Bestial Wrath", "HELPFUL") and ready("Death Coil") then set(spellHint("Death Coil", "Bestial Wrath: Death Coil the hunter")) end
+
+	-- 4. what he is casting
+	local c = t.casting
+	if c then
+		if HEALS[c] then
+			if lock then set(iconHint(ICON.lock, "Healing (" .. c .. "): Spell Lock now"))
+			elseif not immune and knows("Fear") then set(spellHint("Fear", "Healing (" .. c .. "): Fear now"))
+			elseif ready("Death Coil") then set(spellHint("Death Coil", "Healing (" .. c .. "): Death Coil interrupts it"))
+			elseif knows("Curse of Tongues") then set(spellHint("Curse of Tongues", "Healing: Curse of Tongues slows his heals")) end
+		elseif c == "Fear" and ready("Death Coil") then set(spellHint("Death Coil", "He is casting Fear: Death Coil stops it"))
+		elseif LOCKABLE[c] and lock then set(iconHint(ICON.lock, "Casting " .. c .. ": Spell Lock now (locks that school 8 sec)"))
+		elseif SHADOW_CASTS[c] and ready("Shadow Ward") then set(spellHint("Shadow Ward", "Casting " .. c .. ": Shadow Ward"))
+		elseif c == "Aimed Shot" or c == "Sniper Shot" then set(iconHint(ICON.note, c .. ": break line of sight or get inside 8 yards")) end
+	end
+
+	-- 5. a buff to strip
+	if devour then
+		local b = anyAura(u, DEVOUR_BUFFS, "HELPFUL")
+		if b and b ~= "Fear Ward" then addAlso(iconHint(ICON.devour, "Devour Magic: take his " .. b)) end
+	end
+
+	-- 6. shaman totems
+	if class == "SHAMAN" then
+		if totemInView("Tremor Totem") then immune = true; set(iconHint(ICON.note, "Tremor Totem up: wand it before you Fear", { immune = true })) end
+		if totemInView("Grounding Totem") then set(iconHint(ICON.note, "Grounding Totem: pop it with Corruption before Coil or Fear")) end
+	end
+
+	-- 7. his own debuffs that change the plan
+	if aura("player", "Viper Sting", "HARMFUL") then addAlso(iconHint(ICON.note, "Viper Sting: short casts, Life Tap")) end
+	if aura("player", "Mortal Strike", "HARMFUL") then addAlso(iconHint(ICON.note, "Mortal Strike: healing halved, Healthstone early")) end
+	if aura("player", "Death Mark", "HARMFUL") then addAlso(iconHint(ICON.note, "Death Mark bursts in 6 sec: Shadow Ward or Healthstone ready")) end
+
+	-- 8. the opening: the right potion, Felhunter, Perception against a rogue
+	local fresh = not inCombat() or (UI.combatSince and UI.combatSince() or 99) < 6
+	if fresh then
+		for _, p in ipairs(OPEN_POTION[class] or {}) do
+			local id = usable(ITEMS[p[1]])
+			if id then addAlso(itemHint(id, p[2])); break end
+		end
+		if class == "MAGE" then local j = usable(ITEMS.jujuChill); if j then addAlso(itemHint(j, "Juju Chill: +15 Frost resistance")) end end
+		if class == "ROGUE" and ready("Perception") then addAlso(iconHint(ICON.perception, "Perception: spot him in stealth")) end
+		if FEL_CLASSES[class] and not fel and not inCombat() and knows("Summon Felhunter") then addAlso(spellHint("Felhunter", "Summon the Felhunter for this one")) end
+	end
+
+	if not main and #also > 0 then main = table.remove(also, 1) end
+	if not main then return nil end
+	main.also = also
+	if immune then main.immune = true end
+	return main
+end

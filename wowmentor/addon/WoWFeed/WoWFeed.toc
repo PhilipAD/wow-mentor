@@ -10,6 +10,8 @@ Codec.lua
 JSON.lua
 WoWFeed.lua
 UI.lua
+PvPCoach.lua
+Range.lua
 Coach.lua
 CoachState.lua
 CoachRules.lua
