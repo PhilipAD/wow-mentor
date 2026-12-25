@@ -73,15 +73,16 @@ class InsightsTests(unittest.TestCase):
         sk = "Spellbook tab: General\n  Attack #6603\nSpellbook tab: Affliction\n  Corruption #172 (Rank 1)\n  Curse of Tongues #1714 (Rank 1)\nSpellbook tab: Demonology\n  Summon Imp #688 (Summon)\n"
         known, ids = K.spellbook(sk)
         self.assertEqual((sorted(known), ids), (["Corruption", "Curse of Tongues", "Summon Imp"], {172, 1714, 688}))
-        train = [{"level": 4, "spell": 172, "cost_copper": 100}, {"level": 28, "spell": 710, "cost_copper": 6000}, {"level": 24, "spell": 18867, "cost_copper": 4800}, {"level": 30, "spell": 9, "cost_copper": 1}]
+        train = [{"level": 4, "spell": 172, "cost_copper": 100}, {"level": 28, "spell": 710, "cost_copper": 6000}, {"level": 24, "spell": 18867, "cost_copper": 4800, "requires": [17877]}, {"level": 30, "spell": 9, "cost_copper": 1},
+                 {"level": 26, "spell": 1293818, "cost_copper": 8000, "requires": [1293817]}, {"level": 20, "spell": 18879, "cost_copper": 1, "requires": [1714]}]
         u = K.untrained(train, ids, 28)
-        self.assertEqual([s["spell"] for s in u], [710], "known, talent-gated and higher-level spells are left out")
+        self.assertEqual([s["spell"] for s in u], [710, 18879], "known, talent-gated (Shadowburn, Forever Conflagrate) and higher-level spells are left out; a rank of a known talent spell stays")
         items = [{"id": 1, "name": "Grimoire of Seduction", "requiredLevel": 26}, {"id": 2, "name": "Grimoire of Soothing Kiss (Rank 1)", "requiredLevel": 22},
                  {"id": 3, "name": "Grimoire of Torment (Rank 3)", "requiredLevel": 30}, {"id": 4, "name": "Grimoire of Firebolt (Rank 2)", "requiredLevel": 8}]
         g = K.missing_grimoires(items, {4}, 28, "pet spells:\n  Soothing Kiss #6360 autocast=on")
         self.assertEqual([x["name"] for x in g], ["Seduction"], "learned, above his level, and already on the demon are left out")
         self.assertEqual(K.unused(known, [fight()]), ["Curse of Tongues"])
-        lines = K.compose(u, {710: "Banish"}, g, ["Curse of Tongues"])
+        lines = K.compose(u[:1], {710: "Banish"}, g, ["Curse of Tongues"])
         self.assertEqual(lines["train"], "Train now (1, about 0g 60s): Banish.")
         self.assertIn("Seduction", lines["grimoires"])
         self.assertNotRegex(" ".join(lines.values()).lower(), r"\blevel\b|\bxp\b")

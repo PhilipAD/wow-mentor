@@ -42,6 +42,16 @@ class AddonsTests(unittest.TestCase):
         sv = A.load_sv("CraftersJournal", w)
         self.assertEqual(A.dig(sv, "CraftersJournalDB.scans.R.items.765.minUnit"), 42)
         self.assertIsNone(A.dig(sv, "CraftersJournalDB.nope.x"))
+        # the character played most recently wins over an alt's older file
+        import time as _t
+        mine = os.path.join(w, "WTF", "Account", "ACC", "Realm", "Main", "SavedVariables"); alt = os.path.join(w, "WTF", "Account", "ACC", "Realm", "Alt", "SavedVariables")
+        for d in (mine, alt):
+            os.makedirs(d, exist_ok=True)
+        for d, body in ((alt, "WT_LearnedPetAbilities = {\n}\n"), (mine, "WT_LearnedPetAbilities = {\n[16327] = true,\n}\n")):
+            with open(os.path.join(d, "WhatsTraining.lua"), "w") as fh:
+                fh.write(body)
+        os.utime(os.path.join(alt, "WhatsTraining.lua"), (_t.time() - 86400, _t.time() - 86400))
+        self.assertEqual(A.load_sv("WhatsTraining", w)["WT_LearnedPetAbilities"], {16327: True})
         self.assertEqual(A.shape({"a": {"b": {"c": 1}}}, 1), {"a": "{1 keys}"})
 
 

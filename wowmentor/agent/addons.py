@@ -89,7 +89,12 @@ def load_sv(addon, wow=None):
     """Parsed SavedVariables of one addon: {variable: value} merged over its account and character files."""
     from ..bridge import luasv
     out = {}
-    for p in sv_files(wow).get(addon, []):
+    paths = sv_files(wow).get(addon, [])
+    # account file first, then character files oldest first: the character being played (its file is rewritten at every
+    # reload and logout) wins over an alt's older file with the same variables
+    acct = [p for p in paths if os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(p)))) == "Account"]   # Account/<name>/SavedVariables/x.lua
+    chars = sorted((p for p in paths if p not in acct), key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0)
+    for p in acct + chars:
         try:
             d = luasv.parse_file(p)
         except Exception:

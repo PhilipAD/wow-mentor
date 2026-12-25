@@ -10,8 +10,6 @@ import re
 PET_ABILITIES = ("Blood Pact", "Fire Shield", "Phase Shift", "Firebolt", "Torment", "Sacrifice", "Suffering", "Consume Shadows", "Seduction", "Soothing Kiss",
                  "Lash of Pain", "Lesser Invisibility", "Devour Magic", "Tainted Blood", "Spell Lock", "Paranoia")
 UTILITY_ONLY = ("Summon ", "Create ", "Ritual of", "Eye of Kilrogg", "Sense Demons", "Detect ", "Unending Breath", "Demon Skin", "Demon Armor", "Soulstone")
-TALENT_GATED = {18867: "Shadowburn", 18868: "Shadowburn", 18869: "Shadowburn", 18870: "Shadowburn", 18871: "Shadowburn", 18937: "Dark Pact", 18938: "Dark Pact",
-                18879: "Siphon Life", 18880: "Siphon Life", 18881: "Siphon Life", 18930: "Conflagrate", 18931: "Conflagrate", 18932: "Conflagrate"}
 
 
 def spellbook(skills_text):
@@ -30,7 +28,11 @@ def spellbook(skills_text):
 
 
 def untrained(train_spells, known_ids, level):
-    return [s for s in train_spells if s.get("level", 99) <= level and s.get("spell") not in known_ids and s.get("spell") not in TALENT_GATED]
+    """Spells he could train now. A spell that needs a spell he cannot train and does not know (a talent he has not taken, such as
+    Forever's Conflagrate or Shadowburn) is left out; a higher rank of a talent he has (Siphon Life 2) is kept."""
+    trainable = {s.get("spell") for s in train_spells}
+    return [s for s in train_spells if s.get("level", 99) <= level and s.get("spell") not in known_ids
+            and all(r in known_ids or r in trainable for r in s.get("requires") or [])]
 
 
 def missing_grimoires(items, learned_ids, level, pet_spells_text=""):
