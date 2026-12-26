@@ -706,8 +706,13 @@ function T.drawDetail()
 		"  ·  priority " .. (it.prio or 3))
 	d.body:SetText(body)
 	local h = numOf(d.body, "GetStringHeight")
-	d.inner:SetHeight(max(10, h + 6)); d.scroll:SetVerticalScroll(0)
-	if h > numOf(d.scroll, "GetHeight") + 2 then d.more:Show() else d.more:Hide() end
+	d.inner:SetHeight(max(10, h + 6))
+	-- the window refreshes every second: keep his scroll position, go to the top only for a new line
+	local maxV = max(0, h - numOf(d.scroll, "GetHeight") + 6)
+	local v = (d.shown == it.id) and min(numOf(d.scroll, "GetVerticalScroll"), maxV) or 0
+	d.shown = it.id
+	d.scroll:SetVerticalScroll(v)
+	if maxV > 0 and v < maxV - 1 then d.more:Show() else d.more:Hide() end
 	if it.zone and it.x then d.way:Show() else d.way:Hide() end
 	if (st == "todo" or st == "done") and it.cadence ~= "lockout" then
 		d.tick:Show(); d.tick.label:SetText(st == "done" and "Undo" or (it.cadence == "cooldown" and "Used it now" or "Mark done"))

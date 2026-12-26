@@ -123,5 +123,19 @@ check(T.utcEpoch(2026, 12, 26, 4) == 1798257600, "utc epoch")
 local y, m, d = T.civilFromEpoch(1798257600); check(y == 2026 and m == 12 and d == 26, "civil from epoch")
 check(T.utcEpoch(2027, 3, 1) - T.utcEpoch(2027, 2, 28) == 86400, "no leap day in 2027")
 check(T.utcEpoch(2028, 3, 1) - T.utcEpoch(2028, 2, 28) == 2 * 86400, "leap day in 2028")
+-- the 1 s refresh keeps the details scroll position for the same line, and resets it for a new one
+do
+	local d = T.ui.detail
+	if d and d.scroll then
+		local pos = 0
+		d.scroll.SetVerticalScroll = function(_, v) pos = v end
+		d.scroll.GetVerticalScroll = function() return pos end
+		d.scroll.GetHeight = function() return 100 end
+		d.body.GetStringHeight = function() return 400 end
+		T.ui.selected = "w1"; T.refresh(); d.scroll:SetVerticalScroll(120)
+		T.refresh(); check(pos == 120, "refresh keeps the scroll position: " .. tostring(pos))
+		T.ui.selected = "w2"; T.refresh(); check(pos == 0, "a new line starts at the top")
+	end
+end
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("top1 ok\n")
