@@ -839,7 +839,6 @@ ev:SetScript("OnEvent", function(_, e)
 end)
 
 SLASH_TOP11 = "/top1"
-SlashCmdList = SlashCmdList or {}
 SlashCmdList.TOP1 = function(msg)
 	msg = (msg or ""):lower()
 	if msg == "reset" then Top1DB = nil; T.db(); T.say("hand ticks and window position cleared"); T.refresh(); return end
