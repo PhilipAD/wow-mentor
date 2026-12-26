@@ -2,6 +2,8 @@
 package.path = "tests/?.lua;" .. package.path
 local W = require("wowstub")
 W.install()
+local OS = os; os = nil  -- WoW has no os library; the addon must not need it
+date, time = nil, nil
 local fails = 0
 local function check(cond, msg) if not cond then fails = fails + 1; io.stderr:write("FAIL: " .. msg .. "\n") end end
 
@@ -44,7 +46,7 @@ for _, f in ipairs(W.frames) do if f.events.PLAYER_LOGIN and f.scripts.OnEvent t
 check(T.nextDaily(NOW) - NOW == 23 * 3600, "daily reset from the data hour: " .. (T.nextDaily(NOW) - NOW))
 -- weekly: Tuesday 03:00 UTC; from Saturday 04:00 that is 2 days 23 hours
 check(T.nextWeekly(NOW) - NOW == 2 * 86400 + 23 * 3600, "weekly reset Tuesday 03:00: " .. (T.nextWeekly(NOW) - NOW))
-check(os.date("!%w %H", T.nextWeekly(NOW)) == "2 03", "the weekly reset lands on a Tuesday at 03: " .. os.date("!%w %H", T.nextWeekly(NOW)))
+check(OS.date("!%w %H", T.nextWeekly(NOW)) == "2 03", "the weekly reset lands on a Tuesday at 03: " .. OS.date("!%w %H", T.nextWeekly(NOW)))
 -- the game's own countdown wins
 secsToDaily = 3600
 check(T.nextDaily(NOW) == NOW + 3600, "GetQuestResetTime is used when the game gives it")
@@ -69,9 +71,9 @@ check(T.state(T.byId("w2"), NOW) == "locked", "level 60 item is locked at 38")
 local e1 = T.byId("e1")
 local st, txt = T.state(e1, NOW)
 check(st == "todo" and txt:find("Ends in"), "Darkmoon Faire on now (20-31 Dec): " .. tostring(st) .. " " .. tostring(txt))
-st, txt = T.state(e1, os.time({ year = 2027, month = 1, day = 1, hour = 12 }))
+st, txt = T.state(e1, OS.time({ year = 2027, month = 1, day = 1, hour = 12 }))
 check(st == "soon" and txt:find("Starts in"), "between windows it says when the next starts: " .. tostring(txt))
-check(T.state(e1, os.time({ year = 2027, month = 2, day = 1, hour = 12 })) == "over", "after the last window it is over")
+check(T.state(e1, OS.time({ year = 2027, month = 2, day = 1, hour = 12 })) == "over", "after the last window it is over")
 
 -- lockouts
 local l1 = T.byId("l1")
@@ -116,5 +118,10 @@ T.toggle("c1", clock); check(T.state(T.byId("c1"), clock) == "done", "used it no
 check(T.state(T.byId("c1"), clock + 48 * 3600) == "todo", "ready again after its cooldown")
 local inDaily = false; for _, e in ipairs(T.list("daily", clock)) do if e.item and e.item.id == "c1" then inDaily = true end end
 check(inDaily, "cooldowns are on the Daily tab")
+-- calendar maths: known UTC epochs, both ways
+check(T.utcEpoch(2026, 12, 26, 4) == 1798257600, "utc epoch")
+local y, m, d = T.civilFromEpoch(1798257600); check(y == 2026 and m == 12 and d == 26, "civil from epoch")
+check(T.utcEpoch(2027, 3, 1) - T.utcEpoch(2027, 2, 28) == 86400, "no leap day in 2027")
+check(T.utcEpoch(2028, 3, 1) - T.utcEpoch(2028, 2, 28) == 2 * 86400, "leap day in 2028")
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("top1 ok\n")

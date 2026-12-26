@@ -21,7 +21,31 @@ local function truthy(v) v = plain(v); return v == true or (type(v) == "number" 
 local function num(v) v = plain(v); return type(v) == "number" and v or nil end
 local function str(v) v = plain(v); return type(v) == "string" and v or nil end
 
-function T.now() return num(call(GetServerTime)) or os.time() end
+-- WoW has no os library: calendar maths by hand, in UTC
+local function daysFromCivil(y, m, d)
+	y = (m <= 2) and (y - 1) or y
+	local era = floor(y / 400)
+	local yoe = y - era * 400
+	local doy = floor((153 * (m + (m > 2 and -3 or 9)) + 2) / 5) + d - 1
+	local doe = yoe * 365 + floor(yoe / 4) - floor(yoe / 100) + doy
+	return era * 146097 + doe - 719468
+end
+local function utcEpoch(y, m, d, h) return daysFromCivil(y, m, d) * 86400 + (h or 0) * 3600 end
+local function civilFromEpoch(t)
+	local z = floor(t / 86400) + 719468
+	local era = floor(z / 146097)
+	local doe = z - era * 146097
+	local yoe = floor((doe - floor(doe / 1460) + floor(doe / 36524) - floor(doe / 146096)) / 365)
+	local doy = doe - (365 * yoe + floor(yoe / 4) - floor(yoe / 100))
+	local mp = floor((5 * doy + 2) / 153)
+	local d = doy - floor((153 * mp + 2) / 5) + 1
+	local m = mp + (mp < 10 and 3 or -9)
+	return yoe + era * 400 + (m <= 2 and 1 or 0), m, d
+end
+T.utcEpoch, T.civilFromEpoch = utcEpoch, civilFromEpoch
+-- realm clock offset from UTC (event dates are realm dates)
+local function realmOffset() local r = Top1Data and Top1Data.resets; return ((r and num(r.realm_tz_utc_offset)) or 0) * 3600 end
+function T.now() return num(call(GetServerTime)) or num(call(time)) or 0 end
 
 ---------------------------------------------------------------- resets
 local DAY, WEEK = 86400, 7 * 86400
@@ -56,7 +80,7 @@ function T.periodKey(item, now)
 	if c == "daily" then return "d" .. round10(T.nextDaily(now)) end
 	if c == "weekly" or c == "lockout" then return "w" .. round10(T.nextWeekly(now)) end
 	if c == "biweekly" then return "b" .. floor(round10(T.nextWeekly(now)) / (2 * WEEK / 600)) end
-	if c == "monthly" then return "m" .. os.date("!%Y-%m", now) end
+	if c == "monthly" then local y, m = civilFromEpoch(now); return "m" .. y .. "-" .. m end
 	if c == "event" then local w = T.currentWindow(item, now); return "e" .. (w and w.from or "none") end
 	return "x"
 end
@@ -65,8 +89,8 @@ end
 local function epochOf(ymd, endOfDay)
 	local y, m, d = tostring(ymd or ""):match("^(%d+)%-(%d+)%-(%d+)$")
 	if not y then return nil end
-	local t = os.time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = endOfDay and 23 or 0, min = endOfDay and 59 or 0, sec = endOfDay and 59 or 0 })
-	return t
+	-- realm midnight at the start of the day, or the end of the last day
+	return utcEpoch(tonumber(y), tonumber(m), tonumber(d)) - realmOffset() + (endOfDay and 86399 or 0)
 end
 local function windowsOf(item)
 	if type(item.windows) == "table" then return item.windows end
@@ -191,9 +215,9 @@ function T.resetIn(item, now)
 	if c == "weekly" or c == "lockout" then return T.nextWeekly(now) - now end
 	if c == "biweekly" then return nil end
 	if c == "monthly" then
-		local y, m = tonumber(os.date("!%Y", now)), tonumber(os.date("!%m", now))
+		local y, m = civilFromEpoch(now)
 		m = m + 1; if m > 12 then m = 1; y = y + 1 end
-		return os.time({ year = y, month = m, day = 1, hour = 0 }) - now
+		return utcEpoch(y, m, 1) - now
 	end
 	if c == "event" then local w = T.currentWindow(item, now); return w and (w.b - now) or nil end
 	return nil
