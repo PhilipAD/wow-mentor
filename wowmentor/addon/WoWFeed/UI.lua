@@ -3688,9 +3688,43 @@ function UI.castOn(key)
 	return nil
 end
 local CAST_COLOR = { casting = "#f5c518", landed = "#5fd35f" }
+-- Misses. UNIT_SPELLCAST_SUCCEEDED fires when the cast FINISHES, also when the spell is then resisted, missed, evaded or the
+-- enemy is immune: the strip used to start the DoT timer anyway, and since the game hides enemy auras in combat it showed
+-- "on the target, do not recast" for the whole duration. UNIT_COMBAT (the floating combat text on a unit) reports MISS, RESIST,
+-- IMMUNE, EVADE... with the spell school: one on the enemy he just cast at, in that spell's school, within the flight time, undoes
+-- the cast and lights the cell red until he recasts. (kept on UI, not as file locals: this file is at Lua's 200-locals limit)
+UI.MISS_KIND = { MISS = true, RESIST = true, IMMUNE = true, EVADE = true, DODGE = true, PARRY = true, DEFLECT = true, REFLECT = true }
+UI.SPELL_SCHOOL = { ["Corruption"] = 32, ["Bane of Agony"] = 32, ["Siphon Life"] = 32, ["Drain Life"] = 32, ["Drain Soul"] = 32, ["Drain Mana"] = 32,
+	["Shadow Bolt"] = 32, ["Death Coil"] = 32, ["Fear"] = 32, ["Howl of Terror"] = 32, ["Shadowburn"] = 32, ["Wrack"] = 32,
+	["Curse of Weakness"] = 32, ["Curse of Tongues"] = 32, ["Curse of Recklessness"] = 32, ["Curse of the Elements"] = 32, ["Curse of Doom"] = 32,
+	["Curse of Exhaustion"] = 32, ["Curse of Shadow"] = 32, ["Immolate"] = 4, ["Searing Pain"] = 4, ["Conflagrate"] = 4, ["Soul Fire"] = 4 }
+UI.MISS_WINDOW = 2.0                                          -- seconds after the cast: covers Shadow Bolt's flight at 40 yards
+function UI.comboCombatText(unit, action, school)
+	S.missDiag = S.missDiag or { seen = 0, secret = 0, matched = 0 }
+	local p = S.pendingHit
+	if not p then return false end
+	if now() - p.at > UI.MISS_WINDOW then S.pendingHit = nil; return false end
+	if action == nil or (issecretvalue and (issecretvalue(action) or issecretvalue(unit))) then
+		if action ~= nil then S.missDiag.secret = S.missDiag.secret + 1 end
+		return false
+	end
+	if type(action) ~= "string" or not UI.MISS_KIND[action] or type(unit) ~= "string" then return false end
+	S.missDiag.seen = S.missDiag.seen + 1
+	local want, sch = UI.SPELL_SCHOOL[p.spell], plainNum(school)
+	if want and sch and sch > 0 and sch ~= want then return false end   -- someone else's spell of another school
+	local ok, k = pcall(UI.unitKey, unit)
+	if not ok or k == nil or k ~= p.key then return false end
+	if S.myDots[p.key] then S.myDots[p.key][p.spell] = nil end
+	if S.lastCast and S.lastCast.spell == p.spell and S.lastCast.key == p.key then S.lastCast = nil end
+	S.lastMiss = { spell = p.spell, key = p.key, at = now(), kind = action }
+	S.pendingHit = nil
+	S.missDiag.matched = S.missDiag.matched + 1
+	return true
+end
 function UI.comboCast(name, guid, t)                         -- he finished casting `name` (on `guid`, when it is a lasting spell)
 	t = t or now()
-	if guid ~= nil then S.lastCast = { spell = name, key = guid, at = t } end
+	if guid ~= nil then S.lastCast = { spell = name, key = guid, at = t }; S.pendingHit = { spell = name, key = guid, at = t } end
+	if S.lastMiss and S.lastMiss.spell == name then S.lastMiss = nil end      -- recast: the red "missed" cell clears
 	if COOLDOWN[name] or (DB.cdLen and DB.cdLen[name] and DB.cdLen[name] >= 8) then S.myCds[name] = t end
 	if name == "Rain of Fire" then S.rofCastAt = t end
 	if DUR[name] and guid then
@@ -4246,6 +4280,15 @@ local function buildCombo()
 			-- just cast on the target: green for a moment, so an instant spell is seen going off
 			local lc = S.lastCast
 			if st.state ~= "casting" and lc and lc.spell == name and combo.main and lc.key == combo.main.guid and now() - lc.at < 1.2 then cell.glow = "#5fd35f"; cell.tip = name .. ": just cast on the target" end
+			-- it was resisted / missed / immune: red until he casts it again (UI.comboCombatText)
+			local lm = S.lastMiss
+			if st.state ~= "casting" and lm and lm.spell == name and combo.main and lm.key == combo.main.guid and now() - lm.at < 6 then
+				if st.state == "cd" then cell.tip = name .. ": " .. string.lower(lm.kind or "missed") .. ", and the game still put it on cooldown"   -- a real cooldown stays
+				else
+					cell.glow = "#ff3b30"; cell.dim = nil; cell.tick = nil; cell.badge = "!"; cell.badgeColor = "#ff3b30"
+					cell.tip = name .. ": " .. string.lower(lm.kind or "missed") .. " - recast it"
+				end
+			end
 			return cell, st.state
 		end
 		local blink = floor(now() * 2) % 2 == 0                     -- half a second on, half off
@@ -5056,8 +5099,12 @@ end
 -- redraw when the target changes at once, and a few times a second while anything is engaged (the driver calls comboTick)
 local comboEv = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
-	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
-comboEv:SetScript("OnEvent", function(_, e, unit, _, spellID)
+	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE", "UNIT_COMBAT" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
+comboEv:SetScript("OnEvent", function(_, e, unit, a2, spellID, a4, a5)
+	if e == "UNIT_COMBAT" then                                 -- many a second: only a miss on the enemy he just cast at redraws
+		if S.pendingHit then local ok, hit = pcall(UI.comboCombatText, unit, a2, a5); if ok and hit then S.comboDue = 0 end end
+		return
+	end
 	if e == "PLAYER_REGEN_ENABLED" then pcall(UI.radarRange) end
 	if (e == "NAME_PLATE_UNIT_ADDED" or e == "NAME_PLATE_UNIT_REMOVED") and S.board then pcall(UI.boardTick) end
 	if e == "PLAYER_TARGET_CHANGED" and S.hitHover and not (S.rowTry and now() - S.rowTry.at < 0.6) then
@@ -5405,6 +5452,8 @@ local function stateLines()
 	end
 	if S.targetDiag then L[#L + 1] = "target any, last click: " .. S.targetDiag end
 	if S.comboDiagLine then L[#L + 1] = "combo, last group fight: " .. S.comboDiagLine end
+	if S.missDiag then L[#L + 1] = strfmt("combo misses: %d miss/resist/immune texts seen, %d hidden by the game, %d matched to his cast%s", S.missDiag.seen, S.missDiag.secret, S.missDiag.matched,
+		S.lastMiss and strfmt(" (last: %s %s)", S.lastMiss.spell, S.lastMiss.kind or "") or "") end
 	L[#L + 1] = ("health reactions: curves %d, applied %d, failed %d%s"):format(S.hpDiag.made, S.hpDiag.applied, S.hpDiag.failed, S.hpDiag.err and (" (" .. S.hpDiag.err .. ")") or "")
 	if S.assistErr then L[#L + 1] = "assist strip: " .. S.assistErr end
 	if S.boardErr or S.boardDiag then L[#L + 1] = "enemy board: " .. tostring(S.boardErr or S.boardDiag) end

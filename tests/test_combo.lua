@@ -403,5 +403,27 @@ do
 	check(pick({ name = "Mob", casting = "Heal" }, { grouped = true, long = true, short = true, n = 1 }) == nil, "no curse on something that dies in seconds")
 	check(pick({ name = "Mob" }, { grouped = true, long = true, n = 1, known = function(nm) return nm ~= "Curse of the Elements" end }) == nil, "a curse he does not know is never chosen")
 end
+-- a resisted / missed DoT is not "on the target": the miss text on the enemy he cast at undoes the cast, and his recast clears it
+do
+	S.myDots, S.myCds = {}, {}
+	local oldKey = UI.unitKey
+	UI.unitKey = function(u) return u == "target" and "mobM" or ("other:" .. tostring(u)) end
+	UI.comboCast("Corruption", "mobM")
+	check(UI.comboLeft("Corruption", "mobM") > 10, "before the miss: Corruption is timed on the mob")
+	check(UI.comboCombatText("target", "WOUND", 32) == false and S.myDots.mobM.Corruption, "a hit changes nothing")
+	check(UI.comboCombatText("nameplate3", "RESIST", 32) == false and S.myDots.mobM.Corruption, "a resist on another enemy changes nothing")
+	check(UI.comboCombatText("target", "RESIST", 4) == false and S.myDots.mobM.Corruption, "a resist in another school (someone's Fire spell) changes nothing")
+	check(UI.comboCombatText("target", "RESIST", 32) == true, "his Corruption resisted on the mob is matched")
+	check(UI.comboLeft("Corruption", "mobM") == 0 and S.lastMiss and S.lastMiss.kind == "RESIST", "after the resist Corruption is not up, so the strip asks for it again")
+	check(UI.comboCombatText("target", "RESIST", 32) == false, "one cast, one miss: a second text does not match again")
+	UI.comboCast("Corruption", "mobM")
+	check(S.lastMiss == nil and UI.comboLeft("Corruption", "mobM") > 10, "the recast clears the miss and times it again")
+	UI.comboCast("Death Coil", "mobM")
+	check(UI.comboCombatText("target", "IMMUNE", 32) == true and UI.comboCooldown("Death Coil") > 100, "a missed Death Coil keeps its real cooldown")
+	S.pendingHit = { spell = "Fear", key = "mobM", at = GetTime() - 5 }
+	check(UI.comboCombatText("target", "MISS", 32) == false and S.pendingHit == nil, "a miss text long after the cast is someone else's")
+	UI.unitKey = oldKey
+	S.myDots, S.myCds, S.lastMiss, S.lastCast = {}, {}, nil, nil
+end
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("combo ok\n")
