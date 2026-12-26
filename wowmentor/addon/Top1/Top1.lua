@@ -331,7 +331,7 @@ function T.summary(now)
 	local s = { daily = { 0, 0 }, weekly = { 0, 0 }, events = 0, top = {} }
 	for _, it in ipairs(T.items()) do
 		local st = T.state(it, now)
-		local bucket = (it.cadence == "daily" and s.daily) or ((it.cadence == "weekly" or it.cadence == "biweekly" or it.cadence == "lockout") and s.weekly) or nil
+		local bucket = ((it.cadence == "daily" or it.cadence == "cooldown") and s.daily) or ((it.cadence == "weekly" or it.cadence == "biweekly" or it.cadence == "lockout") and s.weekly) or nil
 		if bucket and (st == "todo" or st == "done") then bucket[2] = bucket[2] + 1; if st == "done" then bucket[1] = bucket[1] + 1 end end
 		if it.cadence == "event" and st == "todo" then s.events = s.events + 1 end
 		if st == "todo" and (it.prio or 3) == 1 then s.top[#s.top + 1] = it.name end
@@ -409,6 +409,15 @@ local function fs(parent, size, c, flags)
 	f:SetFont(FONT, size, flags or "")
 	if c then f:SetTextColor(c[1], c[2], c[3]) end
 	f:SetJustifyH("LEFT")
+	return f
+end
+-- one line, cut with "..." when too long (WoW wraps by default and lines then overlap)
+local function numOf(f, m) local ok, v = pcall(f[m], f); return (ok and type(v) == "number") and v or 0 end
+local function oneLine(f, w, h)
+	f:SetWidth(w); f:SetHeight(h or 14)
+	if f.SetWordWrap then f:SetWordWrap(false) end
+	if f.SetNonSpaceWrap then f:SetNonSpaceWrap(false) end
+	if f.SetMaxLines then f:SetMaxLines(1) end
 	return f
 end
 local function solid(parent, layer, c)
@@ -495,8 +504,8 @@ function T.build()
 		local n = fs(holder, 10, C.text); n:SetPoint("LEFT", back, "RIGHT", 8, 0)
 		return { fill = fill, n = n, w = 230 }
 	end
-	ui.todayBar = bar("Dailies", -58)
-	ui.weekBar = bar("Weeklies", -74)
+	ui.todayBar = bar("Today", -58)
+	ui.weekBar = bar("This week", -74)
 	-- the one thing to do next (top priority, open, nearest goal first)
 	ui.nextLbl = fs(f, 10, C.dim); ui.nextLbl:SetPoint("TOPLEFT", 420, -60); ui.nextLbl:SetText("DO NEXT")
 	ui.nextTxt = fs(f, 12, C.text); ui.nextTxt:SetPoint("TOPLEFT", ui.nextLbl, "TOPRIGHT", 8, 1); ui.nextTxt:SetWidth(290)
@@ -533,9 +542,9 @@ function T.build()
 		r.stripe = solid(r, "ARTWORK", PRIO[3]); r.stripe:SetPoint("TOPLEFT"); r.stripe:SetPoint("BOTTOMLEFT"); r.stripe:SetWidth(3)
 		r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(28, 28); r.icon:SetPoint("LEFT", 8, 0)
 		if r.icon.SetTexCoord then r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93) end
-		r.name = fs(r, 12, C.text); r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 8, -1); r.name:SetWidth(250)
-		r.meta = fs(r, 10, C.dim); r.meta:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 8, 1); r.meta:SetWidth(250)
-		r.status = fs(r, 10, C.gold); r.status:SetPoint("RIGHT", -30, 0); r.status:SetJustifyH("RIGHT"); r.status:SetWidth(110)
+		r.name = oneLine(fs(r, 12, C.text), 236, 15); r.name:SetPoint("TOPLEFT", 44, -4)
+		r.meta = oneLine(fs(r, 10, C.dim), 236, 12); r.meta:SetPoint("BOTTOMLEFT", 44, 5)
+		r.status = oneLine(fs(r, 10, C.gold), 96, 12); r.status:SetPoint("RIGHT", -32, 0); r.status:SetJustifyH("RIGHT")
 		r.check = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate"); r.check:SetSize(22, 22); r.check:SetPoint("RIGHT", -4, 0)
 		r.check:SetScript("OnClick", function(self) if r.entry and r.entry.item then T.toggle(r.entry.item.id); T.refresh() end end)
 		r:SetScript("OnClick", function()
@@ -559,11 +568,24 @@ function T.build()
 	d.icon = d:CreateTexture(nil, "ARTWORK"); d.icon:SetSize(44, 44); d.icon:SetPoint("TOPLEFT", 12, -12)
 	if d.icon.SetTexCoord then d.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93) end
 	d.name = fs(d, 15, C.gold); d.name:SetPoint("TOPLEFT", d.icon, "TOPRIGHT", 10, -2); d.name:SetWidth(240)
+	if d.name.SetMaxLines then d.name:SetMaxLines(2) end
 	d.badge = fs(d, 10, C.dim); d.badge:SetPoint("TOPLEFT", d.name, "BOTTOMLEFT", 0, -4); d.badge:SetWidth(240)
-	d.body = fs(d, 11, C.text); d.body:SetPoint("TOPLEFT", d.icon, "BOTTOMLEFT", 0, -12); d.body:SetWidth(300)
+	-- the body scrolls with the mouse wheel when it is longer than the pane
+	d.scroll = CreateFrame("ScrollFrame", nil, d)
+	d.scroll:SetPoint("TOPLEFT", 12, -78); d.scroll:SetPoint("BOTTOMRIGHT", -12, 46)
+	d.inner = CreateFrame("Frame", nil, d.scroll); d.inner:SetSize(300, 10)
+	d.scroll:SetScrollChild(d.inner)
+	d.body = fs(d.inner, 11, C.text); d.body:SetPoint("TOPLEFT", 0, 0); d.body:SetWidth(300)
 	if d.body.SetSpacing then d.body:SetSpacing(3) end
 	if d.body.SetJustifyV then d.body:SetJustifyV("TOP") end
-	d.body:SetPoint("BOTTOMRIGHT", -12, 44)
+	d.more = fs(d, 10, C.dim); d.more:SetPoint("BOTTOMRIGHT", -14, 46); d.more:SetText("scroll for more")
+	d.scroll:EnableMouseWheel(true)
+	d.scroll:SetScript("OnMouseWheel", function(self, delta)
+		local maxV = max(0, numOf(d.body, "GetStringHeight") - numOf(self, "GetHeight") + 6)
+		local v = max(0, min(maxV, numOf(self, "GetVerticalScroll") - delta * 34))
+		self:SetVerticalScroll(v)
+		if v >= maxV - 1 then d.more:Hide() elseif maxV > 0 then d.more:Show() end
+	end)
 	d.way = button(d, "Set waypoint", 120, function() local it = T.byId(ui.selected); local ok, how = T.waypoint(it); T.say(ok and ("waypoint set (" .. how .. ")") or ("no waypoint: " .. how)) end)
 	d.way:SetPoint("BOTTOMLEFT", 12, 12)
 	d.tick = button(d, "Mark done", 110, function() if ui.selected then T.toggle(ui.selected); T.refresh() end end)
@@ -581,8 +603,8 @@ end
 function T.say(msg) if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cffffd100top1|r: " .. tostring(msg)) end end
 
 local function setBar(b, done, total)
-	local w = (total > 0) and max(1, floor(b.w * done / total)) or 1
-	b.fill:SetWidth(w)
+	local w = (total > 0) and floor(b.w * done / total) or 0
+	if w < 1 then b.fill:Hide() else b.fill:Show(); b.fill:SetWidth(w) end
 	b.n:SetText(fmt("%d / %d", done, total))
 end
 
@@ -596,16 +618,16 @@ function T.drawRows()
 		if e and e.header then
 			local g = e.header
 			r:Show(); r.check:Hide()
-			r.icon:SetTexture(g.icon); r.icon:SetSize(18, 18)
+			r.icon:SetTexture(g.icon); r.icon:SetSize(18, 18); r.icon:SetPoint("LEFT", 13, 0)
 			r.stripe:SetColorTexture(g.c[1], g.c[2], g.c[3], 1)
 			r.bg:SetColorTexture(g.c[1], g.c[2], g.c[3], 0.09)
-			r.name:SetText((e.folded and "+  " or "–  ") .. string.upper(g.label)); r.name:SetTextColor(g.c[1], g.c[2], g.c[3])
-			r.meta:SetText("→ " .. g.end_ .. "  ·  " .. e.count .. (e.count == 1 and " line" or " lines") .. (e.folded and "  ·  click to open" or ""))
+			r.name:SetText((e.folded and "+  " or "-  ") .. string.upper(g.label)); r.name:SetTextColor(g.c[1], g.c[2], g.c[3])
+			r.meta:SetText("for " .. g.end_ .. "  ·  " .. e.count .. (e.count == 1 and " line" or " lines") .. (e.folded and "  ·  click to open" or ""))
 			r.status:SetTextColor(C.text[1], C.text[2], C.text[3])
 			r.status:SetText(e.total > 0 and fmt("%d / %d done", e.done, e.total) or "")
 		elseif e then
 			local it = e.item
-			r:Show(); r.icon:SetSize(28, 28)
+			r:Show(); r.icon:SetSize(28, 28); r.icon:SetPoint("LEFT", 8, 0)
 			r.icon:SetTexture(iconOf(it))
 			local pc = PRIO[it.prio or 3] or PRIO[3]
 			r.stripe:SetColorTexture(pc[1], pc[2], pc[3], 1)
@@ -634,7 +656,7 @@ function T.detailText(it, now)
 	local L = {}
 	local function add(label, v) if v and v ~= "" then L[#L + 1] = hex(C.gold) .. label .. "|r  " .. v end end
 	local g = T.goalOf(it)
-	L[#L + 1] = hex(g.c) .. g.label .. "|r  |cff888888→ " .. g.end_ .. "|r"
+	L[#L + 1] = hex(g.c) .. g.label .. "|r  |cff888888for " .. g.end_ .. "|r"
 	add("Helps", it.contrib)
 	add("Why", it.why)
 	add("Reward", it.reward)
@@ -672,7 +694,7 @@ function T.drawDetail()
 	if not d then return end
 	local it = ui.selected and T.byId(ui.selected)
 	if not it then
-		d.icon:Hide(); d.name:SetText(""); d.badge:SetText(""); d.body:SetText(""); d.way:Hide(); d.tick:Hide(); d.hint:Show()
+		d.icon:Hide(); d.name:SetText(""); d.badge:SetText(""); d.body:SetText(""); d.way:Hide(); d.tick:Hide(); d.more:Hide(); d.hint:Show()
 		return
 	end
 	d.hint:Hide(); d.icon:Show(); d.icon:SetTexture(iconOf(it))
@@ -683,6 +705,9 @@ function T.drawDetail()
 	d.badge:SetText(hex({ cad[2], cad[3], cad[4] }) .. cad[1] .. "|r  ·  " .. hex(sc) .. (st == "done" and "Done, " or "") .. (txt or "") .. "|r" ..
 		"  ·  priority " .. (it.prio or 3))
 	d.body:SetText(body)
+	local h = numOf(d.body, "GetStringHeight")
+	d.inner:SetHeight(max(10, h + 6)); d.scroll:SetVerticalScroll(0)
+	if h > numOf(d.scroll, "GetHeight") + 2 then d.more:Show() else d.more:Hide() end
 	if it.zone and it.x then d.way:Show() else d.way:Hide() end
 	if (st == "todo" or st == "done") and it.cadence ~= "lockout" then
 		d.tick:Show(); d.tick.label:SetText(st == "done" and "Undo" or (it.cadence == "cooldown" and "Used it now" or "Mark done"))
