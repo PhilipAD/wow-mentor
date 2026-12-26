@@ -118,7 +118,14 @@ class InsightsTests(unittest.TestCase):
         two = dict(base, kind="pack2", start=1795970100.0, opener=["Shadow Bolt", "Shadow Bolt"], spells=[{"spell": "Shadow Bolt", "casts": 4}])
         p = RV.page(two)
         self.assertIn("Fear the second enemy", p["text"])
-        self.assertIn("Never cast: Bane of Agony, Corruption, Immolate", p["text"])
+        self.assertIn("Never cast: Corruption, Bane of Agony.", p["text"])
+        self.assertNotIn("Immolate", p["text"].split("Should have")[1], "Immolate is optional for Affliction, never demanded")
+        grp = RV.page(dict(two, party=2))
+        self.assertNotIn("Fear", grp["text"].split("Should have")[1], "a group fight: the tank holds them, Fear is not asked for")
+        hit = RV.page(dict(good, kind="pack1", taken=700, max_health=1430, start=1795970300.0))
+        self.assertNotIn("Healthstone", hit["text"], "700 of 1,430 health is not 'a lot'")
+        hit = RV.page(dict(good, kind="pack1", taken=900, max_health=1430, start=1795970300.0))
+        self.assertIn("Took a lot. Healthstone not used.", hit["text"])
         pvp = dict(base, kind="pvp", start=1795970200.0, deaths=1, kills=0, enemy_spells=["Counterspell", "Fireball"], opener=["Shadow Bolt", "Corruption"],
                    spells=[{"spell": "Shadow Bolt", "casts": 2}, {"spell": "Corruption", "casts": 1}], enemy_casts={"Fireball": 3}, debuffs_on_me={"Polymorph": 1})
         from wowmentor.agent import combatknow as K
@@ -130,6 +137,7 @@ class InsightsTests(unittest.TestCase):
         pgs = RV.pages([good, two, pvp], K.class_from_spells)
         self.assertEqual(len(pgs), 3)
         self.assertIn("Followed the combo in 1 of 3 fights", RV.summary(pgs))
+        self.assertRegex(RV.summary(pgs), r"Most common miss: (Corruption|Bane of Agony|Fear) never cast \(\d fights?\)")
         self.assertNotRegex(" ".join(x["text"] for x in pgs), "\u2014|\u2013")
 
     def test_kill_time_table_and_its_measured_accuracy(self):

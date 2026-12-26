@@ -12,8 +12,18 @@ import glob, json, os, re, statistics, time
 from datetime import datetime
 
 CHANNELS = ("Drain", "Wrack", "Hellfire", "Rain of Fire", "Health Funnel", "Shoot")
+# A channel logs SPELL_CAST_SUCCESS when it STARTS, so the time after it is busy for up to its full length (he may cut it early).
+# The wand logs one SPELL_CAST_SUCCESS per shot. Lengths: Wowhead Forever spell pages (Wrack 6 s since the 10 Nov rework).
+CHANNEL_LEN = {"Drain Life": 5.0, "Drain Mana": 5.0, "Drain Soul": 15.0, "Wrack": 6.0, "Hellfire": 15.0, "Rain of Fire": 8.0,
+               "Health Funnel": 10.0, "Shoot": 2.0}
+# DoTs that are optional for Affliction (front-loaded Fire damage, 1.2 damage per mana in his logs against 1.9 to 2.6 for Corruption and
+# Bane of Agony; Wowhead Forever: "on mobs with a lot of health" while leveling, not cast at all in the Wrack build): their uptime is not
+# judged, only whether they were worth the mana.
+OPTIONAL_DOTS = ("Immolate",)
 GAP = 6.0            # seconds without combat activity that end a fight
 GCD = 1.5
+IDLE_TOL = 0.8       # reaction and latency allowance before a gap counts as idle
+PARTY = 0x6          # COMBATLOG_OBJECT_AFFILIATION_PARTY | _RAID
 HOSTILE = 0x40
 MINE = 0x1
 PLAYER_T = 0x400
@@ -102,7 +112,7 @@ def hostile_npc(g):
 
 def new_fight(t):
     return {"start": t, "end": t, "targets": {}, "spells": {}, "pet": 0.0, "taken": 0.0, "taken_by": {}, "casts": [], "auras": {},
-            "open": {}, "enemy_spells": set(), "enemy_casts": {}, "debuffs_on_me": {}, "enemy_buffs": {}, "deaths": 0, "kills": 0, "kill_names": [], "encounter": None, "mana0": None, "mana1": None, "maxmana": None, "heal": 0.0}
+            "open": {}, "party": set(), "maxhp_me": None, "enemy_spells": set(), "enemy_casts": {}, "debuffs_on_me": {}, "enemy_buffs": {}, "deaths": 0, "kills": 0, "kill_names": [], "encounter": None, "mana0": None, "mana1": None, "maxmana": None, "heal": 0.0}
 
 
 def spell_row(fight, name, sid):
@@ -150,6 +160,12 @@ def analyse(lines, me=None, year=None):
             continue
         mine_src = d["sg"] == myguid or (d["sf"] & MINE and d["sf"] & PETISH)
         mine_dst = d["dg"] == myguid
+        if cur and t - cur["end"] <= GAP and d.get("info") == myguid and d.get("maxhp"):
+            cur["maxhp_me"] = max(cur["maxhp_me"] or 0.0, d["maxhp"])      # his own max health, from the advanced block
+        # another player of his party or raid hitting one of his enemies: a group fight (no Fear, a healer, a tank)
+        if cur and t - cur["end"] <= GAP and not mine_src and d["sg"].startswith("Player-") and d["sf"] & PARTY \
+                and (ev in DAMAGE or ev.endswith("_DAMAGE")) and d["dg"] in cur["targets"]:
+            cur["party"].add(d["sg"])
         # what the enemies in this fight do, whoever they do it to: casts, the buffs they put up, the debuffs they put on him
         if cur and t - cur["end"] <= GAP and d.get("spell") and not mine_src and (d["sf"] & HOSTILE or d["sg"] in cur["targets"]):
             involved = d["sg"] in cur["targets"] or mine_dst or (d["df"] & MINE and d["df"] & PETISH)
@@ -249,7 +265,10 @@ def analyse(lines, me=None, year=None):
                     fgt["deaths"] += 1
                     break
     out = [summary(fg) for fg in fights]
-    return {"me": myguid, "name": myname, "fights": [f for f in out if f["damage"] > 0 or f["taken"] > 0]}
+    # a "fight" in which he cast nothing and lived is mobs hitting him (or his demon, or a Fire Shield on him) while he ran past, rode a
+    # taxi or was away from the keys: not a fight he fought. Counting them made Average DPS read "pack 1 1" (20 of the last 30 fights
+    # on 26 Dec) and the idle numbers read 100% active. A death stays: the review explains it.
+    return {"me": myguid, "name": myname, "fights": [f for f in out if (f["damage"] > 0 or f["taken"] > 0) and (f["casts"] > 0 or f["deaths"])]}
 
 
 def kind_of(fg):
@@ -291,14 +310,31 @@ def summary(fg):
         cov = sum(max(0.0, min(b, tg["last"]) - max(a, tg["first"])) for a, b in ivs)
         upt.setdefault(spell, []).append(min(1.0, cov / alive))
     uptime = {k: round(sum(v) / len(v), 2) for k, v in upt.items()}
-    # idle time: gaps between consecutive casts longer than one global cooldown plus the cast time
+    # idle time ("always be casting"): every stretch in which he could have cast and did not, from the start of the fight to its
+    # end. SPELL_CAST_SUCCESS comes when a cast ENDS (cast-time spells), or when it STARTS (instants and channels), so after an
+    # instant the next cast may land one global cooldown plus its cast time later; after a cast-time spell the global cooldown has
+    # already run, so only the next cast time; after a channel, its whole length (he may cut it early: then no idle).
     casts = sorted(fg["casts"])
+    ctime = {x["spell"]: x["cast_time"] for x in spells}
+
+    def busy(sp):
+        if sp in CHANNEL_LEN:
+            return CHANNEL_LEN[sp]
+        c = ctime.get(sp, 0.0)
+        return max(0.0, GCD - c) if c > 0 else GCD
     idle = 0.0
-    for (t0, s0, _), (t1, s1, _) in zip(casts, casts[1:]):
-        gap = t1 - t0
-        need = GCD + next((x["cast_time"] for x in spells if x["spell"] == s1), 0.0)
-        if gap > need + 0.8 and gap < GAP:
-            idle += gap - need
+    if casts:
+        lead = casts[0][0] - fg["start"] - ctime.get(casts[0][1], 0.0)
+        idle += lead if lead > IDLE_TOL else 0.0
+        for (t0, s0, _), (t1, s1, _) in zip(casts, casts[1:]):
+            gap, need = t1 - t0, busy(s0) + ctime.get(s1, 0.0)
+            if gap > need + IDLE_TOL:
+                idle += gap - need
+        tail = fg["end"] - casts[-1][0] - busy(casts[-1][1])
+        idle += tail if tail > IDLE_TOL else 0.0
+    else:
+        idle = dur                                   # he did nothing at all in it
+    idle = min(idle, dur)
     ncast = len(casts)
     cost = sum(x["cost"] * x["casts"] for x in spells)
     return {"start": fg["start"], "seconds": round(dur, 1), "kind": kind_of(fg), "damage": round(dmg), "pet_damage": round(pet),
@@ -306,7 +342,7 @@ def summary(fg):
             "targets": [{"name": t["name"], "damage": round(t["dmg"]), "player": t["player"]} for t in sorted(fg["targets"].values(), key=lambda x: -x["dmg"])][:6],
             "spells": spells, "dot_uptime": uptime, "casts": ncast, "cpm": round(ncast / dur * 60, 1), "idle_s": round(idle, 1),
             "active_pct": round(100 * max(0.0, 1 - idle / dur)), "mana_spent": round(cost), "mana_start": fg["mana0"], "mana_end": fg["mana1"],
-            "max_mana": fg["maxmana"], "taken": round(fg["taken"]), "taken_by": {k: round(v) for k, v in sorted(fg["taken_by"].items(), key=lambda kv: -kv[1])[:4]},
+            "max_mana": fg["maxmana"], "max_health": round(fg["maxhp_me"]) if fg["maxhp_me"] else None, "party": len(fg["party"]), "taken": round(fg["taken"]), "taken_by": {k: round(v) for k, v in sorted(fg["taken_by"].items(), key=lambda kv: -kv[1])[:4]},
             "enemy_spells": sorted(set(fg["enemy_spells"]) | {k for k, v in fg["enemy_casts"].items() if v["by"] == "player"})[:40],
             "enemy_casts": {k: v["n"] + v["started"] for k, v in sorted(fg["enemy_casts"].items(), key=lambda kv: -(kv[1]["n"] + kv[1]["started"]))[:25]},
             "debuffs_on_me": dict(sorted(fg["debuffs_on_me"].items(), key=lambda kv: -kv[1])[:15]), "enemy_buffs": dict(sorted(fg["enemy_buffs"].items(), key=lambda kv: -kv[1])[:15]),
@@ -470,10 +506,10 @@ def advice(fights, rot=None, mana=None):
     for f in fights[-6:]:
         ticking = set(x["spell"] for x in f["spells"] if x["ticks"])        # only damage over time: Fear and curses are not "uptime" spells
         for sp, u in f["dot_uptime"].items():
-            if u < 0.85 and f["seconds"] >= 12 and not sp.startswith(CHANNELS) and sp in ticking:
+            if u < 0.85 and f["seconds"] >= 12 and not sp.startswith(CHANNELS) and sp in ticking and sp not in OPTIONAL_DOTS:
                 tips.append("%s uptime was %d%% in a %ds %s fight: refresh it just before it ends." % (sp, round(u * 100), f["seconds"], f["kind"]))
-        if f["active_pct"] < 85 and f["seconds"] >= 10:
-            tips.append("Only %d%% of a %ds %s fight was spent casting (%.1fs idle): queue the next spell sooner." % (f["active_pct"], f["seconds"], f["kind"], f["idle_s"]))
+        if f["active_pct"] < ACTIVE_GOAL and f["seconds"] >= 10:
+            tips.append("Only %d%% of a %ds %s fight was spent casting (%.1fs idle, goal %d%% or more): queue the next spell sooner." % (f["active_pct"], f["seconds"], f["kind"], f["idle_s"], ACTIVE_GOAL))
         if f["mana_start"] is not None and f["max_mana"] and f["mana_end"] is not None and f["mana_end"] < 0.1 * f["max_mana"] and f["seconds"] > 20:
             tips.append("You ended a %ds fight with under 10%% mana: use the cheaper spell per damage there." % f["seconds"])
         if f["deaths"]:
@@ -485,7 +521,7 @@ def advice(fights, rot=None, mana=None):
                 continue
             near = min((sc for sc in rot["scenarios"] if sc["targets"] == n), key=lambda sc: abs(sc["seconds"] - f["seconds"]), default=None)
             if near and 0.6 <= near["seconds"] / f["seconds"] <= 1.6 and near["best_dps"] > f["dps"] * 1.12 and f["casts"] >= 3 and f["dps"] >= 5:
-                how = {"filler": "casting only your main damage spell", "dots1": "DoTs on one target, then your main damage spell", "dotsall": "DoTs on every target, then your main damage spell"}[near["best"]]
+                how = {"filler": "casting only your main damage spell", "dots1": "DoTs on one target, then Drain Life", "dotsall": "DoTs on every target, then Drain Life"}[near["best"]]
                 tips.append("You did %.0f DPS; %s would reach about %.0f with your own numbers." % (f["dps"], how, near["best_dps"]))
     try:
         from . import combatknow as K
@@ -597,6 +633,13 @@ CURSE_HELP = ("Curse of Weakness (20 mana) on mobs that hit hard, Curse of Tongu
               "It sits beside Bane of Agony, not instead of it.")
 
 
+try:
+    from . import combatknow as _K
+    ACTIVE_GOAL = int(_K.BENCH.get("active_pct", 90))
+except Exception:
+    ACTIVE_GOAL = 90
+
+
 def curses_cast(f):
     return sum(x["casts"] or x["apps"] for x in f["spells"] if x["spell"].startswith("Curse of") and not x["spell"].startswith("Pet"))
 
@@ -626,7 +669,7 @@ def patterns(fights, limit=5):
             continue
         ticking = {x["spell"] for x in f["spells"] if x["ticks"]}
         for sp, u in f["dot_uptime"].items():
-            if sp in ticking and not sp.startswith(CHANNELS):
+            if sp in ticking and not sp.startswith(CHANNELS) and sp not in OPTIONAL_DOTS:
                 up.setdefault(sp, []).append(u)
     worst = sorted(((sum(v) / len(v), sp, len(v), len([x for x in v if x < 0.8])) for sp, v in up.items() if len(v) >= 4), key=lambda x: x[0])
     if worst and worst[0][0] < 0.8:
@@ -647,10 +690,31 @@ def patterns(fights, limit=5):
     noaoe = [f for f in packs if not any(x["spell"] in ("Hellfire", "Rain of Fire") and x["casts"] for x in f["spells"])]
     if len(packs) >= 3 and len(noaoe) * 2 >= len(packs):
         out.append((55, "In %d of %d fights with 3 or more mobs you used no area spell. Rain of Fire or Hellfire when they are together." % (len(noaoe), len(packs))))
-    # 5. idle time
-    idle = [f for f in fights if f["seconds"] >= 10 and f["active_pct"] < 85]
-    if len(idle) * 3 >= n:
-        out.append((50, "In %d of %d fights you were idle for a while. Queue the next spell before the current one ends." % (len(idle), n)))
+    # 5. idle time: the goal is under 10% of the fight (Warcraft Logs active time; real level-60 Affliction median 88%, Swing Timer)
+    timed = [f for f in fights if f["seconds"] >= 10]
+    idle = [f for f in timed if f["active_pct"] < ACTIVE_GOAL]
+    if timed and len(idle) * 3 >= len(timed):
+        pct = 100.0 * sum(f.get("idle_s", 0) for f in timed) / max(1.0, sum(f["seconds"] for f in timed))
+        out.append((50 + min(30, pct), "Idle %d%% of your fight time (goal under %d%%), %d of %d fights over it. Queue the next spell before the current one ends." % (round(pct), 100 - ACTIVE_GOAL, len(idle), len(timed))))
+    # 5b. mana into the weak spells: Immolate and hard-cast Shadow Bolt against the DoTs (Wowhead and Icy Veins Forever, Dec 2026:
+    # Drain Life fills from 30, the wand finishes, Shadow Bolt only on a Shadow Trance proc; Drain Life ranks 1-4 +20% on 11 Dec)
+    spent, dmg = {}, {}
+    for f in fights:
+        for x in f["spells"]:
+            if x["spell"].startswith("Pet: ") or not x.get("cost"):
+                continue
+            hard = x["spell"] != "Shadow Bolt" or (x.get("cast_time") or 0) >= 1.0
+            if hard:
+                spent[x["spell"]] = spent.get(x["spell"], 0) + x["cost"] * x["casts"]
+                dmg[x["spell"]] = dmg.get(x["spell"], 0) + x["damage"]
+    tot = sum(spent.values())
+    weak = [s for s in ("Immolate", "Shadow Bolt") if spent.get(s)]
+    wm = sum(spent[s] for s in weak)
+    good = [(dmg[s] / spent[s], s) for s in ("Bane of Agony", "Corruption") if spent.get(s, 0) >= 500]
+    if tot and wm / tot >= 0.25 and good:
+        per = sum(dmg[s] for s in weak) / wm
+        out.append((70, "%s took %d%% of your mana at %.1f damage per mana; %s gives %.1f. Fill with Drain Life and finish with the wand: hard-cast Shadow Bolt only on a Shadow Trance proc, Immolate only on elites." % (
+            " and ".join(weak), round(100 * wm / tot), per, max(good)[1], max(good)[0])))
     # 6. wand share
     tot = sum(f["damage"] for f in fights) or 1
     wand = sum(x["damage"] for f in fights for x in f["spells"] if x["spell"] == "Shoot")

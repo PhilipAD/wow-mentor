@@ -141,13 +141,15 @@ class CombatLogTests(unittest.TestCase):
 
     def test_patterns_across_fights(self):
         def f(kind="pack1", seconds=30, dps=20, deaths=0, up=0.6, spells=None, active=100, kills=1):
-            sp = spells or [{"spell": "Immolate", "ticks": 5, "casts": 2, "damage": 100}, {"spell": "Shadow Bolt", "ticks": 0, "casts": 4, "damage": 300}]
-            return {"kind": kind, "seconds": seconds, "dps": dps, "deaths": deaths, "dot_uptime": {"Immolate": up, "Fear": 0.1}, "spells": sp, "active_pct": active, "damage": 400, "kills": kills}
+            sp = spells or [{"spell": "Corruption", "ticks": 5, "casts": 2, "damage": 100}, {"spell": "Immolate", "ticks": 5, "casts": 2, "damage": 100},
+                            {"spell": "Shadow Bolt", "ticks": 0, "casts": 4, "damage": 300}]
+            return {"kind": kind, "seconds": seconds, "dps": dps, "deaths": deaths, "dot_uptime": {"Corruption": up, "Immolate": 0.3, "Fear": 0.1}, "spells": sp, "active_pct": active, "damage": 400, "kills": kills}
         self.assertEqual(C.patterns([f()] * 3), [], "too few fights: no patterns")
         fights = [f() for _ in range(6)] + [f("pack4", deaths=1), f("pack3", deaths=1), f("pack4")]
         p = C.patterns(fights)
         self.assertTrue(p[0].startswith("2 of your 2 deaths came with 3 or more mobs"), p)
-        self.assertTrue(any("Immolate is up only 60% on average" in x for x in p), p)
+        self.assertTrue(any("Corruption is up only 60% on average" in x for x in p), p)
+        self.assertFalse(any("Immolate is up" in x for x in p), "Immolate is optional for Affliction: its uptime is not judged")
         self.assertTrue(any("3 of 3 fights with 3 or more mobs you used no area spell" in x for x in p), p)
         self.assertFalse(any("Fear is up" in x for x in p), "Fear is not a damage over time spell")
         short = [f(seconds=8, spells=[{"spell": "Bane of Agony", "ticks": 2, "casts": 1, "damage": 10}]) for _ in range(5)]
@@ -184,6 +186,41 @@ class CombatLogTests(unittest.TestCase):
         from wowmentor.agent import insights as I
         rows = {r["key"]: r["text"] for r in I.findings([dict(f, kind="pvp")] * 1 + [])}
         self.assertTrue(any(k.startswith("enemy:Mage") and "Counterspell" in v and "Polymorph" in v and "Ice Barrier" in v for k, v in rows.items()), rows)
+
+    def test_idle_counts_every_gap_start_and_end(self):
+        G, N = "Creature-0-1-2-3-100-0009", "Boar"
+        def cast(sec, sid, spell):
+            return line(sec, 0, 'SPELL_CAST_SUCCESS,%s,%s,%s,0x0,%s,"%s",%s,0x0,%d,"%s",0x20,%s' % (ME, MN, MF, G, N, HF, sid, spell, adv(ME, 800, 1000, 30, 900, 1430)))
+        def hit(sec, amt=50):
+            return line(sec, 0, 'SPELL_PERIODIC_DAMAGE,%s,%s,%s,0x0,%s,"%s",%s,0x0,172,"Corruption",0x20,%s,%d,%d,0,32,0,0,0,nil,nil,nil' % (ME, MN, MF, G, N, HF, adv(G), amt, amt))
+        L = ["11/28 20:00:00.000-5  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1"]
+        # Corruption at 0, nothing for 5 s while it ticks (gap under 6 s keeps one fight), Drain Life (a 5 s channel) at 5, ticks to 13
+        L += [cast(10, 172, "Corruption"), hit(11), hit(13), cast(15, 689, "Drain Life"), hit(17), hit(19), hit(23)]
+        f = C.analyse(L, year=2026)["fights"][0]
+        # 10 -> 15: 1.5 s GCD needed, 3.5 idle; Drain Life busy 15 -> 20; tail 20 -> 23: 3 idle
+        self.assertAlmostEqual(f["idle_s"], 6.5, places=1)
+        self.assertEqual(f["active_pct"], round(100 * (1 - 6.5 / 13)))
+        self.assertEqual(f["max_health"], 1430)
+        self.assertEqual(f["party"], 0)
+
+    def test_passive_fights_are_dropped_and_party_is_seen(self):
+        G, N = "Creature-0-1-2-3-100-0010", "Raptor"
+        swing = lambda sec: line(sec, 0, 'SWING_DAMAGE,%s,"%s",%s,0x0,%s,%s,%s,0x0,%s,40,40,0,1,0,0,0,nil,nil,nil' % (G, N, HF, ME, MN, MF, adv(G)))
+        L = ["11/28 20:00:00.000-5  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1", swing(1), swing(3), swing(5)]
+        self.assertEqual(C.analyse(L, year=2026)["fights"], [], "hit while running past, no cast, no damage, alive: not a fight")
+        P = "Player-1-BBB"
+        L2 = ["11/28 20:00:00.000-5  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1"] + fight(G, N, 10)
+        L2.insert(4, line(11, 300, 'SPELL_DAMAGE,%s,"Tank-R",0x512,0x0,%s,"%s",%s,0x0,23922,"Shield Slam",0x1,%s,200,200,0,1,0,0,0,nil,nil,nil' % (P, G, N, HF, adv(G))))
+        self.assertEqual(C.analyse(L2, year=2026)["fights"][0]["party"], 1)
+
+    def test_mana_into_weak_spells_is_a_pattern(self):
+        def f(i):
+            return {"kind": "pack1", "seconds": 30, "dps": 30, "deaths": 0, "dot_uptime": {}, "active_pct": 95, "damage": 900, "kills": 1, "idle_s": 1,
+                    "spells": [{"spell": "Bane of Agony", "ticks": 8, "casts": 1, "damage": 260, "cost": 100, "cast_time": 0},
+                               {"spell": "Immolate", "ticks": 5, "casts": 2, "damage": 240, "cost": 100, "cast_time": 2.0},
+                               {"spell": "Shadow Bolt", "ticks": 0, "casts": 2, "damage": 240, "cost": 100, "cast_time": 2.5}]}
+        p = C.patterns([f(i) for i in range(6)])
+        self.assertTrue(any(x.startswith("Immolate and Shadow Bolt took 80% of your mana at 1.2 damage per mana; Bane of Agony gives 2.6") for x in p), p)
 
     def test_bad_lines_are_ignored(self):
         r = C.analyse(["", "garbage", "11/28 99:99:99.000-5  X,1", "11/28 20:00:00.000-5  SPELL_DAMAGE,1"], year=2026)

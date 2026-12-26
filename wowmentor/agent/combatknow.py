@@ -5,13 +5,15 @@ Update this file when the research changes (Wowhead Forever guides, ForeverDB sp
 """
 import time
 
-UPDATED = "2026-11-28"
+UPDATED = "2026-12-26"
 SOURCES = {
-    "wh-aff": "Wowhead Forever Affliction rotation guide (Zephan, 14 Nov)",
+    "wh-aff": "Wowhead Forever Affliction rotation and leveling guides (Zephan, 22 Dec)",
+    "iv-aff": "Icy Veins Forever Affliction leveling guide (17 Dec)",
+    "st": "Swing Timer real-log study, 12 Dec (level 60 Affliction: 88% active time median)",
     "wh-dest": "Wowhead Forever Destruction rotation guide",
     "wfdb": "wowfdb.com Affliction PvP ratings, 25 Nov",
     "camp": "wowcamp.fun Warlock PvP guide, 27 Nov",
-    "hotfix": "Blizzard hotfix lists, 10 to 25 Nov",
+    "hotfix": "Blizzard hotfix lists, 5 Nov to 18 Dec",
     "tavern": "Warcraft Tavern Warlock leveling guide",
 }
 
@@ -43,12 +45,13 @@ CLASS_OF = {
 
 # generic, researched guidance by fight kind: (text, source key)
 BY_KIND = {
-    "boss": [("Boss order: Bane of Agony (Amplify Curse first), your curse, Corruption, Siphon Life, then Wrack as the filler. Shadow Bolt only on a Shadow Trance proc. Never Bane of Doom with Wrack.", "wh-aff")],
-    "pack3": [("3 or more mobs: if the pack dies in about 20s, channel Hellfire at once; if it lives longer, DoT each mob first, then Hellfire.", "wh-aff")],
-    "pack4": [("3 or more mobs: if the pack dies in about 20s, channel Hellfire at once; if it lives longer, DoT each mob first, then Hellfire. Rain of Fire when you cannot stand in the pack.", "wh-aff")],
+    "boss": [("Boss order: Amplify Curse + Bane of Agony, your curse, Corruption, Siphon Life, then Wrack as the filler (Drain Life before you have Wrack). Shadow Bolt only on a Shadow Trance proc. Never Bane of Doom with Wrack; no new Bane with under 12 sec left.", "wh-aff")],
+    "pack3": [("3 or more mobs: if the pack dies in about 20s, channel Hellfire at once (in a dungeon, on the tank); if it lives longer, Corruption on each first, then Hellfire. Hellfire is the top damage of the best Forever Affliction dungeon logs.", "wh-aff")],
+    "pack4": [("3 or more mobs: if the pack dies in about 20s, channel Hellfire at once (in a dungeon, on the tank); if it lives longer, Corruption on each first, then Hellfire. Rain of Fire when you cannot stand in the pack.", "wh-aff")],
     "pack2": [("2 mobs: DoT the second mob (Corruption, plus Agony and Siphon Life if it lives 30s). Wrack only speeds the DoTs on the mob you channel it on. Hellfire is not worth it for 2.", "wh-aff")],
-    "pack1": [("Skip Siphon Life and the Bane on mobs that die within about 10s. A DoT only pays if it ticks. On a longer fight add a curse beside Bane of Agony: Weakness on hard hitters, Tongues on casters, Recklessness on runners.", "wh-aff")],
+    "pack1": [("Corruption on every mob; Bane of Agony and Siphon Life only if it lives long enough; Immolate only on mobs with a lot of health. Fill with Drain Life (it heals you, +20% since 11 Dec), finish with the wand, Shadow Bolt only on a Shadow Trance proc. A curse sits beside the Bane: Weakness on hard hitters, Tongues on casters.", "wh-aff")],
 }
+# active_pct 90 = his goal "under 10% idle"; real level-60 Forever Affliction players median 88% active (Swing Timer, 12 Dec)
 BENCH = {"dot_uptime_boss": 0.90, "active_pct": 90}
 
 

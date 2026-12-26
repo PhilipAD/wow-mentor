@@ -3876,14 +3876,25 @@ function UI.partyMix()
 	end
 	return phys, cast
 end
--- rows the mentor sent (measured from his fights) replace the built-in row of that situation
+-- rows the mentor sent (measured from his fights) replace the built-in row of that situation. Against mobs the filler is Drain Life,
+-- not a hard-cast Shadow Bolt (Wowhead and Icy Veins Forever, Dec 2026: Drain Life rank 3+ from 30, +20% for ranks 1-4 since the
+-- 11 Dec hotfix; Shadow Bolt only on a Shadow Trance proc, which the row adds by itself), so a measured row's Shadow Bolt becomes Drain Life.
+function UI.pveFiller(seq, key)        -- not a file-level local: the main chunk is at Lua 5.1's 200-local limit
+	if key:sub(1, 4) == "pvp:" or not knows("Drain Life") then return seq end
+	local out, has = {}, false
+	for _, n in ipairs(seq) do if n == "Drain Life" then has = true end end
+	for _, n in ipairs(seq) do
+		if n == "Shadow Bolt" then if not has then out[#out + 1] = "Drain Life"; has = true end else out[#out + 1] = n end
+	end
+	return out
+end
 local function rowFor(key, seq, note)
 	local o = S.combos and S.combos[key]
 	if type(o) == "table" and type(o.seq) == "table" and #o.seq > 0 then
 		local nt = (type(o.note) == "string" and o.note ~= "") and o.note or note
-		return onlyKnown(o.seq), nt, (nt:sub(1, 5) == "Trial") and "trial" or true
+		return onlyKnown(UI.pveFiller(o.seq, key)), nt, (nt:sub(1, 5) == "Trial") and "trial" or true
 	end
-	return onlyKnown(seq), note, false
+	return onlyKnown(UI.pveFiller(seq, key)), note, false
 end
 -- How long this fight will last, so the row fits it. From his own kills of this mob when there are some, else his usual kill time
 -- adjusted for what is in front of him: elite, level gap, how many enemies, and how many friends are hitting it too.
@@ -4003,13 +4014,13 @@ function UI.comboFor(threats, pet, me)
 		res.seq, res.note, res.tuned = rowFor("three", { "Fear", "Bane of Agony", "Corruption", "Rain of Fire" }, "Fear one. Corruption on each. Rain of Fire if they stand together.")
 	elseif n == 2 then
 		res.title = "2 enemies"
-		res.seq, res.note, res.tuned = rowFor("two", { "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }, "DoT this one, " .. cc .. " the other, demon on this one.")
+		res.seq, res.note, res.tuned = rowFor("two", { "Corruption", "Bane of Agony", "Drain Life" }, "DoT this one, " .. cc .. " the other, demon on this one. Drain Life fills and heals.")
 	elseif t.elite or (me.level and t.level and (t.level < 0 or t.level >= me.level + 3)) then
 		res.title = t.elite and "Elite" or "Strong enemy"
 		res.seq, res.note, res.tuned = rowFor("elite", { "Amplify Curse", "Bane of Agony", "Curse of Weakness", "Corruption", "Immolate", "Drain Life" }, "Long fight: every DoT, a curse, drain to stay up.")
 	else
 		res.title = "One enemy"
-		res.seq, res.note, res.tuned = rowFor("one", { "Bane of Agony", "Corruption", "Immolate", "Shadow Bolt" }, "Demon in first. Wand to finish.")
+		res.seq, res.note, res.tuned = rowFor("one", { "Corruption", "Bane of Agony", "Drain Life" }, "Demon in first. Drain Life fills and heals. Wand to finish.")
 	end
 	-- size the row to the fight: nothing that needs 15 to 24 seconds on something that dies in 8, the long-fight row on something that lasts
 	-- in a group the fight lasts until the whole pack is dead, not only what is on him
@@ -4026,8 +4037,8 @@ function UI.comboFor(threats, pet, me)
 			res.seq, res.tuned = onlyKnown({ "Shadow Bolt", "Searing Pain", "Shoot" }), nil
 			res.note = "Everyone is on this one: it dies in seconds. Direct damage only, no DoTs."
 		elseif len == "short" then
-			res.seq, res.tuned = onlyKnown((n >= 2) and { "Corruption", "Fear", "Shadow Bolt", "Shoot" } or { "Corruption", "Shadow Bolt", "Shoot" }), nil
-			res.note = "Short fight: no Bane of Agony or Immolate, they would not finish. Corruption, then Shadow Bolt and wand."
+			res.seq, res.tuned = onlyKnown((n >= 2) and { "Corruption", "Fear", "Shoot" } or { "Corruption", "Shoot" }), nil
+			res.note = "Short fight: no Bane of Agony or Immolate, they would not finish. Corruption, then the wand (mana stays for the next pull)."
 		elseif len == "long" and n == 1 and not t.elite and res.title == "One enemy" then
 			res.seq, res.note, res.tuned = rowFor("elite", { "Amplify Curse", "Bane of Agony", "Curse of Weakness", "Corruption", "Immolate", "Drain Life" }, "Long fight: every DoT, a curse, drain to stay up.")
 		end
@@ -4081,9 +4092,21 @@ function UI.comboFor(threats, pet, me)
 			res.rof = true
 			res.note = res.note .. " " .. pack .. " together: Rain of Fire on the pack once the main target has its DoTs."
 		end
-		-- Hellfire when he is alone with 3 or more around him (never in a group: it burns him and pulls threat)
-		if pack >= 3 and not grouped and not short and knows("Hellfire") and not has("Hellfire") then res.seq[#res.seq + 1] = "Hellfire" end
+		-- Hellfire when he is alone with 3 or more around him, or in a dungeon once the tank holds 3 or more (the top Forever Affliction
+		-- dungeon logs on Archon do 20-40% of their damage with it); never in an open-world group without a healer: it burns him
+		if pack >= 3 and (not grouped or me.instance) and not short and knows("Hellfire") and not has("Hellfire") then
+			res.seq[#res.seq + 1] = "Hellfire"
+			if me.instance then res.note = res.note .. " Hellfire on the tank once the pack is grouped up." end
+		end
 		while #res.seq > 6 do table.remove(res.seq) end
+	end
+	-- Shadow Trance (Nightfall) up: Shadow Bolt is instant and free of the cast time, so it goes first, before anything else
+	if not quiet and len ~= "burst" and knows("Shadow Bolt") and me.trance then
+		local kept = { "Shadow Bolt" }
+		for _, nm in ipairs(res.seq) do if nm ~= "Shadow Bolt" then kept[#kept + 1] = nm end end
+		res.seq = kept
+		while #res.seq > 6 do table.remove(res.seq) end
+		res.note = "Shadow Trance: instant Shadow Bolt now. " .. res.note
 	end
 	if not quiet then                                          -- the row keeps its order; each icon shows whether it is up, cooling down or next
 		local st = UI.comboStates(res.seq, t.guid)
@@ -4182,7 +4205,12 @@ local function buildCombo()
 	pcall(function() if IsInGroup and IsInGroup() then group = max(0, (plainNum(GetNumGroupMembers()) or 1) - 1) end end)
 	local inst = false
 	pcall(function() local a, kind = IsInInstance(); inst = (a == true or a == 1) and (kind == "party" or kind == "raid") end)
-	local combo = UI.comboFor(threats, petFamily(), { level = plainNum(call(UnitLevel, "player")), shards = shards, group = group, instance = inst })
+	local trance = false                                        -- his own buff: the game shows the player's auras to addons
+	pcall(function()
+		local r = AuraUtil and AuraUtil.FindAuraByName and AuraUtil.FindAuraByName("Shadow Trance", "player", "HELPFUL")
+		trance = r ~= nil and not (issecretvalue and issecretvalue(r))
+	end)
+	local combo = UI.comboFor(threats, petFamily(), { level = plainNum(call(UnitLevel, "player")), shards = shards, group = group, instance = inst, trance = trance })
 	local rem = (not combo) and UI.comboReminders() or {}
 	if combo and combo.players and #combo.players > 0 and not inst and now() - (S.pvpWarnAt or 0) > 90 then      -- an enemy player in view, out in the world
 		local pl = combo.players[1]
@@ -4267,7 +4295,8 @@ local function buildCombo()
 		if live then
 			add({ type = "hpbar", unit = "target", mark = thr, height = 5 })
 			local strip = {}
-			local fin = { "Shadow Bolt", "Searing Pain" }
+			-- alone, the wand finishes (free); in a group the mob dies before mana matters, so a direct spell adds to his share
+			local fin = combo.grouped and { "Shadow Bolt", "Searing Pain" } or {}
 			if combo.wantShard and knows("Drain Soul") then fin = { "Drain Soul" } end
 			for _, name in ipairs(onlyKnown(fin)) do
 				if #strip < 2 then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS[name], iconSize = 22, glow = "#f5c518", tip = name .. ": he is nearly dead, finish with this, no new DoTs", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 } } end

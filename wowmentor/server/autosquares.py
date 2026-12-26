@@ -658,11 +658,12 @@ class AutoSquares:
             if ch.get("type") != "heading":
                 continue
             if cid == "hq":
-                n = 0
+                qs = set()                                # how many QUESTS have squares here (it counted every square: 1 quest read "Quests (10)")
                 for nx in kids[i + 1:]:
                     if nx.get("type") == "heading":
                         break
-                    n += sum(1 for k in nx.get("children", []) if k.get("npc") or k.get("item"))
+                    qs |= {k.get("quest") for k in nx.get("children", []) if (k.get("npc") or k.get("item")) and k.get("quest")}
+                n = len(qs)
                 ch.update(fold=True, short="Quests (%d)" % n if n else "Quests: none here")
             elif cid == "hr":
                 hot = "seen alive" in text
