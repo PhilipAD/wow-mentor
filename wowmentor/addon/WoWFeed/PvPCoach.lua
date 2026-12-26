@@ -1,5 +1,8 @@
 -- PvPCoach.lua: warlock matchup knowledge for the combo window (researched 12 Dec 2026 from Wowhead Forever spell data,
--- Blizzard hotfix notes and Forever fan guides; mirrors Stage 12 of the "60 PvP Pre-Honor Gear" guide).
+-- Blizzard hotfix notes and Forever fan guides; mirrors Stage 12 of the "60 PvP Pre-Honor Gear" guide). Re-checked 26 Dec 2026 against
+-- Blizzard's hotfix list to 18 Dec, wowcamp.fun Warlock PvP (18 Dec) and timesaver.gg Demonology PvP (5 Dec): Curse of Recklessness makes
+-- the target Fear-immune on Forever, Frigid Power is dispellable (1 Dec), Viper Sting is a poison, Orc Shatter Curse clears curses AND banes,
+-- Sap does not break a Rogue's stealth, Priests, Paladins and Shamans cannot remove curses, and the Greater Insignia breaks stuns too.
 -- Advice only: nothing is cast, used or targeted for the player. Every game call is guarded, and anything the game hides
 -- (secret values in combat) simply gives no advice. If this file fails to load, the combo window falls back to its old rows.
 local UI = WoWFeedUI
@@ -110,12 +113,12 @@ local ICON = { devour = { id = 19505, tex = "Spell_Nature_Purge" }, lock = { id 
 local ROWS = {
 	ROGUE = { { "Death Coil", "Fear", "Bane of Agony", "Corruption", { "Curse of Exhaustion", "Curse of Weakness" }, "Drain Life" },
 		{ { "Let Cheap Shot run, break Kidney Shot with Will to Survive.", "Will to Survive" }, { "Then Death Coil and Fear.", "Death Coil" }, { "Then Fear.", "-Death Coil" },
-		  { "Keep a DoT on him so Vanish fails." }, { "Kicked: Searing Pain.", "Searing Pain" }, { "Never Life Tap with a rogue near." } } },
+		  { "Keep a DoT on him so Vanish fails." }, { "Kicked: Searing Pain.", "Searing Pain" }, { "His Sap keeps him stealthed here." }, { "Never Life Tap with a rogue near." } } },
 	WARRIOR = { { "Corruption", "Bane of Agony", { "Curse of Exhaustion", "Curse of Weakness" }, "Drain Life", "Death Coil", "Fear" },
 		{ { "DoT him from 25 yd: in combat he cannot Charge (Intercept still can)." }, { "No Fear while Berserker Rage or Death Wish is up:" }, { "Coil, then", "Death Coil" }, { "Fear as it ends." },
 		  { "Stay over 20% (Execute)." } } },
 	HUNTER = { { "Corruption", "Bane of Agony", { "Curse of Exhaustion", "Curse of Tongues" }, "Fear", "Drain Life", "Death Coil" },
-		{ { "Close in behind cover, fight inside 8 yd." }, { "Devour his trap or roots off you.", "fel" }, { "Bestial Wrath: Coil him.", "Death Coil" }, { "Feign Death: keep him targeted." } } },
+		{ { "Close in behind cover, fight inside 8 yd." }, { "Devour his trap or roots off you.", "fel" }, { "Viper Sting is a poison: no Devour.", "fel" }, { "Bestial Wrath: Coil him.", "Death Coil" }, { "Feign Death: keep him targeted." } } },
 	MAGE = { { "Bane of Agony", "Curse of Tongues", "Corruption", "Immolate", "Searing Pain", "Fear" },
 		{ { "Devour Ice Barrier.", "fel" }, { "He clears one curse per cast: keep both on." }, { "Fear only after his Counterspell." }, { "Counterspelled: Fire spells." },
 		  { "Polymorph: Devour it.", "fel" }, { "Polymorph: trinket it.", "trinket" } } },
@@ -126,13 +129,13 @@ local ROWS = {
 		{ { "Bait his Spell Lock with Searing Pain.", "Searing Pain" }, { "Spell Lock his Fear, Banish his Felhunter.", "fel" }, { "Banish his Felhunter.", "-fel", "Banish" },
 		  { "Shadow Ward on cooldown.", "Shadow Ward" }, { "Never trinket a Coil.", "trinket" } } },
 	SHAMAN = { { "Curse of Tongues", "Bane of Agony", "Corruption", "Immolate", "Fear", "Drain Life" },
-		{ { "Kill Tremor and Grounding totems first (wand)." }, { "Fear only with no Tremor up." }, { "Earth Shock lock: Immolate.", "Immolate" },
+		{ { "Kill Tremor and Grounding totems first (wand)." }, { "Fear only with no Tremor up." }, { "He cannot remove curses: Tongues stays." }, { "Earth Shock lock: Immolate.", "Immolate" },
 		  { "Purge took your armor: recast it." } } },
 	DRUID = { { "Corruption", "Bane of Agony", "Curse of Tongues", "Immolate", "Fear", "Drain Life" },
 		{ { "He removes bane and curse: reapply." }, { "Fear his heals in caster form." }, { "Spell Lock them instead when it is ready.", "fel" },
 		  { "Devour Rejuvenation, Barkskin, Innervate.", "fel" } } },
 	PALADIN = { { "Curse of Tongues", "Bane of Agony", "Corruption", "Immolate", "Fear", "Drain Life" },
-		{ { "Stay out of melee." }, { "Devour Blessing of Freedom, Spell Lock Holy Light.", "fel" }, { "Bubble: wait, DoT again after." } } },
+		{ { "Stay out of melee." }, { "He cannot remove your bane or curse." }, { "Devour Blessing of Freedom, Spell Lock Holy Light.", "fel" }, { "Bubble: wait, DoT again after." } } },
 }
 -- a note piece shows only when he has what it needs: "fel" (Felhunter out), "trinket" (PvP trinket worn), a spell name he knows,
 -- or the same with "-" in front for "does not have"
@@ -175,7 +178,7 @@ for _, n in ipairs({ "Polymorph", "Frostbolt", "Fireball", "Pyroblast", "Frostfi
 local SHADOW_CASTS = { ["Shadow Bolt"] = true, ["Mind Blast"] = true, ["Mind Flay"] = true, ["Drain Life"] = true, ["Shadow Word: Death"] = true, ["Incinerate"] = false }
 -- his buffs that the Felhunter's Devour Magic should take, most important first
 local DEVOUR_BUFFS = { "Fear Ward", "Power Word: Shield", "Ice Barrier", "Blessing of Freedom", "Innervate", "Nature's Swiftness", "Presence of Mind", "Power Infusion",
-	"Barkskin", "Blessing of Protection", "Divine Favor", "Mana Shield", "Fingers of Frost", "Arcane Power", "Rejuvenation", "Regrowth", "Renew", "Wild Growth" }
+	"Barkskin", "Blessing of Protection", "Divine Favor", "Mana Shield", "Fingers of Frost", "Frigid Power", "Arcane Power", "Rejuvenation", "Regrowth", "Renew", "Wild Growth" }
 -- his buffs that make Fear useless right now
 local NO_FEAR = { "Berserker Rage", "Death Wish", "Recklessness", "Fear Ward", "Will of the Forsaken" }
 -- control on him (the player) that the Felhunter can Devour off him: magic effects
@@ -303,6 +306,12 @@ function UI.pvpNow(t)
 		else set(iconHint(ICON.note, nf .. ": no Fear now. DoT and drain until it ends", { immune = true })) end
 	end
 	if aura(u, "Bestial Wrath", "HELPFUL") and ready("Death Coil") then set(spellHint("Death Coil", "Bestial Wrath: Death Coil the hunter")) end
+	-- Forever: Curse of Recklessness only lowers armor now, and the cursed target cannot be Feared (wowcamp.fun, 18 Dec 2026)
+	if not nf and aura(u, "Curse of Recklessness", "HARMFUL") then
+		immune = true
+		if ready("Death Coil") then set(spellHint("Death Coil", "Curse of Recklessness on him: Fear fails. Death Coil instead", { immune = true }))
+		else set(iconHint(ICON.note, "Curse of Recklessness on him: Fear fails. Put Tongues or Exhaustion on instead", { immune = true })) end
+	end
 
 	-- 4. what he is casting
 	local c = t.casting
@@ -333,7 +342,7 @@ function UI.pvpNow(t)
 	end
 
 	-- 7. his own debuffs that change the plan
-	if aura("player", "Viper Sting", "HARMFUL") then addAlso(iconHint(ICON.note, "Viper Sting: short casts, Life Tap")) end
+	if aura("player", "Viper Sting", "HARMFUL") then addAlso(iconHint(ICON.note, "Viper Sting (a poison, Devour cannot take it): short casts, Life Tap")) end
 	if aura("player", "Mortal Strike", "HARMFUL") then addAlso(iconHint(ICON.note, "Mortal Strike: healing halved, Healthstone early")) end
 	if aura("player", "Death Mark", "HARMFUL") then addAlso(iconHint(ICON.note, "Death Mark bursts in 6 sec: Shadow Ward or Healthstone ready")) end
 
@@ -347,6 +356,8 @@ function UI.pvpNow(t)
 		if class == "MAGE" then local j = usable(ITEMS.jujuChill); if j then addAlso(itemHint(j, "Juju Chill: +15 Frost resistance")) end end
 		if class == "ROGUE" and ready("Perception") then addAlso(iconHint(ICON.perception, "Perception: spot him in stealth")) end
 		if FEL_CLASSES[class] and not fel and not inCombat() and knows("Summon Felhunter") then addAlso(spellHint("Felhunter", "Summon the Felhunter for this one")) end
+		local okr, _, race = pcall(UnitRace, u)
+		if okr and str(race) == "Orc" then addAlso(iconHint(ICON.note, "Orc: Shatter Curse clears your bane and curse. Reapply both after it")) end
 	end
 
 	if not main and #also > 0 then main = table.remove(also, 1) end

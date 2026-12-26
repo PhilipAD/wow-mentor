@@ -145,6 +145,33 @@ check(kit:find("pvp ready: no, missing 3%+ soul shards") and kit:find("Swiftness
 check(not kit:find("Free Action Potion %(drink"), "FAP not asked below 30: " .. kit)
 w.counts[6265] = 5; w.counts[2459] = 1
 check(table.concat(G.kitLines(), "\n"):find("pvp ready: yes"), "ready: " .. table.concat(G.kitLines(), "\n"))
+-- explosives need the Engineering skill to use: below 120 no bomb is asked for, and the devices line says why (Wowhead Forever tooltips)
+w.counts[4390] = 0
+local realSkill = C_SkillInfo.GetSkillLineInfo
+local engRank = 50
+C_SkillInfo.GetSkillLineInfo = function(i) local t = realSkill(i); if t and t.name == "Engineering" then t = { name = "Engineering", rank = engRank, maxRank = 150 } end return t end
+w.units.player.level = 38
+w.counts[5634] = 1
+kit = table.concat(G.kitLines(), "\n")
+check(G.engSkill() == 50, "engineering skill read: " .. tostring(G.engSkill()))
+check(not kit:find("Grenades") and not kit:find("grenades or bombs") and kit:find("pvp ready: yes"), "no bomb asked for at Engineering 50: " .. kit)
+check(kit:find("stun bombs need Engineering 120 to use, Iron Grenade 175; you have 50", 1, true), "devices line says why: " .. kit)
+engRank = 180
+kit = table.concat(G.kitLines(), "\n")
+check(kit:find("missing Iron Grenades (you can use them: Engineering 180", 1, true), "Iron Grenade asked for at 180: " .. kit)
+check(not kit:find("stun bombs need", 1, true), "no skill note once he can use them: " .. kit)
+w.counts[4390] = 2
+check(table.concat(G.kitLines(), "\n"):find("pvp ready: yes"), "grenades in bags: ready")
+engRank = 300
+w.counts[4390] = 0
+check(table.concat(G.kitLines(), "\n"):find("missing Thorium Grenades", 1, true), "best bomb for the skill")
+C_SkillInfo.GetSkillLineInfo = realSkill
+w.counts[5634] = nil
+w.units.player.level = 20
+-- the rank 5 Combat Healing Potion counts as a healing potion
+w.counts = { [18839] = 2 }
+check(table.concat(G.kitLines(), "\n"):find("healing potions=2", 1, true), "Combat Healing Potion counted")
+w.counts = { [118] = 1, [858] = 1, [5509] = 1, [6265] = 5, [2459] = 1 }
 
 ---------------------------------------------------------------- 5. PVP_GEAR
 w.itemDB[9001] = { name = "Sturdy Robe", equipLoc = "INVTYPE_ROBE", quality = 2, link = "|Hitem:9001|h[Sturdy Robe]|h" }

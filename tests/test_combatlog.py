@@ -93,6 +93,12 @@ class CombatLogTests(unittest.TestCase):
         self.assertEqual(K.class_from_spells(["Frostbolt", "Counterspell", "Fireball"]), "Mage")
         self.assertIsNone(K.class_from_spells(["Nothing"]))
         self.assertIn("unfavored", K.matchup_tip("Priest"))
+        # Forever-only class spells name the class too, and the matchup lines stay short enough for the PvP panel
+        self.assertEqual(K.class_from_spells(["Spearing Strike", "Mortal Strike"]), "Warrior")
+        self.assertEqual(K.class_from_spells(["Penance"]), "Priest")
+        self.assertEqual(K.class_from_spells(["Riptide"]), "Shaman")
+        self.assertTrue(all(len(m[2]) <= 125 for m in K.MATCHUPS.values()), [len(m[2]) for m in K.MATCHUPS.values()])
+        self.assertIn("cannot remove", K.MATCHUPS["Paladin"][2])
         L = ["11/28 20:00:00.000-5  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1"] + fight("Player-9-ZZZ", "Mage", 10)
         r = C.analyse(L, year=2026)
         f = r["fights"][0]

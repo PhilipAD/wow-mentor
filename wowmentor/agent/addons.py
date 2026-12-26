@@ -316,7 +316,7 @@ def pvp(wow=None):
                          "vendor": it.get("vendor"), "requires": list((it.get("requires") or {}).values())})
     gear.sort(key=lambda g: g["honor"])
     return {"totals": ch.get("totals") or {}, "recent": log[-10:], "killed_by": [{"name": p.get("name"), "class": str(p.get("class", "")).title(), "level": p.get("level"), "deaths": p.get("deaths")} for p in killers[:5]],
-            "died_to_class": died_to, "honor": me.get("honor"), "honor_cap": me.get("honorMax"), "rank": me.get("rank"), "wishlist": list((me.get("wishlist") or {}).keys()),
+            "died_to_class": died_to, "honor": me.get("honor"), "honor_cap": me.get("honorMax"), "rank": me.get("rank"), "rank_points": me.get("rankPoints"), "wishlist": list((me.get("wishlist") or {}).keys()),
             "warlock_gear": gear}
 
 

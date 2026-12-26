@@ -322,8 +322,17 @@ end
 local KIT = {
 	{ "Free Action Potion", { 5634, 287976 } }, { "Limited Invulnerability Potion", { 3387 } }, { "Restorative Potion", { 9030 } },
 	{ "Swiftness Potion", { 2459, 287975, 288898 } }, { "Shadow Protection Potion", { 6048, 13459 } }, { "Living Action Potion", { 20008 } },
-	{ "healing potions", { 118, 858, 929, 1710, 3928, 13446, 223913, 223914, 287977, 288896 } }, { "mana potions", { 2455, 3385, 3827, 6149, 13443, 13444 } },
+	{ "healing potions", { 118, 858, 929, 1710, 3928, 13446, 18839, 223913, 223914, 287977, 288896 } }, { "mana potions", { 2455, 3385, 3827, 6149, 13443, 13444, 18841 } },
 }
+-- Explosives need the Engineering skill to USE them (Wowhead Forever item tooltips, 26 Dec 2026): Rough Copper Bomb 30 and Large Copper Bomb 105
+-- stun only 1 sec; Small Bronze Bomb 120 is the first worth carrying (2 sec), Iron Grenade 175 (3 sec), Thorium Grenade 260 (3 sec). All share 1 min.
+local BOMBS = { { 260, "Thorium Grenade" }, { 175, "Iron Grenade" }, { 120, "Small Bronze Bomb" } }
+local function engSkill()
+	local R = C.rules
+	local ok, v = pcall(function() return R and R.skillRank and R.skillRank("Engineering") end)
+	return (ok and U.num(v)) or 0
+end
+G.engSkill = engSkill
 local DEVICES = {
 	{ "grenades and bombs (shared 1 min cooldown)", { 4360, 4370, 4374, 4380, 4390, 4394, 10514, 10562, 15993, 4358, 4365, 6714, 10507, 18641, 4852 } },
 	{ "Net-o-Matic", { 10720 } }, { "target dummies", { 4366, 4392, 16023 } }, { "Goblin Rocket Boots", { 7189 } }, { "Discombobulator Ray", { 4388 } },
@@ -364,7 +373,11 @@ function G.kitLines()
 			dev[#dev + 1] = strfmt("%s=%d (%s)", k[1], n, c == nil and "cooldown unknown" or (c == 0 and "ready" or (c .. "s")))
 		end
 	end
+	local eng = engSkill()
+	local bomb
+	for _, b in ipairs(BOMBS) do if eng >= b[1] then bomb = b; break end end
 	L[#L + 1] = "engineering devices: " .. (#dev > 0 and tconcat(dev, ", ") or "none in bags")
+		.. ((not bomb and eng > 0) and strfmt(" (stun bombs need Engineering 120 to use, Iron Grenade 175; you have %d)", eng) or "")
 	local hs = sum(HEALTHSTONES)
 	local ss = sum(SOULSTONES)
 	local shards = count(6265)
@@ -375,7 +388,7 @@ function G.kitLines()
 	local lvl = U.unitLevel("player") or 0
 	if lvl >= 20 and sum(KIT[4][2]) == 0 then missing[#missing + 1] = "a Swiftness Potion (escape)" end
 	if lvl >= 30 and sum(KIT[1][2]) == 0 then missing[#missing + 1] = "a Free Action Potion (drink before melee reaches you)" end
-	if lvl >= 30 and sum(DEVICES[1][2]) == 0 then missing[#missing + 1] = "grenades or bombs (stun, shared 1 min cooldown)" end
+	if bomb and sum(DEVICES[1][2]) == 0 then missing[#missing + 1] = strfmt("%ss (you can use them: Engineering %d; stun, shared 1 min cooldown)", bomb[2], eng) end
 	L[#L + 1] = (#missing == 0 and "pvp ready: yes" or ("pvp ready: no, missing " .. tconcat(missing, "; ")))
 	return L
 end

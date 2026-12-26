@@ -823,7 +823,8 @@ local function sPvP()
 	local prog = try(GetPVPRankProgress); if prog then L[#L+1] = strfmt("Rank progress: %.1f%%", prog * 100) end
 	local a, b, c, d = try(GetPVPThisWeekStats); if a then L[#L+1] = strfmt("This week: HK %s, contribution %s", tostring(a), tostring(b)) end
 	a, b, c, d = try(GetPVPLastWeekStats); if a then L[#L+1] = strfmt("Last week: HK %s, contribution %s, standing %s, rating %s", tostring(a), tostring(b), tostring(c), tostring(d)) end
-	local honor = try(UnitHonor, "player"); if honor then L[#L+1] = strfmt("Honor %s/%s level %s", tostring(honor), tostring(try(UnitHonorMax, "player")), tostring(try(UnitHonorLevel, "player"))) end
+	-- UnitHonor / UnitHonorLevel are the retail honor-level bar: on Forever they always read "0/5500 level 1" and were mistaken for his honor.
+	-- Forever honor is the currency line below; Rank Points come from Warledger (PVP_LOG).
 	local hc = try(GetHonorCurrency); if hc then L[#L+1] = "Honor currency: " .. tostring(hc) end
 	L[#L+1] = "PvP flagged: " .. tostring(try(UnitIsPVP, "player")) .. " | FFA: " .. tostring(try(UnitIsPVPFreeForAll, "player")) .. " | War mode: " .. tostring(try(C_PvP and C_PvP.IsWarModeActive))
 	for i = 1, (try(GetMaxBattlefieldID) or 3) do

@@ -1143,7 +1143,10 @@ def context_refresh(a, why="manual", note_zone=None):
         if "pvp" not in have:
             ops.append({"op": "panel", "id": "pvp", "title": "PvP", "anchor": "LEFT", "x": 20, "y": 60, "w": 280, "bgAlpha": 0.35, "accent": "#f5c518", "fontSize": 12, "visibility": {"combat": "dim", "idleFade": 40}})
         tipf = lambda cls: (lambda m: ("%s: %s" % (m[1], m[2])) if m else None)(K.MATCHUPS.get(cls))
-        ops += [{"op": "child", "panel": "pvp", "component": c} for c in X.pvp_components(live, AD.pvp(), tipf)]
+        mrp = re.search(r"\brank_points=(\d+)", feed_section(feed, "PVP_LOG") or "")
+        if mrp:
+            live.setdefault("warledger", {})["rank_points"] = mrp.group(1)
+        ops += [{"op": "child", "panel": "pvp", "component": c} for c in X.pvp_components(live, AD.pvp(), tipf, level)]
         if "ah" not in have:
             ops.append({"op": "panel", "id": "ah", "title": "At the auction house", "anchor": "TOP", "x": 0, "y": -110, "w": 380, "bgAlpha": 0.7, "accent": "#ff5a36", "fontSize": 13, "pin": True, "visibility": {"window": "auction"}})
         craft = []

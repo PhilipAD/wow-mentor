@@ -189,7 +189,44 @@ def _n(v, d=0):
         return d
 
 
-def pvp_components(live, files, matchup_tip=None):
+# Forever rank rewards worth planning for (Wowhead Forever PvP overview, 22 Dec 2026; item pages): (rank, total Rank Points, reward, level to use).
+# Battlegrounds pay 150 Rank Points a win and 35 a loss (Alterac Valley none); world kills and duels pay honor only. Players report rank stops
+# at 3 below level 40 and at 7 below 60 (Wowhead, epiccarry 19 Dec). The rank cap catches up, so points are never lost by starting late.
+RANK_GOALS = [
+    (2, 1650, "the Greater Insignia (breaks stuns, fears and roots; 5,250 honor, any level)", 1),
+    (3, 2700, "the Premier Sergeant's Cloak", 55),
+    (4, 3900, "the Premier Master Sergeant's Insignia necklace", 55),
+    (5, 5250, "Combat Healing Potions", 35),
+    (7, 8400, "the Battle Standard", 1),
+    (8, 10200, "the epic wrist and belt seals", 60),
+    (9, 12150, "the epic boots seal", 60),
+    (10, 14250, "the epic gloves seal", 60),
+    (11, 16600, "the Black War mount", 40),
+    (12, 19100, "the epic shoulder and legs seals", 60),
+    (13, 21750, "the epic head and chest seals", 60),
+    (14, 24750, "the epic weapons", 60),
+]
+
+
+def rank_goal_line(rank, rank_points, level):
+    """The next rank reward and what it costs in battlegrounds, within the rank his level allows."""
+    rank, rp = _n(rank), _n(rank_points)
+    cap = 3 if (level or 0) < 40 else (7 if (level or 0) < 60 else 14)
+    nxt = next((g for g in RANK_GOALS if g[0] > rank and g[0] <= cap), None)
+    if not nxt:
+        if rank >= 14:
+            return "Rank 14 reached."
+        return "Rank %d is the most your level allows (%s). Bank honor (cap 25,000) for the blue set at 55." % (
+            cap, "rank 7 until 60" if cap == 7 else "rank 3 until 40")
+    r, total, what, lvl = nxt
+    need = max(0, total - rp)
+    wins = -(-need // 150)
+    use = (" Usable from level %d." % lvl) if (level or 0) < lvl else ""
+    return "Next rank reward: Rank %d unlocks %s. %d Rank Points to go: about %d battleground win%s (150 a win, 35 a loss, none from Alterac Valley or world kills).%s" % (
+        r, what, need, wins, "" if wins == 1 else "s", use)
+
+
+def pvp_components(live, files, matchup_tip=None, level=None):
     """Lines for the PvP panel. `live` wins over `files` (addons.pvp()) when it has the number."""
     wl, wf = live.get("warledger", {}), live.get("warlords", {})
     honor = _n(wl.get("honor"), _n(files.get("honor")))
@@ -227,7 +264,8 @@ def pvp_components(live, files, matchup_tip=None):
         req = (" Wearable from level %d: bank honor and marks until then." % lv) if lv else ""
         comps.append({"id": "gear", "type": "text", "text": "First PvP item: %s, %d honor%s from %s.%s %s" % (
             g["name"], g["honor"], (" and %d marks" % g["marks"]) if g.get("marks") else "", g["vendor"], req, ("%d honor to go." % need) if need else "You can afford it.")})
-    comps.append({"id": "how", "type": "text", "muted": True, "text": "Honor comes from battlegrounds and world kills. Type /warledger to plan gear, /wl for your kill log."})
+    rp = _n(wl.get("rank_points"), _n(files.get("rank_points")))
+    comps.append({"id": "how", "type": "text", "muted": True, "text": rank_goal_line(rank, rp, level) + " /warledger plans gear, /wl is your kill log."})
     return comps
 
 

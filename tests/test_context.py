@@ -59,6 +59,16 @@ class ContextTests(unittest.TestCase):
         c2 = {x["id"]: x["text"] for x in X.pvp_components({"killed_by": []}, ties, lambda cls: "Key: Death Coil" if cls == "Rogue" else None)}
         self.assertEqual(c2["nemesis"], "Most deaths to Rogues: 9. Key: Death Coil")
         self.assertNotRegex(" ".join(c.values()).lower().replace("requires level 55", ""), r"\bxp\b|\u2014|\u2013")
+        # the muted line plans the next rank reward within the rank his level allows (rank 3 below 40, 7 below 60)
+        self.assertIn("Rank 2 unlocks the Greater Insignia", c["how"])
+        self.assertIn("1650 Rank Points to go: about 11 battleground wins", c["how"])
+        g = {x["id"]: x["text"] for x in X.pvp_components({"warledger": {"rank": "1", "rank_points": "1600"}}, {}, None, level=38)}
+        self.assertIn("50 Rank Points to go: about 1 battleground win (", g["how"])
+        self.assertEqual(X.rank_goal_line(3, 2800, 38), "Rank 3 is the most your level allows (rank 3 until 40). Bank honor (cap 25,000) for the blue set at 55.")
+        self.assertIn("Rank 4 unlocks the Premier Master Sergeant's Insignia necklace", X.rank_goal_line(3, 2800, 45))
+        self.assertIn("Usable from level 55", X.rank_goal_line(3, 2800, 45))
+        self.assertIn("Rank 8 unlocks the epic wrist and belt seals", X.rank_goal_line(7, 8400, 60))
+        self.assertEqual(X.rank_goal_line(14, 24750, 60), "Rank 14 reached.")
         old = {x["id"]: x for x in X.ah_components(100 * 86400, 86 * 86400, 7200, ["Engineering 46/75: Bolts, AH mats about 1s 70c a craft"])}
         self.assertEqual(old["do"]["level"], "warn")
         self.assertIn("14 days old", old["do"]["text"])

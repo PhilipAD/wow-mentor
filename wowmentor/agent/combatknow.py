@@ -12,35 +12,36 @@ SOURCES = {
     "st": "Swing Timer real-log study, 12 Dec (level 60 Affliction: 88% active time median)",
     "wh-dest": "Wowhead Forever Destruction rotation guide",
     "wfdb": "wowfdb.com Affliction PvP ratings, 25 Nov",
-    "camp": "wowcamp.fun Warlock PvP guide, 27 Nov",
+    "camp": "wowcamp.fun Warlock PvP guide, 18 Dec",
     "hotfix": "Blizzard hotfix lists, 5 Nov to 18 Dec",
     "tavern": "Warcraft Tavern Warlock leveling guide",
 }
 
-# class: (verdict, key move, why)  from wowfdb Affliction ratings (25 Nov)
+# class: (verdict, key move, why). Verdicts from wowfdb Affliction ratings (25 Nov); the why lines re-checked 26 Dec 2026 against
+# Blizzard's hotfixes to 18 Dec, wowcamp.fun Warlock PvP (18 Dec) and timesaver.gg Demonology PvP (5 Dec). Kept short: the PvP panel shows them.
 MATCHUPS = {
-    "Druid": ("favored", "Corruption", "DoTs keep ticking through the forms."),
-    "Hunter": ("favored", "Siphon Life", "DoT pressure; traps and Scatter Shot are their answers."),
-    "Mage": ("even", "DoTs before Counterspell", "Counterspell locks Shadow, so Fear and Death Coil are blocked: land DoTs, Fear and Coil before the lockout."),
-    "Paladin": ("even", "Fear after the bubble", "The bubble resets your DoTs."),
-    "Priest": ("unfavored", "Curse of Exhaustion", "Fear Ward and Power Word: Shield blunt control and damage; pressure with DoTs and kite."),
-    "Rogue": ("even", "Death Coil", "Stun chains from stealth are the danger: save Coil, keep distance."),
-    "Shaman": ("even", "Curse of Exhaustion", "Tremor Totem removes Fear from its group."),
-    "Warlock": ("even", "Fear", "Mirror match that becomes a Fear war; your Felhunter eats their DoTs."),
-    "Warrior": ("even", "Fear, but not in Berserker Stance", "Berserker Rage makes them Fear immune for 10s: DoT while they run at you."),
+    "Druid": ("favored", "Corruption", "DoTs tick through the forms. Shifting clears Exhaustion, and he removes curses and banes: reapply."),
+    "Hunter": ("favored", "Siphon Life", "Fight inside 8 yd behind cover. The Felhunter eats traps; Viper Sting is a poison it cannot take."),
+    "Mage": ("even", "DoTs before Counterspell", "Counterspell locks Shadow for 10 sec: land DoTs, Fear and Coil first. Searing Pain and Immolate still work."),
+    "Paladin": ("even", "Fear after the bubble", "He cannot remove curses, so Tongues stays. The bubble clears your DoTs: DoT again after it."),
+    "Priest": ("unfavored", "Felhunter", "Devour Fear Ward and Shield, then Fear. Death Coil ignores Fear Ward. He cannot remove Tongues."),
+    "Rogue": ("even", "Death Coil", "Will to Survive on Kidney Shot, then Coil and Fear. Keep a DoT on him; his Sap keeps him stealthed."),
+    "Shaman": ("even", "Curse of Tongues", "Kill Tremor before Fear; pop Grounding with Corruption before Coil. He cannot remove curses."),
+    "Warlock": ("even", "Fear", "Bait his Spell Lock with Searing Pain, Shadow Ward on cooldown. An Orc's Shatter Curse clears bane and curse."),
+    "Warrior": ("even", "Fear, but not in Berserker Rage", "Berserker Rage: 10 sec Fear immunity, Coil still lands. Mortal Strike hits 50% harder since 15 Dec."),
 }
 
 # a spell seen from an enemy player tells us the class
 CLASS_OF = {
-    "Rogue": ("Sinister Strike", "Backstab", "Eviscerate", "Kick", "Cheap Shot", "Kidney Shot", "Gouge", "Garrote", "Ambush", "Sap", "Shank", "Blind"),
-    "Mage": ("Frostbolt", "Fireball", "Polymorph", "Counterspell", "Frost Nova", "Blink", "Arcane Missiles", "Pyroblast", "Fire Blast", "Cone of Cold", "Scorch", "Ignite", "Arcane Explosion", "Frostfire Bolt"),
-    "Paladin": ("Judgement", "Holy Light", "Divine Shield", "Hammer of Justice", "Seal of Command", "Crusader Strike", "Consecration", "Lay on Hands", "Exorcism"),
-    "Priest": ("Power Word: Shield", "Smite", "Mind Blast", "Shadow Word: Pain", "Mind Flay", "Psychic Scream", "Flash Heal", "Renew", "Holy Fire"),
-    "Druid": ("Moonfire", "Wrath", "Rejuvenation", "Entangling Roots", "Starfire", "Rake", "Rip", "Maul", "Swipe", "Bash", "Regrowth"),
-    "Hunter": ("Aimed Shot", "Auto Shot", "Serpent Sting", "Arcane Shot", "Multi-Shot", "Concussive Shot", "Scatter Shot", "Freezing Trap", "Wing Clip"),
-    "Shaman": ("Lightning Bolt", "Earth Shock", "Flame Shock", "Frost Shock", "Chain Lightning", "Healing Wave", "Stormstrike", "Grounding Totem"),
-    "Warrior": ("Heroic Strike", "Mortal Strike", "Charge", "Rend", "Hamstring", "Overpower", "Whirlwind", "Pummel", "Intercept", "Bloodthirst"),
-    "Warlock": ("Shadow Bolt", "Corruption", "Fear", "Immolate", "Curse of Agony", "Bane of Agony", "Death Coil", "Drain Life", "Searing Pain", "Howl of Terror"),
+    "Rogue": ("Sinister Strike", "Backstab", "Eviscerate", "Kick", "Cheap Shot", "Kidney Shot", "Gouge", "Garrote", "Ambush", "Sap", "Shank", "Blind", "Mutilate", "Hemorrhage", "Rupture"),
+    "Mage": ("Frostbolt", "Fireball", "Polymorph", "Counterspell", "Frost Nova", "Blink", "Arcane Missiles", "Pyroblast", "Fire Blast", "Cone of Cold", "Scorch", "Ignite", "Arcane Explosion", "Frostfire Bolt", "Ice Lance", "Arcane Blast", "Arcane Wrath"),
+    "Paladin": ("Judgement", "Holy Light", "Divine Shield", "Hammer of Justice", "Seal of Command", "Crusader Strike", "Consecration", "Lay on Hands", "Exorcism", "Holy Shock", "Hammer of Wrath"),
+    "Priest": ("Power Word: Shield", "Smite", "Mind Blast", "Shadow Word: Pain", "Mind Flay", "Psychic Scream", "Flash Heal", "Renew", "Holy Fire", "Penance", "Devouring Plague", "Mana Burn"),
+    "Druid": ("Moonfire", "Wrath", "Rejuvenation", "Entangling Roots", "Starfire", "Rake", "Rip", "Maul", "Swipe", "Bash", "Regrowth", "Lacerate", "Primal Bite"),
+    "Hunter": ("Aimed Shot", "Auto Shot", "Serpent Sting", "Arcane Shot", "Multi-Shot", "Concussive Shot", "Scatter Shot", "Freezing Trap", "Wing Clip", "Strider Kick", "Viper Sting", "Explosive Trap"),
+    "Shaman": ("Lightning Bolt", "Earth Shock", "Flame Shock", "Frost Shock", "Chain Lightning", "Healing Wave", "Stormstrike", "Grounding Totem", "Riptide", "Chain Heal", "Purge"),
+    "Warrior": ("Heroic Strike", "Mortal Strike", "Charge", "Rend", "Hamstring", "Overpower", "Whirlwind", "Pummel", "Intercept", "Bloodthirst", "Spearing Strike", "Execute", "Intimidating Shout"),
+    "Warlock": ("Shadow Bolt", "Corruption", "Fear", "Immolate", "Curse of Agony", "Bane of Agony", "Death Coil", "Drain Life", "Searing Pain", "Howl of Terror", "Siphon Life", "Wrack", "Incinerate", "Shadowburn", "Conflagrate"),
 }
 
 # generic, researched guidance by fight kind: (text, source key)
