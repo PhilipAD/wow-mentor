@@ -1,7 +1,8 @@
 #!/bin/bash
 # Two-Mac sync for WoW Mentor. Runs on each Mac every few minutes (launchd). Newest file wins, both ways.
 #   usage: wowmentor-sync.sh user@peer-address
-# What moves: the mentor code, the mentor's notes, the guide pack, the WoWFeed addon, and WTF/Account (every addon's saved data,
+# What moves: the mentor code, the mentor's notes, the guide pack, the WoWFeed, DungeonNav, ForeverDungeonRoutes,
+# ForeverLevelingBiS and GearPlanner addons, and WTF/Account (every addon's saved data,
 # macros, bindings, per-character settings). What never moves: machine settings (Config.wtf), secrets (config.json), logs.
 # Safety: saved data is never written into a Mac while WoW is running there (the game would overwrite it and the addons would not
 # see it), and a daily copy of the local WTF/Account is kept before anything is pulled into it. Deleted files are not removed on the peer.
@@ -37,6 +38,11 @@ both "$HOME/.wowmentor/coach" ".wowmentor/coach"
 if [ -d "$W/Interface/AddOns" ]; then
   both "$W/Interface/AddOns/GuideLime_TUGs_Forever" "$RW/Interface/AddOns/GuideLime_TUGs_Forever"
   both "$W/Interface/AddOns/WoWFeed" "$RW/Interface/AddOns/WoWFeed"
+  both "$W/Interface/AddOns/DungeonNav" "$RW/Interface/AddOns/DungeonNav"
+  both "$W/Interface/AddOns/ForeverDungeonRoutes" "$RW/Interface/AddOns/ForeverDungeonRoutes"
+  both "$W/Interface/AddOns/ForeverLevelingBiS" "$RW/Interface/AddOns/ForeverLevelingBiS"
+  both "$W/Interface/AddOns/GearPlanner" "$RW/Interface/AddOns/GearPlanner"
+  both "$W/Interface/AddOns/Top1" "$RW/Interface/AddOns/Top1"
   # saved data: only into a Mac where the game is closed
   if [ "$PEER_WOW" = "0" ]; then
     rsync -a -u -e "$SSH" "${EX[@]}" "$W/WTF/Account/" "$PEER:$RW/WTF/Account/" >> "$LOG" 2>&1 || fail=1

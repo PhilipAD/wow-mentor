@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: |cffffd100top1|r
+## Notes: Every daily, weekly, monthly, event, lockout and cooldown that matters for your goals: what is left, when it resets, where to go.
+## Author: WoW Mentor
+## Version: 1.0
+## SavedVariables: Top1DB
+## OptionalDeps: TomTom
+
+Top1Data.lua
+Top1.lua
