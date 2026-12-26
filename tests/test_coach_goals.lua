@@ -41,7 +41,23 @@ local lv = table.concat(G.levelingLines(), "\n")
 check(lv:find("well_fed=no sleeping_bag=no rested_xp=0"), "boosts: " .. lv)
 check(lv:find("missing: eat cooked food"), "missing food: " .. lv)
 check(lv:find("log out in an inn"), "missing rested: " .. lv)
-check(lv:find("riding fund: 45g 50s of about 100g for riding at 40 %(20 levels to go%)"), "riding fund: " .. lv)
+-- riding: a warlock gets it free from Summon Felsteed (Forever hotfix 9 Nov); no gold fund for him
+check(lv:find("riding: free at 40 for a warlock") and lv:find("20 levels to go") and lv:find("Strahad Farsan, Ratchet 62.6,35.5") and not lv:find("riding fund"), "warlock riding free: " .. lv)
+w.units.player.level = 40
+check(G.ridingLine(40):find("^riding: FREE now: quest Summon Felsteed 4488 from Demisette Cloyce"), "at 40: " .. G.ridingLine(40))
+w.known[5784] = true
+check(G.ridingLine(40):find("Felsteed known but no riding skill") and G.ridingLine(40):find("Ursula Deline"), "steed without riding: " .. G.ridingLine(40))
+w.known[33388] = true
+check(G.ridingLine(40) == "riding: Apprentice Riding known, Felsteed known", "riding done: " .. G.ridingLine(40))
+w.known[5784], w.known[33388] = nil, nil
+w.flagged[4488] = true
+check(G.ridingLine(40):find("Felsteed known but no riding skill"), "quest flagged counts as the steed: " .. G.ridingLine(40))
+w.flagged[4488] = nil
+w.units.player.level = 20
+local realClass = _G.UnitClass
+_G.UnitClass = function() return "Mage", "MAGE" end
+check(G.ridingLine(20) == "riding fund: 45g 50s of about 100g for riding at 40 (20 levels to go)", "other classes keep the fund: " .. G.ridingLine(20))
+_G.UnitClass = realClass
 w.auras.player = { { name = "Well Fed", id = 1 }, { name = "Cozy Sleeping Bag", id = 2 } }
 _G.GetXPExhaustion = function() return 4000 end
 lv = table.concat(G.levelingLines(), "\n")
@@ -54,7 +70,11 @@ local done = G.db().done
 check(#done == 1 and done[1].xp == 1200 and done[1].min == 12 and done[1].zone == "Elwynn Forest", "quest timed: " .. tostring(done[1] and done[1].min))
 for i = 1, 6 do W.fire("QUEST_ACCEPTED", 100 + i); W.advance(60 * i); W.fire("QUEST_TURNED_IN", 100 + i, 600, 0) end
 lv = table.concat(G.levelingLines(), "\n")
-check(lv:find("quests timed: 7"), "count: " .. lv)
+check(lv:find("quests timed: 7 ") and lv:find("0 over 240 min left out"), "count: " .. lv)
+-- a quest picked up days ago is not a pace: left out of slowest/fastest
+W.fire("QUEST_ACCEPTED", 200); W.advance(3 * 3600 * 24 - 60); W.fire("QUEST_TURNED_IN", 200, 5000, 0)
+lv = table.concat(G.levelingLines(), "\n")
+check(lv:find("quests timed: 7 ") and lv:find("1 over 240 min left out") and not lv:find("5000 xp"), "long quest left out: " .. lv)
 check(lv:find("slowest xp/min: #106 600 xp in 6 min") or lv:find("slowest xp/min: [^\n]*600 xp in 6 min"), "slowest first: " .. lv)
 check(lv:find("fastest xp/min: [^\n]*600 xp in 1 min"), "fastest: " .. lv)
 -- zone pace: 600 xp over 10 active minutes in Elwynn, one death

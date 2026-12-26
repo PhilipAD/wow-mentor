@@ -40,6 +40,7 @@ end
 function R.buffMissing(c)
 	local unit = c.pet and "pet" or "player"
 	if U.bool(try(UnitIsDeadOrGhost, "player")) then return nil end
+	if U.bool(try(UnitOnTaxi, "player")) then return nil end      -- he cannot cast in flight: remind him after landing, not on the way
 	if c.pet and not U.exists("pet") then return false end
 	if c.ooc and U.inCombat() then return nil end
 	local list = U.auras(unit, "HELPFUL")

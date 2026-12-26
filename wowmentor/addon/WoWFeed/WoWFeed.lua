@@ -1200,7 +1200,8 @@ local function sGuides()
 			end
 			for k = math.max(1, #idx - 2), #idx do
 				local st = prog[idx[k]]
-				L[#L+1] = strfmt("  step %d %s: %s", idx[k], st.completed and "done" or (st.skip and "skipped" or "?"), clean(st.stepText or ""):sub(1, 110))
+				-- a skipped step is already listed above: show only done or open ones here
+				if st.completed or not st.skip then L[#L+1] = strfmt("  step %d %s: %s", idx[k], st.completed and "done" or "?", clean(st.stepText or ""):sub(1, 110)) end
 			end
 		end
 	else
@@ -1338,9 +1339,11 @@ local function sFlightPaths()
 	if UnitOnTaxi and tb(try(UnitOnTaxi, "player")) then L[#L+1] = "IN FLIGHT right now (destination is not exposed by the game)" end
 	if not T then L[#L+1] = "(no flight map seen yet: opens when the player talks to a flight master)"; return L end
 	L[#L+1] = strfmt("Nodes seen when the map was last opened (%dh ago, from %s). CURRENT = here, REACHABLE = known, he can fly there. DISTANT = NOT discovered yet (shown greyed on his map): never plan a flight to it. NONE = not usable.", math.floor((time() - (T.t or 0)) / 3600), T.zone or "?")
-	for _, nd in ipairs(T.nodes or {}) do L[#L+1] = strfmt("  %s [%s]", nd.n, nd.t) end
+	-- "zzOLD..." nodes are retired ones the game still lists (zzOLDPowderfuse Port): never a destination
+	local function retired(n) return type(n) == "string" and n:sub(1, 5) == "zzOLD" end
+	for _, nd in ipairs(T.nodes or {}) do if not retired(nd.n) then L[#L+1] = strfmt("  %s [%s]", nd.n, nd.t) end end
 	local known = {}
-	for n in pairs(WoWFeedDB.taxiKnown or {}) do known[#known + 1] = n end
+	for n in pairs(WoWFeedDB.taxiKnown or {}) do if not retired(n) then known[#known + 1] = n end end
 	table.sort(known)
 	L[#L+1] = "KNOWN flight points on every continent seen so far (plan only with these): " .. (#known > 0 and tconcat(known, "; ") or "none recorded yet")
 	return L
@@ -1368,6 +1371,10 @@ local function sReadiness()
 	local ctx = WoWFeedUI and WoWFeedUI.context and WoWFeedUI.context() or "?"
 	local bad = {}
 	L[#L+1] = "Context: " .. tostring(ctx)
+	-- dead (no buffs, no pet) or on a flight path (pet dismissed, cannot cast): the gaps are not real yet. Say so, and keep the last
+	-- verdict for the readiness_changed event, so the coach is not told "missing pet, armour" at every death or flight.
+	local paused = (tb(try(UnitIsDeadOrGhost, "player")) and "dead or a ghost: resurrect first") or (UnitOnTaxi and tb(try(UnitOnTaxi, "player")) and "in flight: check again after landing")
+	if paused then L[#L+1] = "VERDICT: PAUSED (" .. paused .. ")"; return L end
 	local class = select(2, try(UnitClass, "player"))
 	if class == "WARLOCK" or class == "HUNTER" then
 		local has = tb(try(UnitExists, "pet"))
@@ -1483,6 +1490,7 @@ WoWFeed_API = {
 	nextMessage = nextMessage,        -- exposed for tests and for the coach
 	logEvent = function(kind, text) ev(kind, text) end,   -- a plain event line (tests)
 	setEvjProvider = function(fn) evjProvider = fn end,
+	sections = { readiness = sReadiness, flightpaths = sFlightPaths, guides = sGuides },   -- section builders (tests)
 }
 local function tick()
 	local ok, err = xpcall(tickBody, function(e) return tostring(e) .. " @ " .. (debugstack and debugstack(2, 3, 0) or "") end)

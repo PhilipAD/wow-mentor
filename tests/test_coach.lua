@@ -479,6 +479,13 @@ w.secretAuras = true; steps(3); eq(rf("skin"), 2, "hidden auras are never read a
 w.secretAuras = false; w.combat = false
 W.fire("PLAYER_REGEN_ENABLED"); step(1); step(1)
 eq(rf("skin"), 3, "back out of combat the missing buff is reported")
+-- on a flight path he cannot cast: the buff is reported after landing, not in the air
+aura(true); steps(61)
+local realTaxi = _G.UnitOnTaxi
+_G.UnitOnTaxi = function() return true end
+aura(false); steps(3); eq(rf("skin"), 3, "no buff reminder while on a taxi")
+_G.UnitOnTaxi = realTaxi
+steps(3); eq(rf("skin"), 4, "reported after landing")
 aura(true)
 
 -- bags

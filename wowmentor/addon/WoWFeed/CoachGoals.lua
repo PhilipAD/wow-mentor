@@ -1,5 +1,5 @@
 -- Coach goals: feed sections for the player's three goals (60 fast, top PvP warlock, professions that pay off). Read-only, coach only.
---   LEVELING     XP boosts (Well Fed, rested, sleeping bag), riding fund toward level 40, pace per quest and per zone (kept across reloads)
+--   LEVELING     XP boosts (Well Fed, rested, sleeping bag), riding at 40 (free class-mount quest for warlocks and paladins, else a gold fund), pace per quest and per zone
 --   ENEMIES      enemy players on nameplates (class, level, guild, PvP flag) and an enemy_player event for a dangerous one
 --   DUELS        duel wins and losses (system messages), and the record against each class (duels + Warlords Forever's world PvP)
 --   PVP_KIT      potions, Engineering devices and their cooldowns, healthstones / soulstone / shards, with a verdict
@@ -53,7 +53,50 @@ end
 G.db = db
 
 ---------------------------------------------------------------- LEVELING
-local RIDING_GOLD = 100                     -- Apprentice Riding plus the mount at 40, about 100 gold (Forever speed-leveling guides)
+local RIDING_GOLD = 100                     -- Apprentice Riding bought at 40, about 100 gold, for classes without a free class mount
+local RIDING_SPELLS = { 33388, 33391, 34090, 34091 }   -- Apprentice, Journeyman, Expert, Artisan Riding
+-- Forever hotfix 9 Nov 2026: completing "Summon Felsteed" grants Apprentice Riding (no 100 g). 8 Dec: mounting the class mount fixes a
+-- missing skill. 18 Dec: Ursula Deline (Slaughtered Lamb, Stormwind) / Zevrost (Orgrimmar) teach the missing Apprentice Riding for free.
+local FELSTEED = 5784
+local FELSTEED_QUESTS = { 3631, 4487, 4488 }          -- Horde (Zevrost); Alliance: Briarthorn (Ironforge), Demisette Cloyce (Stormwind); all end at Strahad Farsan
+local QUEST_TIMED_MAX = 240                           -- accept-to-hand-in over 4 h spans sessions or days: not a pace
+
+local function spellKnown(id)
+	if IsPlayerSpell and try(IsPlayerSpell, id) == true then return true end
+	if IsSpellKnown and try(IsSpellKnown, id) == true then return true end
+	if C_SpellBook and C_SpellBook.IsSpellKnown and try(C_SpellBook.IsSpellKnown, id) == true then return true end
+	return false
+end
+local function questDone(id)
+	return C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted and try(C_QuestLog.IsQuestFlaggedCompleted, id) == true or false
+end
+
+-- one line on riding: what he already has, and what to do for it at 40 (free for a warlock since 9 Nov, so no gold to save)
+function G.ridingLine(lvl)
+	local riding = false
+	for _, id in ipairs(RIDING_SPELLS) do if spellKnown(id) then riding = true; break end end
+	if not riding and C.rules and C.rules.skillRank then riding = (U.num(C.rules.skillRank("Riding")) or 0) > 0 end
+	local _, cls = try(UnitClass, "player")
+	if cls == "WARLOCK" then
+		local steed = spellKnown(FELSTEED)
+		if not steed then for _, q in ipairs(FELSTEED_QUESTS) do if questDone(q) then steed = true; break end end end
+		local horde = U.str(try(UnitFactionGroup, "player")) == "Horde"
+		local giver = horde and "3631 from Zevrost, Orgrimmar" or "4488 from Demisette Cloyce, Stormwind 39.2,85.0 (or 4487 from Briarthorn, Ironforge)"
+		local fixer = horde and "Zevrost, Orgrimmar" or "Ursula Deline, Slaughtered Lamb, Stormwind 39.9,84.2"
+		if riding then return strfmt("riding: Apprentice Riding known%s", steed and ", Felsteed known" or "") end
+		if steed then return "riding: Felsteed known but no riding skill: mount the Felsteed once, or ask " .. fixer .. " (free since 18 Dec)" end
+		if lvl and lvl >= 40 then
+			return "riding: FREE now: quest Summon Felsteed " .. giver .. " -> Strahad Farsan, Ratchet 62.6,35.5; it teaches the Felsteed and Apprentice Riding (hotfix 9 Nov). Do not pay 100g"
+		end
+		return strfmt("riding: free at 40 for a warlock (Summon Felsteed grants Apprentice Riding since 9 Nov): no gold to save; %d levels to go, then quest %s -> Strahad Farsan, Ratchet 62.6,35.5",
+			40 - (lvl or 0), giver)
+	end
+	if riding then return "riding: Apprentice Riding known" end
+	if cls == "PALADIN" then return "riding: free with the level 40 paladin mount quest (it grants Apprentice Riding on Forever)" end
+	local money = U.num(try(GetMoney)) or 0
+	return strfmt("riding fund: %dg %ds of about %dg for riding at 40%s", floor(money / 10000), floor(money / 100) % 100, RIDING_GOLD,
+		(lvl and lvl < 40) and strfmt(" (%d levels to go)", 40 - lvl) or "")
+end
 
 local function hasAura(pred)
 	local a = U.auras("player", "HELPFUL")
@@ -74,10 +117,8 @@ function G.levelingLines()
 	if rested == 0 then miss[#miss + 1] = "log out in an inn or city (rested XP doubles kill XP)" end
 	L[#L + 1] = strfmt("xp boosts: well_fed=%s sleeping_bag=%s rested_xp=%d resting_now=%s%s", fed == nil and "unknown" or (fed and "yes" or "no"),
 		bag == nil and "unknown" or (bag and "yes" or "no"), rested, val(resting), #miss > 0 and (" | missing: " .. tconcat(miss, "; ")) or "")
-	if lvl and lvl < 40 then
-		local money = U.num(try(GetMoney)) or 0
-		L[#L + 1] = strfmt("riding fund: %dg %ds of about %dg for riding at 40 (%d levels to go)", floor(money / 10000), floor(money / 100) % 100, RIDING_GOLD, 40 - lvl)
-	end
+	local ok, ride = pcall(G.ridingLine, lvl)
+	if ok and ride then L[#L + 1] = ride end
 	-- pace per zone (XP per active hour) and per quest (XP per minute from accept to hand-in), kept across reloads
 	local g = db()
 	local zones = {}
@@ -87,12 +128,17 @@ function G.levelingLines()
 	for i = 1, min(#zones, 6) do local z = zones[i]; zp[#zp + 1] = strfmt("%s %d xp/h over %d min, %d deaths", clean(z.z), floor(z.xp * 3600 / z.s), floor(z.s / 60), z.deaths) end
 	L[#L + 1] = "zone pace: " .. (#zp > 0 and tconcat(zp, "; ") or "not enough play yet")
 	local q = {}
-	for _, r in ipairs(g.done) do if type(r) == "table" and r.min and r.min > 0 and r.xp and r.xp > 0 then q[#q + 1] = r end end
+	local long = 0
+	for _, r in ipairs(g.done) do
+		if type(r) == "table" and r.min and r.min > 0 and r.xp and r.xp > 0 then
+			if r.min <= QUEST_TIMED_MAX then q[#q + 1] = r else long = long + 1 end
+		end
+	end
 	table.sort(q, function(a, b) return a.xp / a.min < b.xp / b.min end)
 	local slow, fast = {}, {}
 	for i = 1, min(#q, 4) do slow[#slow + 1] = strfmt("%s %d xp in %d min", clean(q[i].title or ("#" .. q[i].id)), q[i].xp, q[i].min) end
 	for i = #q, max(1, #q - 3), -1 do if #q >= 6 then fast[#fast + 1] = strfmt("%s %d xp in %d min", clean(q[i].title or ("#" .. q[i].id)), q[i].xp, q[i].min) end end
-	L[#L + 1] = strfmt("quests timed: %d (minutes from accept to hand-in, other quests done meanwhile count too)", #q)
+	L[#L + 1] = strfmt("quests timed: %d (minutes from accept to hand-in, other quests done meanwhile count too; %d over %d min left out: they span sessions)", #q, long, QUEST_TIMED_MAX)
 	if #slow > 0 then L[#L + 1] = "  slowest xp/min: " .. tconcat(slow, "; ") end
 	if #fast > 0 then L[#L + 1] = "  fastest xp/min: " .. tconcat(fast, "; ") end
 	return L
