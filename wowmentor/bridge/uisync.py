@@ -11,7 +11,7 @@ from . import localnet
 from .. import host
 
 ADDONS = ""      # set by configure()
-POOL = 2000
+POOL = 5000
 AHEAD = 60        # slots written ahead of the game's reported slot
 LOCAL = ""
 

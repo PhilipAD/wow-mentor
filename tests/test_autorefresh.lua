@@ -24,7 +24,8 @@ for _, f in ipairs(W.frames) do if f.events.PLAYER_LOGIN and f.scripts.OnEvent t
 W.runTimers()
 local function secs(n) for _ = 1, n do W.advance(1); W.runTickers(); W.runTimers() end end
 secs(5)
-assert(S.poolMax == 2000, "the pool is 2000, got " .. tostring(S.poolMax))
+assert(S.poolMax == 5000, "the pool is 5000 (every slot known in the stub), got " .. tostring(S.poolMax))
+S.poolMax = 2000                                   -- the rest models a client that saw 2000 folders at launch (85% = slot 1700)
 
 -- polling is slow when idle: after the 40 s hot window that follows an update, 60 s burn 2 slots (the old idle poll was 15 s: 4)
 secs(60)

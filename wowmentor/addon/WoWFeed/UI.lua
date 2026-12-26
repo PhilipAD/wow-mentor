@@ -25,7 +25,7 @@ local UI = {}
 WoWFeedUI = UI
 
 local PANEL_CAP = 60   -- panel frames ever created (they are never freed)
-local POOL = 2000   -- folders exist up to this; the client only knows the ones present at launch (S.poolMax shrinks to match)
+local POOL = 5000   -- folders exist up to this; the client only knows the ones present at launch (S.poolMax shrinks to match)
 local SIG_PATH = "Interface\\AddOns\\WoWFeed\\sig\\%s.wav"
 local SLOT_FMT = "WFSlot%03d"
 
