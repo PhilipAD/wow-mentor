@@ -122,6 +122,20 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(r["stops"][0]["quest"], 2000)             # the kobold at 10,10 is nearer to 11,11 than Gakin at 39,85
         self.assertEqual(r["no_location_known"], [999999])
 
+    def test_unfinished_quest_without_objective_place_is_not_a_turn_in(self):
+        # an escort (Stinky's Escape): in progress, no kill/object/item objective with a place. It used to be listed as a hand-in.
+        d = tempfile.mkdtemp()
+        make_db(os.path.join(d, "forever.sqlite"))
+        c = sqlite3.connect(os.path.join(d, "forever.sqlite"))
+        c.execute("INSERT INTO quest VALUES(2001,'Escort',5,3,NULL,12,0,0,'[6122]','[6122]','[]','[]','[]',NULL,NULL,0,?)", (json.dumps({"name": "Escort", "questLevel": 5}),))
+        c.commit(); c.close()
+        g = GameDB(d)
+        code, r = g.handle("GET", "db/route", {"quests": ["2001"], "done": [""]}, None)
+        self.assertEqual(code, 200, r)
+        self.assertTrue(r["stops"][0]["kind"].startswith("objective"), r["stops"][0])
+        code, r = g.handle("GET", "db/route", {"quests": ["2001"], "done": ["2001"]}, None)
+        self.assertEqual(r["stops"][0]["kind"], "turn-in")
+
 
 class SpotsTrainingTests(unittest.TestCase):
     def test_spots_clusters_and_training_costs(self):

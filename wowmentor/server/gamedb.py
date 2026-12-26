@@ -560,7 +560,7 @@ class GameDB:
 
         stops, unknown = [], []
         for qid in ids:
-            row = c.execute("SELECT id, name, qlevel, json, finish_npc FROM quest WHERE id=?", (qid,)).fetchone()
+            row = c.execute("SELECT id, name, qlevel, json, start_npc, finish_npc FROM quest WHERE id=?", (qid,)).fetchone()
             if not row:
                 unknown.append(qid)
                 continue
@@ -587,6 +587,16 @@ class GameDB:
                                 kind, who = "objective (item from %s)" % self._name(c, "npc", nid), self._name(c, "npc", nid); break
                         if pt:
                             break
+            if not pt and qid not in done:
+                # not finished and no objective with a place (an escort, an event, "talk to"): it is NOT a hand-in yet.
+                # Point at the quest giver, where an escort starts, and say it still has to be done.
+                st = json.loads(row["start_npc"] or "[]")
+                if st:
+                    pt = spawn_of("npc", st[0]); who = self._name(c, "npc", st[0])
+                if not pt and fin:
+                    pt = spawn_of("npc", fin[0]); who = self._name(c, "npc", fin[0])
+                if pt:
+                    kind = "objective (escort or event: see the quest text)"
             if not pt and fin:
                 pt = spawn_of("npc", fin[0]); who = self._name(c, "npc", fin[0])
             if not pt:
