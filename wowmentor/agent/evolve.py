@@ -12,7 +12,9 @@ import statistics
 
 MIN_N = 6
 GAIN = 0.12
-DEFAULT_TAIL = {"one": ["Bane of Agony", "Corruption", "Immolate", "Shadow Bolt"], "two": ["Bane of Agony", "Corruption", "Immolate", "Shadow Bolt"],
+# Affliction from 30: DoTs, then Drain Life as the filler (Soul Siphon +36% with Corruption, Bane of Agony and Siphon Life up; Drain Life
+# ranks 1-4 +20% on 11 Dec). Shadow Bolt only on a Nightfall proc, so it is never in the tail. Wowhead Forever leveling guide, 22 Dec 2026.
+DEFAULT_TAIL = {"one": ["Bane of Agony", "Corruption", "Siphon Life", "Drain Life"], "two": ["Corruption", "Bane of Agony", "Fear", "Drain Life"],
                 "three": ["Fear", "Corruption", "Bane of Agony", "Rain of Fire"]}
 SKIP = ("Life Tap", "Create ", "Summon ", "Demon Armor", "Demon Skin", "Lesser Healthstone", "Minor Healthstone", "Healthstone", "Soulstone", "First Aid", "Healing Potion", "Restore Mana", "Will to Survive")
 

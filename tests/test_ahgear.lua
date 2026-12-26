@@ -210,5 +210,26 @@ do
 	check(S.gear.slotN and S.gear.slotN.Head and S.gear.slotN.Head >= 2 and S.gear.slotN.Chest == 1, "what was checked per slot is counted, also what was no better")
 	ForeverLevelingBiS_API.GetGain = prev
 end
+-- Buy all: a buy is only a claim until the server confirms it; a refused one is taken back and offered again
+do
+	local said = {}
+	local prevSay = UI.mentorSay
+	UI.mentorSay = function(t) said[#said + 1] = t end
+	local B = { bought = 2, spent = 300, skipped = 0 }
+	S.gearBought = { a = true, b = true }
+	S.gearBuyPending = { { auctionID = 11, key = "a", price = 100, what = "Item A", at = GetTime(), B = B },
+		{ auctionID = 12, key = "b", price = 200, what = "Item B", at = GetTime(), B = B } }
+	W.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 11)
+	check(#S.gearBuyPending == 1 and S.gearBought.a, "a confirmed buy stays bought")
+	W.fire("AUCTION_HOUSE_SHOW_ERROR", 3)
+	check(#S.gearBuyPending == 0 and S.gearBought.b == nil, "a refused buy is taken back")
+	check(B.bought == 1 and B.spent == 100 and B.skipped == 1, "counts corrected: " .. B.bought .. " " .. B.spent)
+	check(said[#said] and said[#said]:find("not bought: Item B"), "he is told: " .. tostring(said[#said]))
+	S.gearBuyPending = { { auctionID = 13, key = "c", price = 50, what = "Item C", at = GetTime() - 30, B = B } }
+	W.fire("AUCTION_HOUSE_SHOW_ERROR", 3)
+	check(#S.gearBuyPending == 1, "an error long after the last buy is not blamed on it")
+	S.gearBuyPending = nil
+	UI.mentorSay = prevSay
+end
 if fails > 0 then error(fails .. " failure(s)", 0) end
 io.write("ahgear ok\n")

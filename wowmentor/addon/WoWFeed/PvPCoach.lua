@@ -112,7 +112,7 @@ local ROWS = {
 		{ { "Let Cheap Shot run, break Kidney Shot with Will to Survive.", "Will to Survive" }, { "Then Death Coil and Fear.", "Death Coil" }, { "Then Fear.", "-Death Coil" },
 		  { "Keep a DoT on him so Vanish fails." }, { "Kicked: Searing Pain.", "Searing Pain" }, { "Never Life Tap with a rogue near." } } },
 	WARRIOR = { { "Corruption", "Bane of Agony", { "Curse of Exhaustion", "Curse of Weakness" }, "Drain Life", "Death Coil", "Fear" },
-		{ { "DoT from 25 yd: a DoT on him stops Charge." }, { "No Fear while Berserker Rage or Death Wish is up:" }, { "Coil, then", "Death Coil" }, { "Fear as it ends." },
+		{ { "DoT him from 25 yd: in combat he cannot Charge (Intercept still can)." }, { "No Fear while Berserker Rage or Death Wish is up:" }, { "Coil, then", "Death Coil" }, { "Fear as it ends." },
 		  { "Stay over 20% (Execute)." } } },
 	HUNTER = { { "Corruption", "Bane of Agony", { "Curse of Exhaustion", "Curse of Tongues" }, "Fear", "Drain Life", "Death Coil" },
 		{ { "Close in behind cover, fight inside 8 yd." }, { "Devour his trap or roots off you.", "fel" }, { "Bestial Wrath: Coil him.", "Death Coil" }, { "Feign Death: keep him targeted." } } },
@@ -168,7 +168,7 @@ end
 local HEALS = {}
 for _, n in ipairs({ "Heal", "Greater Heal", "Lesser Heal", "Flash Heal", "Prayer of Healing", "Penance", "Holy Light", "Flash of Light", "Healing Touch", "Regrowth",
 	"Wild Growth", "Healing Wave", "Lesser Healing Wave", "Chain Heal" }) do HEALS[n] = true end
--- casts worth a Spell Lock (locks that school 8 sec): his big spells and his CC
+-- casts worth a Spell Lock (locks that school 6 sec at rank 1, 8 sec at rank 2 from level 52): his big spells and his CC
 local LOCKABLE = {}
 for _, n in ipairs({ "Polymorph", "Frostbolt", "Fireball", "Pyroblast", "Frostfire Bolt", "Arcane Blast", "Mind Blast", "Mind Flay", "Mana Burn", "Mind Control", "Smite", "Holy Fire",
 	"Fear", "Shadow Bolt", "Incinerate", "Soul Fire", "Drain Life", "Starfire", "Wrath", "Hibernate", "Entangling Roots", "Lightning Bolt", "Chain Lightning", "Hex", "Repentance" }) do LOCKABLE[n] = true end
@@ -254,9 +254,9 @@ function UI.pvpNow(t)
 		local tid, tready = trinket()
 		if loc == "STUN" or loc == "STUN_MECHANIC" then
 			if src == "Cheap Shot" and class == "ROGUE" then set(iconHint(ICON.note, "Cheap Shot: let it run, save Will to Survive for Kidney Shot"))
+			elseif MAGIC_CC[src] and devour then set(iconHint(ICON.devour, src .. ": Devour Magic on yourself, keep Will to Survive"))
 			elseif ready("Will to Survive") then set(spellHint("Will to Survive", "Stunned (" .. src .. "): Will to Survive"))
 			elseif tid and tready then set(itemHint(tid, "Stunned (" .. src .. "): PvP trinket"))
-			elseif MAGIC_CC[src] and devour then set(iconHint(ICON.devour, src .. ": Devour Magic on yourself"))
 			else set(iconHint(ICON.note, "Stunned (" .. src .. "): wait it out")) end
 		elseif loc == "SCHOOL_INTERRUPT" then
 			local school = num(d.lockoutSchool) or 0
@@ -313,7 +313,9 @@ function UI.pvpNow(t)
 			elseif ready("Death Coil") then set(spellHint("Death Coil", "Healing (" .. c .. "): Death Coil interrupts it"))
 			elseif knows("Curse of Tongues") then set(spellHint("Curse of Tongues", "Healing: Curse of Tongues slows his heals")) end
 		elseif c == "Fear" and ready("Death Coil") then set(spellHint("Death Coil", "He is casting Fear: Death Coil stops it"))
-		elseif LOCKABLE[c] and lock then set(iconHint(ICON.lock, "Casting " .. c .. ": Spell Lock now (locks that school 8 sec)"))
+		elseif LOCKABLE[c] and lock then
+			local okl, lvl = pcall(UnitLevel, "player")
+			set(iconHint(ICON.lock, "Casting " .. c .. ": Spell Lock now (locks that school " .. (((okl and num(lvl)) or 0) >= 52 and "8" or "6") .. " sec)"))
 		elseif SHADOW_CASTS[c] and ready("Shadow Ward") then set(spellHint("Shadow Ward", "Casting " .. c .. ": Shadow Ward"))
 		elseif c == "Aimed Shot" or c == "Sniper Shot" then set(iconHint(ICON.note, c .. ": break line of sight or get inside 8 yards")) end
 	end

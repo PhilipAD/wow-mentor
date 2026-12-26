@@ -462,10 +462,26 @@ function C.onToastShown(t)
 	if t and t.id ~= nil then R.ack("toast", t.id) end
 end
 
+-- The newest n messages worth showing, oldest first. Advice older than INBOX_MAX_AGE is about a fight long over, so it leaves the
+-- panel (it stays in chat and in the feed); the same advice repeated after each fight ("pack1 15s: 0 DPS | Skip Siphon Life ...")
+-- is shown once, its newest copy. checkShown uses the same list, so only what is on screen is acked as shown.
+local INBOX_MAX_AGE = 3600
+local function adviceKey(t) return (tostring(t or ""):gsub("^[^|]-%d+s: %d+ DPS | ", "")) end
 local function newest(n)
 	local inbox = UI.state.inbox or {}
+	local nowE = U.epoch()
+	local picked, seenKey = {}, {}
+	for i = #inbox, 1, -1 do
+		local m = inbox[i]
+		if #picked >= n then break end
+		if type(m) == "table" then
+			local old = type(m.t) == "number" and nowE > 0 and (nowE - m.t) > INBOX_MAX_AGE
+			local key = adviceKey(m.text)
+			if not old and not seenKey[key] then seenKey[key] = true; picked[#picked + 1] = m end
+		end
+	end
 	local out = {}
-	for i = max(1, #inbox - n + 1), #inbox do out[#out + 1] = inbox[i] end
+	for i = #picked, 1, -1 do out[#out + 1] = picked[i] end
 	return out
 end
 
@@ -474,9 +490,13 @@ local function buildInbox()
 	local shown = newest(3)
 	if #shown == 0 then return nil end
 	local kids = {}
+	local nowE = U.epoch()
 	for i = #shown, 1, -1 do
 		local m = shown[i]
-		kids[#kids + 1] = { type = "callout", level = LEVEL_HEX[m.level] and m.level or "info", text = tostring(m.text or ""), size = 11 }
+		-- how old the advice is, once it is more than 2 minutes old (whole minutes, so the panel is redrawn once a minute at most)
+		local age = (type(m.t) == "number" and nowE > 0) and floor((nowE - m.t) / 60) or 0
+		local stamp = (age >= 2) and strfmt(" [c=#9aa3b2](%d min ago)[/c]", age) or ""
+		kids[#kids + 1] = { type = "callout", level = LEVEL_HEX[m.level] and m.level or "info", text = tostring(m.text or "") .. stamp, size = 11 }
 	end
 	return { id = "sys-inbox", title = "Coach", anchor = "TOPRIGHT", x = -20, y = -560, w = 280, fontSize = 11, bgAlpha = 0.45,
 		visibility = { combat = "dim", idleFade = 90, idleAlpha = 0.4 }, children = kids }

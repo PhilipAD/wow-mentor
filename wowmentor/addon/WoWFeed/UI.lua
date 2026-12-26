@@ -1005,8 +1005,9 @@ end
 -- second from UI.rangeNow, so it moves while the window stands still; in his danger zone the whole ruler pulses red.
 do   -- own block: the file is at Lua's 200 top-level locals limit
 local RCOL = { red = { 0.86, 0.2, 0.18 }, gold = { 0.96, 0.77, 0.09 }, green = { 0.3, 0.8, 0.3 } }
-local GENERIC = { { 0, 6, "red", "out", "melee range" }, { 6, 20, "green", "hold", "Fear and Drain range" },
-	{ 20, 30, "green", "hold", "DoT range" }, { 30, 40, "gold", "in", "out of your range" } }
+-- creatures: walking away from a mob in melee costs casts (idle time) and it follows, so the advice is to hold and deal with it
+local GENERIC = { { 0, 6, "red", "hold", "in melee: pet taunt or Fear it" }, { 6, 20, "green", "hold", "Fear and Drain Life range" },
+	{ 20, 30, "green", "hold", "DoTs and Drain Soul range" }, { 30, 40, "gold", "in", "out of your range" } }
 local RMAX = 40
 local function rangeFrame(P)
 	if P.range then return P.range end
@@ -2510,22 +2511,51 @@ local function buildMe()
 		for _, it in ipairs(items) do out[#out + 1] = (it.max > 1) and strfmt("%s %d/%d", it.name, it.rank, it.max) or it.name end
 		return tconcat(out, ", ")
 	end
-	if #weapons > 0 then add({ type = "text", text = "Weapons: " .. list(weapons), muted = true, size = 11 }) end
-	if #armor > 0 then add({ type = "text", text = "Armor: " .. list(armor), muted = true, size = 11 }) end
+	-- only weapon skills still below their cap are worth a line (a maxed skill or armour proficiency is noise for a caster)
+	local raise = {}
+	for _, it in ipairs(weapons) do if it.max > 1 and it.rank < it.max then raise[#raise + 1] = it end end
+	if #raise > 0 then add({ type = "text", text = "Weapons: " .. list(raise), muted = true, size = 11 }) end
 	add({ type = "divider" })
 	local empty, cur, mx = {}, 0, 0
+	local mainId = plainNum(call(GetInventoryItemID, "player", 16))
+	local twoHand = false
+	if mainId then
+		local getInstant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+		local ok, _, _, _, loc = pcall(getInstant, mainId)
+		twoHand = ok and (plainStr(loc) == "INVTYPE_2HWEAPON")
+	end
 	for _, e in ipairs(EQUIP) do
 		local id = GetInventoryItemID and GetInventoryItemID("player", e[1])
-		if not id then empty[#empty + 1] = e[2] end
+		if not id and not (e[1] == 17 and twoHand) then empty[#empty + 1] = e[2] end   -- a staff fills both hands
 	end
-	for slot = 1, 19 do local a, b = dura(slot); if a and b and b > 0 then cur = cur + a; mx = mx + b end end
+	local low, lowName = nil, nil
+	for _, e in ipairs(EQUIP) do
+		local a, b = dura(e[1])
+		if a and b and b > 0 then
+			cur = cur + a; mx = mx + b
+			if not low or a / b < low then low, lowName = a / b, e[2] end
+		end
+	end
 	add({ type = "text", size = 11, color = (#empty > 0) and "#ffb020" or nil,
 		text = (#empty > 0) and ("Empty slots: " .. tconcat(empty, ", ")) or "All gear slots filled" })
-	if mx > 0 then add({ type = "text", size = 11, muted = true, text = strfmt("Durability %d%%", floor(cur / mx * 100 + 0.5)) }) end
+	if mx > 0 then
+		-- the worst item is what breaks first (a broken item gives no stats), so it is named when it is well below the rest
+		local pct, lowPct = floor(cur / mx * 100 + 0.5), floor((low or 1) * 100 + 0.5)
+		local txt = (lowName and lowPct < pct - 5) and strfmt("Durability %d%%, lowest %s %d%%", pct, lowName, lowPct) or strfmt("Durability %d%%", pct)
+		add({ type = "text", size = 11, muted = lowPct > 30, color = (lowPct <= 30) and "#ffb020" or nil, text = txt .. ((lowPct <= 30) and ": repair soon" or "") })
+	end
 	local okp, pts = pcall(function() return UnitCharacterPoints and UnitCharacterPoints("player") end)
 	pts = plainNum(pts)
 		if okp and pts and pts > 0 then add({ type = "text", size = 11, color = "#5bd37a", text = strfmt("%d unspent talent point%s", pts, pts == 1 and "" or "s") }) end
-	add({ type = "text", size = 11, muted = true, text = "Gold {gold}   Bags {bags}" })
+	-- a warlock's soul shards (Soul Shard 6265): Healthstone, Soulstone, Voidwalker and Succubus all cost one
+	local shards = ""
+	local okcl, _, cls = pcall(UnitClass, "player")
+	if okcl and plainStr(cls) == "WARLOCK" then
+		local okc, n = pcall((C_Item and C_Item.GetItemCount) or GetItemCount, 6265)
+		n = okc and plainNum(n)
+		if n then shards = strfmt("   Shards %d", n) end
+	end
+	add({ type = "text", size = 11, muted = true, text = "Gold {gold}   Bags {bags}" .. shards })
 	return { id = "sys-me", title = "Character", anchor = "TOPRIGHT", x = -20, y = -330, w = 250, fontSize = 11, bgAlpha = 0.45,
 		visibility = { combat = "dim", idleFade = 60, idleAlpha = 0.35 }, children = kids }
 end
@@ -3293,6 +3323,10 @@ do
 		S.gearBought = S.gearBought or {}
 		S.gearBought[d.link or d.id] = true
 		B.bought, B.spent = (B.bought or 0) + 1, (B.spent or 0) + c.price
+		-- PlaceBid only asks: the server can still refuse (sold a moment ago, outbid, no gold). Keep the claim open until the game
+		-- confirms it, so a refused buy is taken back and the item is offered again on the next Buy all.
+		S.gearBuyPending = S.gearBuyPending or {}
+		S.gearBuyPending[#S.gearBuyPending + 1] = { auctionID = c.auctionID, key = d.link or d.id, price = c.price, what = c.link or shown(d), at = now(), B = B }
 		UI.mentorSay(strfmt("bought %s for %s (%s)", c.link or shown(d), coin(c.price), UI.gearPctText(UI.gearPct(c.gain, B.total), c.gain)))
 		UI.gearBuyNext()
 	end
@@ -3335,9 +3369,31 @@ do
 		row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 		return h + 4
 	end
+	-- the server's answer to a buy: confirmed (forget the claim) or refused (take the newest open claim back, say so)
+	function UI.gearBuyResult(ok, auctionID, why)
+		local P = S.gearBuyPending
+		if not P or #P == 0 then return end
+		local idx
+		for i = #P, 1, -1 do if auctionID ~= nil and P[i].auctionID == auctionID then idx = i; break end end
+		if not idx then
+			if ok or now() - P[#P].at > 5 then return end       -- an error long after the last buy is not about it
+			idx = #P
+		end
+		local p = table.remove(P, idx)
+		if ok then return end
+		local B = p.B or {}
+		B.bought, B.spent = max(0, (B.bought or 1) - 1), max(0, (B.spent or p.price) - p.price)
+		B.skipped = (B.skipped or 0) + 1
+		if S.gearBought then S.gearBought[p.key] = nil end
+		UI.mentorSay(strfmt("not bought: %s (%s). It stays on the list.", p.what, why or "the auction house refused it"))
+		redraw()
+	end
 	local bf = CreateFrame("Frame")
-	for _, ev in ipairs({ "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" }) do pcall(bf.RegisterEvent, bf, ev) end
+	for _, ev in ipairs({ "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
+		"AUCTION_HOUSE_PURCHASE_COMPLETED", "AUCTION_HOUSE_SHOW_ERROR" }) do pcall(bf.RegisterEvent, bf, ev) end
 	bf:SetScript("OnEvent", function(_, ev, a1)
+		if ev == "AUCTION_HOUSE_PURCHASE_COMPLETED" then pcall(UI.gearBuyResult, true, plainNum(a1)); return end
+		if ev == "AUCTION_HOUSE_SHOW_ERROR" then pcall(UI.gearBuyResult, false, nil, "error " .. tostring(plainNum(a1) or "?")); return end
 		local B = S.gearBuy
 		if B.state == "idle" or B.state == "done" then return end
 		local ok, err = pcall(function()

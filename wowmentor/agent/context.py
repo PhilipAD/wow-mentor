@@ -118,12 +118,16 @@ def next_tasks(stops, mapid, limit=4):
 
 
 def gear_lines(equip):
-    slots = {}
+    slots, raw = {}, {}
     for name, val in re.findall(r"^\[\d+\] (\w+): (.+)$", equip or "", re.M):
         slots[name] = None if val.strip() == "(empty)" else val.split(" #")[0].strip()
+        raw[name] = val
     m = re.search(r"EMPTY SLOTS: (.+)$", equip or "", re.M)
     empty = [e.strip() for e in m.group(1).split(",")] if m else [k for k, v in slots.items() if v is None and k not in ("Shirt", "Tabard")]
-    empty = [e for e in empty if e not in ("Shirt", "Tabard")]
+    skip = ("Shirt", "Tabard")
+    if re.search(r"\bWeapon (Staves|Polearms|Two-Handed)|INVTYPE_2HWEAPON|Two-Hand", raw.get("MainHand") or ""):
+        skip += ("SecondaryHand",)          # a staff fills both hands: the off hand is not an empty slot
+    empty = [e for e in empty if e not in skip]
     out = {}
     if slots:
         w = [x for x in (slots.get("MainHand"), slots.get("SecondaryHand")) if x]
@@ -195,20 +199,32 @@ def pvp_components(live, files, matchup_tip=None):
     kills, deaths = _n(wf.get("kills"), _n(t.get("kills"))), _n(wf.get("deaths"), _n(t.get("deaths")))
     comps = [{"id": "honor", "type": "text", "text": "Honor %d of %d, rank %d. Player kills %d, deaths %d." % (honor, cap, rank, kills, deaths)}]
     killers = live.get("killed_by") or files.get("killed_by") or []
-    if killers:
-        k = sorted(killers, key=lambda x: -(x.get("deaths") or 0))[0]
+    by_class = files.get("died_to_class") or {}
+    top = sorted(killers, key=lambda x: -(x.get("deaths") or 0))[0] if killers else None
+    if (not top or (top.get("deaths") or 0) < 2) and by_class and max(by_class.values()) >= 2:
+        # no single player killed him twice: the class that killed him most says more than a one-off name
+        cls, n = max(by_class.items(), key=lambda kv: kv[1])
+        txt = "Most deaths to %ss: %d." % (cls, n)
+        tip = matchup_tip(cls) if matchup_tip else None
+        comps.append({"id": "nemesis", "type": "text", "text": txt + (" " + tip if tip else "")})
+        killers = []
+    elif killers:
+        k = top
         txt = "Killed you most: %s (%s), %d time%s." % (k["name"], k["class"], k["deaths"], "" if k["deaths"] == 1 else "s")
         tip = matchup_tip(k["class"]) if matchup_tip else None
         if tip:
             txt += " " + tip
         comps.append({"id": "nemesis", "type": "text", "text": txt})
-    else:
+    elif not any(c["id"] == "nemesis" for c in comps):
         comps.append({"id": "nemesis", "type": "text", "muted": True, "text": "No player has killed you yet."})
     gear = files.get("warlock_gear") or []
     if gear:
         g = gear[0]
         need = max(0, (g.get("honor") or 0) - honor)
-        req = ""                                   # the overlay never prints levels
+        # the overlay never prints HIS level; the item's own requirement is shown, because the Premier blue set is wearable only
+        # from 55 (Mobalytics/Wowhead Forever, Dec 2026): until then honor is banked (cap 25000), not spent
+        lv = next((int(x) for r in (g.get("requires") or []) for x in re.findall(r"Level (\d+)", str(r))), None)
+        req = (" Wearable from level %d: bank honor and marks until then." % lv) if lv else ""
         comps.append({"id": "gear", "type": "text", "text": "First PvP item: %s, %d honor%s from %s.%s %s" % (
             g["name"], g["honor"], (" and %d marks" % g["marks"]) if g.get("marks") else "", g["vendor"], req, ("%d honor to go." % need) if need else "You can afford it.")})
     comps.append({"id": "how", "type": "text", "muted": True, "text": "Honor comes from battlegrounds and world kills. Type /warledger to plan gear, /wl for your kill log."})

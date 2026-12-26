@@ -745,6 +745,21 @@ for _, c in ipairs(P.data.children) do txts[#txts + 1] = c.text end
 eq(table.concat(txts, "|"), "Fourth|Third|Quiet note", "newest first; the oldest message dropped off the panel")
 check(P.data.alpha == nil, "the panel data never sets alpha")
 eq(WoWFeedDB.ui.user["sys-inbox"].pos[3], 12, "player position kept")
+-- advice older than an hour leaves the panel, a repeated fight tip shows once, and older advice says how old it is
+applyDoc({ panels = {}, rules = {}, inbox = {
+	{ id = 20, text = "Ancient tip", t = W.epoch - 4000 },
+	{ id = 21, text = "pack1 26s: 0 DPS | Skip Siphon Life on short fights", t = W.epoch - 600 },
+	{ id = 22, text = "Died at the marsh", t = W.epoch - 300 },
+	{ id = 23, text = "pack1 15s: 12 DPS | Skip Siphon Life on short fights", t = W.epoch - 30 } } })
+P = US.panels["sys-inbox"]
+txts = {}
+for _, c in ipairs(P.data.children) do txts[#txts + 1] = c.text end
+eq(#P.data.children, 2, "one copy of the repeated tip, nothing over an hour old: " .. table.concat(txts, "|"))
+check(txts[1] == "pack1 15s: 12 DPS | Skip Siphon Life on short fights", "the newest copy, no stamp when fresh: " .. tostring(txts[1]))
+check(txts[2] and txts[2]:find("^Died at the marsh %[c=#9aa3b2%]%(5 min ago%)"), "age stamp: " .. tostring(txts[2]))
+applyDoc({ panels = {}, rules = {}, inbox = { { id = 24, text = "Ancient tip", t = W.epoch - 4000 } } })
+check(US.panels["sys-inbox"].removed == true, "only stale advice: the panel goes away")
+applyDoc({ panels = {}, rules = {}, inbox = { { id = 25, text = "Fresh again", t = W.epoch } } })
 -- old messages on a first load are not announced
 W.printed = {}
 R.syncInbox({ { id = 99, text = "Old news", chat = true, toast = true, t = W.epoch - 1000 } }, true, W.epoch)

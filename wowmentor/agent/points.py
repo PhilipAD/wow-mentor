@@ -10,12 +10,17 @@ import json, os, re
 # (talent, final rank, points that must already be spent in the tree before it can be taken)
 PLAN = [("Improved Corruption", 5, 0), ("Suppression", 4, 0), ("Improved Life Tap", 2, 0), ("Amplify Curse", 1, 0), ("Fel Concentration", 3, 0),
         ("Pandemic", 3, 0), ("Improved Drains", 2, 0), ("Siphon Life", 1, 20), ("Improved Drains", 3, 0), ("Soul Siphon", 3, 0), ("Nightfall", 2, 0),
-        ("Shadow Mastery", 3, 25), ("Wrack", 1, 30), ("Shadow Mastery", 5, 25), ("Improved Bane of Agony", 2, 0), ("Suppression", 5, 0)]
+        ("Shadow Mastery", 2, 25), ("Wrack", 1, 30), ("Shadow Mastery", 5, 25), ("Improved Bane of Agony", 2, 0), ("Suppression", 5, 0)]
 # Points 28-30 go to Shadow Mastery (+2% Shadow damage a point, needs 25 in the tree), not Curse of Exhaustion (a slow, no damage):
 # Wowhead's Forever Affliction builds (22-23 Dec 2026) take Shadow Mastery 5/5, Improved Bane of Agony 2/2 and Suppression 5/5, and no Exhaustion.
-# Legacy: (perk, final rank) in the order points should go (account-wide, a reset costs 10 gold, so spend only per this order)
-LEGACY_PLAN = [("Thrill of Adventure", 3), ("Well Rested", 5)]
-LEGACY_SOURCES = "Alchemy 150, Engineering 150 or the next class milestone"
+# Wrack (Affliction tier 7) opens at 30 points spent, so it is the 31st point: take it the moment the gate opens (level 40 with one
+# point a level), not after another Shadow Mastery rank (that pushed it to 41). Shadow Mastery stops at 2 until Wrack is in.
+# Legacy: (perk, final rank) in the order points should go (account-wide points, per-character perks, 16 spendable; a reset at the class
+# trainer costs 10 gold, so spend only per this order). Talented (5 ranks): talent points start one level earlier per rank (still 51 max),
+# so each rank is one more Affliction talent for the rest of the climb to 60 (rank 1 now = Wrack one level sooner). Thrill of Adventure
+# gives 1% health and mana per rank over 10 sec after a kill outside dungeons. Wowhead Legacy overview, 18 Dec 2026.
+LEGACY_PLAN = [("Thrill of Adventure", 1), ("Talented", 5), ("Thrill of Adventure", 3), ("Well Rested", 5)]
+LEGACY_SOURCES = "Alchemy 150, Engineering 150 or Experienced Warlock at 45"
 
 
 def parse_talents(text):
@@ -68,7 +73,7 @@ def save_legacy(path, st):
 def next_legacy(st):
     for name, target in LEGACY_PLAN:
         if st["spent"].get(name, 0) < target:
-            return name, st["spent"].get(name, 0) + 1, target
+            return name, st["spent"].get(name, 0) + 1, max(t for n, t in LEGACY_PLAN if n == name)
     return None
 
 

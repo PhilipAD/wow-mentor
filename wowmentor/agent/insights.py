@@ -66,7 +66,7 @@ def usage_audit(fights, known=None):
     mobs = [f for f in real if f["kind"].startswith("pack")]
     longer = [f for f in mobs if f["seconds"] >= 20]
     if any(has(c) for c in ("Curse of Weakness", "Curse of Recklessness", "Curse of Tongues", "Curse of the Elements")):
-        rate(longer, lambda f: cast_any(f, ("Curse of",)), "Curse", 8, 0.5, "A curse in %d of %d fights of 20 seconds or more. It is one instant cast: Weakness on hard hitters, Tongues on casters.")
+        rate(longer, lambda f: cast_any(f, ("Curse of",)), "Curse", 8, 0.5, "A curse in %d of %d fights of 20 seconds or more. It is one instant cast beside Bane of Agony: Curse of the Elements on mobs with a lot of health (it raises your Shadow damage), Weakness on hard hitters.")
     if has("Amplify Curse"):
         rate(longer, lambda f: cast_any(f, ("Amplify Curse",)), "Amplify Curse", 10, 0.15, "Amplify Curse in %d of %d longer fights. It is free and off the global cooldown: press it before Bane of Agony whenever it is ready.")
     packs = [f for f in mobs if f["kind"] in ("pack2", "pack3", "pack4")]

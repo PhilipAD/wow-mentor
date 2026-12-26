@@ -34,6 +34,9 @@ class ContextTests(unittest.TestCase):
         g = X.gear_lines("[01] Head: (empty)\n[16] MainHand: Staff #1 | q\n[18] Ranged: Wand #2 | q\nEMPTY SLOTS: Head, Tabard")
         self.assertEqual(g["wand"].split(".")[0], "Empty slots: Head")
         self.assertIn("Staff is your weapon, Wand is your wand", g["weapon"])
+        two = X.gear_lines("[14] Trinket2: (empty)\n[16] MainHand: Illusionary Rod #7713 | quality 3 | ilvl 39 | Weapon Staves | durability 80/100\n"
+                           "[17] SecondaryHand: (empty)\nEMPTY SLOTS: Trinket2, SecondaryHand")
+        self.assertEqual(two["wand"].split(".")[0], "Empty slots: Trinket2", "a staff fills the off hand")
 
     def test_guide_gaps(self):
         log = X.log_quests("[COMPLETE] Messenger to Darkshire (L18) #146\n[in progress] Morganth (L27) #249")
@@ -50,6 +53,11 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(c["honor"], "Honor 120 of 25000, rank 1. Player kills 3, deaths 2.")
         self.assertIn("Tax Evasion (Rogue), 2 times. Key: Death Coil", c["nemesis"])
         self.assertIn("4380 honor to go", c["gear"])
+        self.assertIn("Wearable from level 55", c["gear"])
+        ties = {"totals": {}, "killed_by": [{"name": "A", "class": "Druid", "deaths": 1}], "died_to_class": {"Rogue": 9, "Mage": 7},
+                "warlock_gear": []}
+        c2 = {x["id"]: x["text"] for x in X.pvp_components({"killed_by": []}, ties, lambda cls: "Key: Death Coil" if cls == "Rogue" else None)}
+        self.assertEqual(c2["nemesis"], "Most deaths to Rogues: 9. Key: Death Coil")
         self.assertNotRegex(" ".join(c.values()).lower().replace("requires level 55", ""), r"\bxp\b|\u2014|\u2013")
         old = {x["id"]: x for x in X.ah_components(100 * 86400, 86 * 86400, 7200, ["Engineering 46/75: Bolts, AH mats about 1s 70c a craft"])}
         self.assertEqual(old["do"]["level"], "warn")

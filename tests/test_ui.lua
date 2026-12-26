@@ -64,7 +64,7 @@ local txt = {}
 for _, c in ipairs(me.data.children) do if c.label then txt[#txt + 1] = c.label end; if c.text then txt[#txt + 1] = c.text end end
 local all = table.concat(txt, "|")
 assert(all:find("Engineering") and all:find("Cooking"), "professions listed: " .. all)
-assert(all:find("Weapons: Daggers 10/25") and all:find("Armor: Cloth"), "weapon and armour skills: " .. all)
+assert(all:find("Weapons: Daggers 10/25") and not all:find("Armor: Cloth"), "weapon skills below cap only, no armour line: " .. all)
 assert(all:find("Empty slots: Head, Neck, Shoulder"), "empty slots: " .. all)
 assert(all:find("2 unspent talent points"), "talents")
 W.runDriver(0.2); assert(me.height and me.height > 80, "character panel laid out")
@@ -72,6 +72,21 @@ SlashCmdList.WFUI("me"); W.advance(3); W.runTickers(); W.runDriver(0.2)
 assert(me.removed == true, "hidden by /wfui me")
 SlashCmdList.WFUI("me"); for i = 1, 4 do W.advance(1); W.runTickers() end
 assert(S.panels["sys-me"].removed == false, "shown again")
+-- a two-handed staff in the main hand: the empty off hand is not an empty slot; the worst item's durability is named
+local function meText()
+	local t = {}
+	for _, c in ipairs(S.panels["sys-me"].data.children) do if c.text then t[#t + 1] = c.text end end
+	return table.concat(t, "|")
+end
+assert(meText():find("Off hand"), "a one-hand weapon leaves the off hand listed: " .. meText())
+GetItemInfoInstant = function(id) return id, "Weapon", "Staves", "INVTYPE_2HWEAPON" end
+local oldDura = GetInventoryItemDurability
+GetInventoryItemDurability = function(slot) if slot == 6 then return 5, 25 end return 90, 100 end
+for i = 1, 4 do W.advance(1); W.runTickers() end
+assert(not meText():find("Off hand"), "a staff fills both hands: " .. meText())
+assert(meText():find("lowest Waist 20%%: repair soon"), "lowest item named: " .. meText())
+GetItemInfoInstant, GetInventoryItemDurability = nil, oldDura
+for i = 1, 4 do W.advance(1); W.runTickers() end
 
 -- dragging: Shift makes the whole panel grabbable, header drag works without unlocking, position is remembered
 assert(plan.frame.mouse ~= true, "click-through by default")

@@ -45,8 +45,9 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------
 -- The bracket: what the game's range checks prove
 local SPELLS = {           -- your spells by range; a spell you do not know is skipped (the bracket is just coarser)
+	-- Wowhead Forever (checked 26 Dec 2026): Fear and Drain Life 20 yd; Drain Soul, Wrack, Death Coil, Corruption, Shadow Bolt 30 yd
 	{ "Fear", 20 }, { "Drain Life", 20 },
-	{ "Shadow Bolt", 30 }, { "Corruption", 30 }, { "Immolate", 30 }, { "Searing Pain", 30 },
+	{ "Shadow Bolt", 30 }, { "Corruption", 30 }, { "Drain Soul", 30 }, { "Immolate", 30 }, { "Searing Pain", 30 },
 }
 local spellRange = {}      -- name -> yards, filled from the game (C_Spell.GetSpellInfo maxRange) when it tells
 local function knownSpell(name)
@@ -61,6 +62,12 @@ local function inSpell(name, u)
 end
 local function interact(u, idx)
 	if not CheckInteractDistance then return nil end
+	-- in combat the game allows this check on enemies only (protected for other units since the 10.2 hotfixes of 16 Nov and
+	-- 11 Dec 2023): asking about a friendly unit then raises ADDON_ACTION_BLOCKED, which pcall does not stop
+	if InCombatLockdown and InCombatLockdown() then
+		local ok, foe = pcall(UnitCanAttack, "player", u)
+		if not (ok and plain(foe) and foe) then return nil end
+	end
 	local ok, r = pcall(CheckInteractDistance, u, idx)
 	if not ok or not plain(r) then return nil end
 	return r == true or r == 1
@@ -156,20 +163,21 @@ local Z = {
 		{ 30, 40, "red", "in", "Fireball reaches, you don't" },
 	},
 	WARRIOR = {
-		{ 0, 8, "red", "out", "melee and Intimidating Shout (8)" },
-		{ 8, 25, "gold", "out", "Charge / Intercept (8-25)" },
+		{ 0, 10, "red", "out", "melee, Intimidating Shout (10)" },
+		{ 10, 25, "gold", "out", "Charge / Intercept (8-25)" },
 		{ 25, 30, "green", "hold", "DoT him: past Charge" },
 		{ 30, 40, "gold", "in", "out of your range" },
 	},
 	ROGUE = {
 		{ 0, 6, "red", "out", "melee: Kick, Gouge, Kidney" },
 		{ 6, 10, "red", "out", "Blind range (10)" },
-		{ 10, 20, "green", "hold", "Fear / Coil range" },
+		{ 10, 20, "green", "hold", "Fear range" },
 		{ 20, 30, "green", "hold", "DoTs, keep him slowed" },
 		{ 30, 40, "gold", "in", "out of your range" },
 	},
 	HUNTER = {
-		{ 0, 8, "green", "hold", "dead zone: he can't shoot" },
+		{ 0, 5, "gold", "hold", "his melee: Wing Clip, Fear him" },
+		{ 5, 8, "green", "hold", "dead zone (5-8): no shots" },
 		{ 8, 15, "red", "in", "Scatter Shot (15): close in" },
 		{ 15, 30, "red", "in", "his best range: close in" },
 		{ 30, 40, "red", "in", "he out-ranges you (35)" },
@@ -177,7 +185,7 @@ local Z = {
 	WARLOCK = {
 		{ 0, 10, "red", "out", "Howl of Terror (10)" },
 		{ 10, 20, "gold", "hold", "both Fear range: Spell Lock his" },
-		{ 20, 30, "green", "hold", "past his Fear, DoTs land" },
+		{ 20, 30, "green", "hold", "past his Fear; Coil, Spell Lock reach" },
 		{ 30, 40, "gold", "in", "out of your range" },
 	},
 	SHAMAN = {
@@ -188,7 +196,7 @@ local Z = {
 	},
 	DRUID = {
 		{ 0, 6, "red", "out", "Bash (melee)" },
-		{ 6, 20, "green", "hold", "Fear him in caster form" },
+		{ 6, 20, "green", "hold", "Fear; Feral Charge reaches (8-25)" },
 		{ 20, 30, "gold", "hold", "DoTs; his Roots reach (30)" },
 		{ 30, 40, "gold", "in", "out of your range" },
 	},

@@ -86,6 +86,9 @@ class InsightsTests(unittest.TestCase):
         chain = [{"level": 24, "spell": 18867, "requires": [17877]}, {"level": 32, "spell": 18868, "requires": [18867]},
                  {"level": 38, "spell": 18879, "requires": [18265]}, {"level": 30, "spell": 2941, "requires": [1094]}, {"level": 20, "spell": 1094, "requires": []}]
         self.assertEqual([s["spell"] for s in K.untrained(chain, {18265}, 40)], [18879, 2941, 1094], "a talent rank 2 is gated through rank 1")
+        ranked = K.untrained(chain, {18265}, 40)
+        self.assertEqual([s["rank"] for s in ranked], [2, 2, 1], "the rank counts the chain below it, a talent rank 1 included")
+        self.assertEqual(K.compose(ranked[:1], {18879: "Siphon Life"}, [], [])["train"], "Train now (1, about 0g 0s): Siphon Life (Rank 2).")
         self.assertEqual(K.unused(known, [fight()]), ["Curse of Tongues"])
         lines = K.compose(u[:1], {710: "Banish"}, g, ["Curse of Tongues"])
         self.assertEqual(lines["train"], "Train now (1, about 0g 60s): Banish.")

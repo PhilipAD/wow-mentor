@@ -39,7 +39,23 @@ def untrained(train_spells, known_ids, level):
             if sid not in ok and all(r in ok for r in s.get("requires") or []):
                 ok.add(sid)
                 changed = True
-    return [s for s in train_spells if s.get("level", 99) <= level and s.get("spell") not in known_ids and s.get("spell") in ok]
+    out = []
+    for s in train_spells:
+        if s.get("level", 99) <= level and s.get("spell") not in known_ids and s.get("spell") in ok:
+            out.append(dict(s, rank=_rank(s, by_id)))
+    return out
+
+
+def _rank(s, by_id):
+    """Rank of a trainer spell = length of its chain of lower ranks (each rank requires the one below; a talent rank 1 is not
+    trained, so a chain ending in a spell the trainer does not list still counts that spell)."""
+    n, cur, seen = 1, s, set()
+    while cur and cur.get("requires") and len(cur["requires"]) == 1 and cur["requires"][0] not in seen:
+        r = cur["requires"][0]
+        seen.add(r)
+        n += 1
+        cur = by_id.get(r)
+    return n
 
 
 DEMON_OF = {"Blood Pact": "Imp", "Fire Shield": "Imp", "Phase Shift": "Imp", "Firebolt": "Imp",
@@ -90,7 +106,7 @@ def compose(untr, names, grims, unused_list, level_hidden=True):
     L = {}
     if untr:
         cost = sum(s.get("cost_copper", 0) for s in untr)
-        nm = [names.get(s["spell"]) or ("spell %d" % s["spell"]) for s in untr]
+        nm = [(names.get(s["spell"]) or ("spell %d" % s["spell"])) + ((" (Rank %d)" % s["rank"]) if s.get("rank", 1) > 1 else "") for s in untr]
         L["train"] = "Train now (%d, about %dg %ds): %s." % (len(untr), cost // 10000, cost % 10000 // 100, ", ".join(nm[:8]))
     else:
         L["train"] = "Trainer: nothing new to learn."
