@@ -23,7 +23,7 @@ UI_FILE = ""
 CFG = {}
 
 _idem = collections.OrderedDict()      # opId -> (status, response, body digest): a retried request is answered, not re-applied
-MAX_BODY = 300_000
+MAX_BODY = 3_000_000
 MAX_PUSH_BODY = 2_600_000              # events/push: up to MAX_PUSH events of MAX_EVENT_BYTES each
 MAX_FEED_BODY = 4_000_000
 MAX_OPID = 100

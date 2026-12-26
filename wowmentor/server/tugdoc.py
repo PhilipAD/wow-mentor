@@ -7,8 +7,8 @@ Pure stdlib; used by the feed server (dry run and cache) and by the Mac bridge (
 """
 import hashlib, re
 
-MAX_LINE = 800
-MAX_FILE = 60_000
+MAX_LINE = 3000
+MAX_FILE = 500_000
 HEADER = re.compile(r"^\[(GA|N|NX|D)[ A-Za-z0-9#]")
 KNOWN_TAGS = {
     "A", "QA", "QC", "QT", "G", "TAR", "SK", "S", "P", "F", "H", "T", "O", "N", "NX", "D", "GA", "CI", "SP", "OC", "OAC",

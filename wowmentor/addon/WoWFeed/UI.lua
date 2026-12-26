@@ -5284,7 +5284,7 @@ local function applyDoc(doc)
 end
 
 function UI.apply(json)
-	local doc, err = JSON.decode(json, 14, 120000)
+	local doc, err = JSON.decode(json, 14, 2000000)
 	if type(doc) ~= "table" then lerr("decode: " .. tostring(err)); return false, err end
 	if doc.v ~= 1 or type(doc.rev) ~= "number" then lerr("bad document header"); return false, "bad header" end
 	if doc.rev <= S.rev and not S.boot then return false, "stale" end

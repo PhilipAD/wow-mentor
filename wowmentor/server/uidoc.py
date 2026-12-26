@@ -8,17 +8,17 @@ server and the tests.
 import json, re, time
 
 VERSION = 1
-MAX_WIRE_BYTES = 60_000
-MAX_PANELS = 12
-MAX_CHILDREN = 120
+MAX_WIRE_BYTES = 800_000          # the addon decodes up to 2 MB; 800 KB takes about 45 ms to decode, once per new revision (was 60 KB, which the fights/review panels alone nearly filled)
+MAX_PANELS = 40
+MAX_CHILDREN = 400
 MAX_ROW_CHILDREN = 6
-MAX_ITEMS = 60
-MAX_TEXT = 800
-MAX_HISTORY = 10
+MAX_ITEMS = 200
+MAX_TEXT = 3000
+MAX_HISTORY = 30
 MAX_OPS = 100
 MAX_GUIDE_LIVE = 6               # guide files queued for live registration in the game (no /reload), cleared once the game confirms
-MAX_GUIDE_LIVE_BYTES = 40_000
-MAX_VERDICTS = 40
+MAX_GUIDE_LIVE_BYTES = 600_000
+MAX_VERDICTS = 150
 MAX_WATCH = 30                 # item ids the addon reports on in the ITEM_WATCH feed section
 
 ANCHORS = ("TOPLEFT", "TOP", "TOPRIGHT", "LEFT", "CENTER", "RIGHT", "BOTTOMLEFT", "BOTTOM", "BOTTOMRIGHT")
@@ -407,7 +407,7 @@ DO_TYPES = {
     "speak": {"text": (_str, True)},
     "flash": {},
 }
-MAX_RULES = 40
+MAX_RULES = 200
 
 
 def _typed(v, table, key, what, depth=0):

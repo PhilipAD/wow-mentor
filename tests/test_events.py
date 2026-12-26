@@ -1,7 +1,7 @@
 import base64, http.client as httpclient, json, os, socket, sys, tempfile, threading, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import RunningServer, http, jhttp
-from wowmentor.server import events as ev
+from wowmentor.server import app, events as ev
 
 
 def ev_(typ, n=1, **data):
@@ -226,7 +226,7 @@ class EventsHttpTests(unittest.TestCase):
 
     def test_body_limits_and_bad_content_length(self):
         s = self.s
-        self.assertEqual(self.declared_length("/ui/%s/ops" % s.cfg["ui_secret"], 400_000), 413)
+        self.assertEqual(self.declared_length("/ui/%s/ops" % s.cfg["ui_secret"], app.MAX_BODY + 1), 413)
         self.assertEqual(self.declared_length("/ui/%s/events/push" % s.cfg["ui_secret"], 2_700_000), 413)
         self.assertEqual(self.declared_length("/push/%s" % s.cfg["write_secret"], 4_100_000), 413)
         self.assertEqual(http(s.ui + "/events/push", json.dumps({"events": [ev_("zone_changed", i, pad="x" * 1000) for i in range(200)]}).encode())[0], 200, "a full push fits")
