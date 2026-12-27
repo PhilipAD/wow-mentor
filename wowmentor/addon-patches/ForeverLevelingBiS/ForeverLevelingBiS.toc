@@ -1,0 +1,138 @@
+## Interface: 16001
+## Title: Forever Leveling BiS
+## Notes: Best-in-slot gear from quests, dungeons and crafting for your race, class, spec and level.
+## Title-zhCN: Forever Leveling BiS 升级最佳装备
+## Notes-zhCN: 根据你的种族、职业、天赋和等级，列出来自任务、地下城和制造的最佳装备。
+## Title-zhTW: Forever Leveling BiS 升級最佳裝備
+## Notes-zhTW: 根據你的種族、職業、天賦和等級，列出來自任務、地城和製造的最佳裝備。
+## Title-deDE: Forever Leveling BiS
+## Notes-deDE: Beste Ausrüstung aus Quests, Dungeons und Herstellung für Euer Volk, Eure Klasse, Spezialisierung und Stufe.
+## Title-koKR: Forever Leveling BiS 레벨업 최고 장비
+## Notes-koKR: 종족, 직업, 전문화, 레벨에 맞는 퀘스트, 던전, 제작 최고 장비를 보여줍니다.
+## Title-esES: Forever Leveling BiS
+## Notes-esES: El mejor equipo de misiones, mazmorras y fabricación para tu raza, clase, especialización y nivel.
+## Title-esMX: Forever Leveling BiS
+## Notes-esMX: El mejor equipo de misiones, calabozos y fabricación para tu raza, clase, especialización y nivel.
+## Title-ruRU: Forever Leveling BiS
+## Notes-ruRU: Лучшая экипировка из заданий, подземелий и ремесла для вашей расы, класса, специализации и уровня.
+## Title-frFR: Forever Leveling BiS
+## Notes-frFR: Le meilleur équipement des quêtes, donjons et métiers pour votre race, classe, spécialisation et niveau.
+## Title-ptBR: Forever Leveling BiS
+## Notes-ptBR: O melhor equipamento de missões, masmorras e criação para a sua raça, classe, especialização e nível.
+## Author: Thunder
+## Version: v1.22.0
+## X-License: All Rights Reserved
+## X-Curse-Project-ID: 1719370
+## SavedVariables: ForeverLevelingBiSDB
+## SavedVariablesPerCharacter: ForeverLevelingBiSChar
+## OptionalDeps: DialogueUI
+## IconTexture: Interface\AddOns\ForeverLevelingBiS\Media\Icon
+## AddonCompartmentFunc: ForeverLevelingBiS_OnAddonCompartmentClick
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+
+Core.lua
+Locale.lua
+Locales\zhCN.lua [AllowLoadTextLocale zhCN]
+Locales\zhTW.lua [AllowLoadTextLocale zhTW]
+Locales\deDE.lua [AllowLoadTextLocale deDE]
+Locales\koKR.lua [AllowLoadTextLocale koKR]
+Locales\esES.lua [AllowLoadTextLocale esES]
+Locales\esMX.lua [AllowLoadTextLocale esMX]
+Locales\ruRU.lua [AllowLoadTextLocale ruRU]
+Locales\frFR.lua [AllowLoadTextLocale frFR]
+Locales\ptBR.lua [AllowLoadTextLocale ptBR]
+Player.lua
+
+Data\Tables.lua
+Data\Items.lua
+Data\Quests.lua
+Data\Zones.lua
+Data\Sets.lua
+Data\Enchants.lua
+Data\Names_zhCN.lua [AllowLoadTextLocale zhCN]
+Data\Names_zhTW.lua [AllowLoadTextLocale zhTW]
+Data\Names_deDE.lua [AllowLoadTextLocale deDE]
+Data\Names_koKR.lua [AllowLoadTextLocale koKR]
+Data\Names_esES.lua [AllowLoadTextLocale esES]
+Data\Names_esMX.lua [AllowLoadTextLocale esMX]
+Data\Names_ruRU.lua [AllowLoadTextLocale ruRU]
+Data\Names_frFR.lua [AllowLoadTextLocale frFR]
+Data\Names_ptBR.lua [AllowLoadTextLocale ptBR]
+Data\Overrides.lua
+Data\ItemEffects.lua
+Data\ModelEffects.lua
+Data\EnchantEffects.lua
+Data\TargetEffects.lua
+Data\AreaEffects.lua
+Data\SetBonuses.lua
+Data\LevelSetEffects.lua
+Data\ModelWeights.lua
+Data\Builds.lua
+Data\PvPWeights.lua
+
+Weights.lua
+WeightProfiles.lua
+Racials.lua
+Hit.lua
+Blacklist.lua
+Locks.lua
+Target.lua
+Biome.lua
+Scoring.lua
+OffClass.lua
+Enchants.lua
+WholeSet.lua
+MinStats.lua
+Presets.lua
+WeaponTypes.lua
+Waypoint.lua
+AuctionSearch.lua
+Equipped.lua
+Alts.lua
+Inspect.lua
+EquipBest.lua
+Theme.lua
+Skins\Elwynn.lua
+Skins\ElwynnWinterVeil.lua
+ForeverArt.lua
+Widgets.lua
+BuildCard.lua
+Sound.lua
+BisStats.lua
+UI.lua
+EnchantsView.lua
+WowSims.lua
+FilterBar.lua
+ItemSets.lua
+WeightsPanel.lua
+WeightsEditor.lua
+QuestsTab.lua
+QuestPanel.lua
+Settings.lua
+Help.lua
+Tooltip.lua
+TooltipEditor.lua
+QuestWindow.lua
+DialogueUI.lua
+API.lua
+BagMarks.lua
+SideDock.lua
+CharacterPanel.lua
+PvP.lua
+PvPPanels.lua
+InspectPanel.lua
+BisFor.lua
+WishLists.lua
+WishList.lua
+WishToast.lua
+BlacklistUI.lua
+LockUI.lua
+Search.lua
+WhatsNew.lua
+Commands.lua
+Minimap.lua
+Options.lua

@@ -1,0 +1,190 @@
+local _, ns = ...
+
+-- PvP weights (WoW Mentor local addition, not part of the release; kept on top
+-- of updates by the overlay guard).
+-- Each class/spec/weapon setup gets one built-in weight profile named "PvP",
+-- saved with the others (ForeverLevelingBiSDB.weightProfiles) and marked
+-- pvp = true. Its brackets are the spec's own per-level brackets with the PvP
+-- values of Data/PvPWeights.lua laid over them, so PvP gear is ranked for your
+-- level exactly as the normal lists are: Stamina, Intellect, armor... set as
+-- given (Stamina and armor never below the spec's own); weapon DPS and haste
+-- left as the spec's; +1% crit and +1% hit scaled to each level bracket as the
+-- spec's own values change with level. Rebuilt at every login.
+-- ns.PvPProfile gives a profile scored with them (PvPPanels.lua's panel).
+-- The main window ranks for PvP while it was opened from the PvP panel
+-- (ns.db.winPvP; its title then says PvP); closing it puts it back.
+
+local PvP = {}
+ns.PvP = PvP
+
+local PCT = { critPct = true, hitPct = true }
+local KEEP = { dps = true, ohDps = true, rangedDps = true, hastertng = true }
+local FLOOR = { sta = true, armor = true }
+local ICON = 133452 -- WP.OTHER_ICONS' "PvP"
+local MARK = "  |cffff7f00PvP|r"
+local ensured
+
+-- The spec's own brackets for weapon setup `setup`, with the PvP overlay `over` laid on each.
+local function Brackets(classFile, spec, setup, over)
+    local specWeights = ns.Weights[classFile] and ns.Weights[classFile][spec]
+    if not (specWeights and specWeights.brackets) then return nil end
+    local set = setup and specWeights.setups and specWeights.setups[setup] or specWeights
+    if not (set.brackets and #set.brackets > 0) then return nil end
+    local top = set.brackets[#set.brackets].stats
+    local out = {}
+    for _, b in ipairs(set.brackets) do
+        local stats = {}
+        for k, v in pairs(b.stats) do stats[k] = v end
+        for k, v in pairs(over) do
+            if KEEP[k] then
+                -- (the spec's own)
+            elseif FLOOR[k] then
+                stats[k] = math.max(v, b.stats[k] or 0)
+            elseif PCT[k] then
+                local ref, here = top[k], b.stats[k]
+                if ref and ref > 0 and here then
+                    stats[k] = v * here / ref
+                else
+                    stats[k] = v * math.min(b.upTo, 60) / 60
+                end
+            else
+                stats[k] = v
+            end
+        end
+        out[#out + 1] = { upTo = b.upTo, stats = stats }
+    end
+    return out
+end
+
+local function Find(classFile, spec, setup)
+    for _, prof in ipairs(ns.WeightProfiles.List(classFile, spec, setup)) do
+        if prof.pvp then return prof end
+    end
+end
+
+-- Makes (or rebuilds) every class/spec/setup's PvP profile. Needs ns.db.
+function PvP.Ensure()
+    if ensured or not (ns.db and ns.PvPWeights and ns.Weights and ns.WeightProfiles) then return ensured end
+    local WP = ns.WeightProfiles
+    for classFile, specs in pairs(ns.Specs) do
+        for _, spec in ipairs(specs) do
+            local over = ns.PvPWeights[classFile] and ns.PvPWeights[classFile][spec]
+            if over then
+                local done = {}
+                for _, setup in ipairs(ns.SpecSetups(classFile, spec)) do
+                    local key = WP.SetupKey(classFile, spec, setup)
+                    if not done[key] then
+                        done[key] = true
+                        local brackets = Brackets(classFile, spec, key, over)
+                        if brackets then
+                            local prof = Find(classFile, spec, key)
+                            if prof then
+                                prof.brackets, prof.icon = brackets, ICON
+                            else
+                                prof = WP.Create(classFile, spec, key, "PvP", brackets, ICON)
+                                prof.pvp = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    ensured = true
+    return true
+end
+
+function ns.PvPId(classFile, spec, setup)
+    PvP.Ensure()
+    local prof = Find(classFile, spec, setup)
+    return prof and prof.id
+end
+
+-- A copy of profile `p` scored with its spec's PvP weights (p.pvp = true); nil without them.
+function ns.PvPProfile(p)
+    if not p then return nil end
+    local id = ns.PvPId(p.classFile, p.spec, ns.GetWeaponSetupPref(p))
+    if not id then return nil end
+    local out = {}
+    for k, v in pairs(p) do out[k] = v end
+    out.weights, out.pvp = id, true
+    return out
+end
+
+-- Whether the PvP panel is on (ForeverLevelingBiSDB.pvpPanel = false: off). Its own setting:
+-- ns.db.pvp is the release's "PvP gear" source filter.
+function PvP.On()
+    return ns.db and ns.db.pvpPanel ~= false
+end
+
+---------------------------------------------------------------- the window in PvP
+
+-- The main window's title text (found once: W.TitleBand keeps it local).
+local titleText
+local function Title()
+    if titleText then return titleText end
+    local frame = ns.UI.Frame and ns.UI.Frame()
+    if not frame then return nil end
+    local function Scan(f, depth)
+        for _, r in ipairs({ f:GetRegions() }) do
+            if r.GetText and r:GetObjectType() == "FontString" then
+                local t = r:GetText()
+                if t and t:find("^Forever Leveling BiS") then return r end
+            end
+        end
+        if depth > 0 then
+            for _, c in ipairs({ f:GetChildren() }) do
+                local r = Scan(c, depth - 1)
+                if r then return r end
+            end
+        end
+    end
+    titleText = Scan(frame, 2)
+    return titleText
+end
+
+local function ShowMark()
+    local t = Title()
+    if t then t:SetText("Forever Leveling BiS" .. (ns.db and ns.db.winPvP and MARK or "")) end
+end
+
+local hookedHide
+-- Ranks the main window for PvP (on) or normally; redraws it when that changes.
+function PvP.SetWindow(on)
+    if not ns.db then return end
+    on = on and true or nil
+    local frame = ns.UI.Frame and ns.UI.Frame()
+    if frame and not hookedHide then
+        hookedHide = true
+        frame:HookScript("OnHide", function() PvP.SetWindow(false) end)
+    end
+    if ns.db.winPvP == on then return ShowMark() end
+    ns.db.winPvP = on
+    ShowMark()
+    if ns.QuestWindow and ns.QuestWindow.Refresh then pcall(ns.QuestWindow.Refresh) end
+    if frame and frame:IsShown() then ns.UI.Refresh() end
+end
+
+-- Opens the main window ranked for PvP (from the PvP panel).
+function PvP.OpenWindow()
+    if not (ns.UI.Frame and ns.UI.Frame() and ns.UI.Frame():IsShown()) then ns.UI.Toggle() end
+    PvP.SetWindow(true)
+end
+
+-- While the window ranks for PvP, it ranks your profile with its PvP weights.
+local GetProfile = ns.GetProfile
+function ns.GetProfile(...)
+    local p = GetProfile(...)
+    if ns.db and ns.db.winPvP and p and not p.pvp then
+        local ok, pvp = pcall(ns.PvPProfile, p)
+        if ok and pvp then return pvp end
+    end
+    return p
+end
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_LOGIN")
+events:SetScript("OnEvent", function()
+    if ns.db then ns.db.winPvP = nil end -- (each session's window opens normally)
+    PvP.Ensure()
+end)
