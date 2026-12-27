@@ -171,6 +171,10 @@ HookFrames()
 ---------------------------------------------------------------- the inspected player's
 
 local them, themBase -- (our panel, the Inspect panel)
+-- What the Inspect PvP panel shows (its tooltips' rows: Tooltip.lua Tip.TheirRows), nil when hidden.
+function Panels.ThemData()
+    return them and them:IsShown() and them.data or nil
+end
 local scoredFrom, scoredChoice -- (the Inspect panel's result we scored after, and for which spec)
 
 local function InFight()
@@ -182,13 +186,19 @@ end
 local function ScoreThem(cur)
     local c = cur and cur.choice
     if not (c and ns.Inspect and ns.Inspect.Score) then return nil end
-    local LinkGear, id = ns.LinkGear, nil
+    local spec = ns.PvP.ReleasePvP(cur.class and cur.class.file, c.spec) or c.spec
+    local real = ns.db
+    local id = ns.PvPId(cur.class and cur.class.file, spec, c.setup)
+    if not id then return nil end
+    local LinkGear = ns.LinkGear
     ns.LinkGear = function(p, ...)
-        id = ns.PvPId(p.classFile, p.spec, c.setup)
-        if id then p.weights, p.pvp = id, true end
+        -- (inside the Inspect panel's preset stand-in for ns.db: the weight profiles are yours)
+        if ns.db ~= real then ns.db.weightProfiles = real.weightProfiles end
+        p.spec, p.weights, p.pvp = spec, id, true
         return LinkGear(p, ...)
     end
-    local ok, r = pcall(ns.Inspect.Score, cur, c, ns.db.inspectPreset)
+    -- (against the "+ PvP" twin of the Inspect panel's preset: PvP gear counts)
+    local ok, r = pcall(ns.Inspect.Score, cur, c, ns.PvP.PresetTwin(real.inspectPreset, true))
     ns.LinkGear = LinkGear
     return ok and id and r or nil
 end

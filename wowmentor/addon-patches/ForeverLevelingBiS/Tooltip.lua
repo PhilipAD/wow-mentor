@@ -2709,7 +2709,7 @@ local function DrawBlock(tooltip, main, offs, plain, compact, sources)
                 right = Join(Color(ORANGE, string.format(L["lvl %d"], or_.unlock)),
                     Join(gain and GainText(or_.delta, base, BLUE) or nil, score))
             elseif or_.worn then
-                right = Join(Color(BLUE, HaveText(o.source)), score)
+                right = Join(Color(BLUE, o.theirs and L["Equipped"] or HaveText(o.source)), score)
             elseif or_.lighter then
                 right = Join(gain and GainText(or_.delta, base, GREY) or nil, score)
             elseif gain and not vsOn then
@@ -2741,10 +2741,10 @@ local function DrawBlock(tooltip, main, offs, plain, compact, sources)
                 Line(tooltip, INDENT .. ICON_SLOT .. alone, Color(GREY, string.format("%+.1f", or_.delta - or_.setGain)))
                 Line(tooltip, INDENT .. SetSlot(or_) .. SetMoveText(or_), SetGainText(or_.setGain))
             end
-            if (show.offBest or show.offRank) and not (or_.reason or or_.unlock or or_.lighter) then
+            if (show.offBest or show.offRank or (o.full and not compact)) and not (or_.reason or or_.unlock or or_.lighter) then
                 local standing, rank = StandingText(or_)
-                if not show.offBest then standing = nil end
-                if not show.offRank then rank = nil end
+                if not (show.offBest or (o.full and not compact)) then standing = nil end
+                if not (show.offRank or (o.full and not compact)) then rank = nil end
                 if standing or rank then
                     Tag("offBest", "offRank")
                     Line(tooltip, INDENT .. ICON_SLOT .. (standing or ""), rank)
@@ -3788,6 +3788,54 @@ end
 -- and its off specs' (as Draw takes them), nil when there's nothing to say.
 -- `at`: which copy of it this is (Held), each line against its own gear.
 -- main.alts: the Alts box's rows, on gear that can change hands (Alt.Lines).
+-- WoW Mentor (12-27): the rows for item `id` (`item`) when the player you inspect wears it
+-- (the Inspect panel shown, its ranking done): { r, label, pieces, full } each, their PvE
+-- spec's (the Inspect panel's) then its PvP (the Inspect PvP panel's); {} otherwise.
+function Tip.TheirRows(id, item)
+    local out = {}
+    local ok = pcall(function()
+        local IP = ns.InspectPanel
+        local panel = IP and IP.Panel and IP.Panel()
+        local cur = IP and IP.Current and IP.Current()
+        if not (panel and panel:IsShown() and cur and cur.result and cur.result.p and item and item.slot) then return end
+        local g = GroupOf(item)
+        if not g then return end
+        local theirs = false
+        for _, w in ipairs(cur.result.gear and cur.result.gear[g.key] or {}) do
+            if w.id == id then theirs = true end
+        end
+        if not theirs then return end
+        local who = cur.unit and UnitName and UnitName(cur.unit) or nil
+        local sets = { cur.result }
+        local pvp = ns.PvPPanels and ns.PvPPanels.ThemData and ns.PvPPanels.ThemData()
+        if pvp and pvp.p and pvp.p.classFile == cur.result.p.classFile then sets[2] = pvp end
+        local profs = {}
+        for i, d in ipairs(sets) do profs[i] = d.p end
+        local _, pieces = Tip.LineLabels(profs)
+        for i, d in ipairs(sets) do
+            local list = d.ranked and d.ranked[g.key] and d.ranked[g.key].all or {}
+            local r = { worn = true, slots = g.slots or 1, label = (ns.GroupLabel and ns.GroupLabel(g, d.p)) or g.label or "" }
+            for n, e in ipairs(list) do
+                if e.id == id then r.score, r.rank = e.score, n break end
+            end
+            if not r.score and ns.SlotScorer then
+                local fine, score = pcall(ns.SlotScorer, d.p, d.gear)
+                if fine and score then r.score = score(item, g.key) end
+            end
+            local best = list[1] and list[1].score
+            if r.score and best and best > 0 then r.ratio = math.min(1, r.score / best) end
+            if r.score then
+                local pc = pieces[i] or {}
+                local more = d.p.pvp and "PvP" or nil
+                if who then more = more and (more .. " · " .. who) or who end
+                local piece = { icon = pc.icon, name = pc.name, more = more }
+                out[#out + 1] = { r = r, label = Tip.RowLabel({ pieces = piece }), pieces = piece, full = true, theirs = true }
+            end
+        end
+    end)
+    return ok and out or {}
+end
+
 local function Lines(id, link, p, at)
     local item = ns.LinkItem(id, link)
     local source = Tip.Compare(p.spec)
@@ -3817,18 +3865,29 @@ local function Lines(id, link, p, at)
     end
     -- WoW Mentor (12-27): the main line's PvP twin (PvP.lua), first of the others: the same
     -- spec with its PvP weights, against the same gear ("Affliction · PvP").
-    if not r.cant and OwnClass(p) and not p.pvp and ns.PvP and ns.PvP.On() and ns.PvPProfile then
-        local ok, twin = pcall(ns.PvPProfile, p)
+    -- (12-27, user: "shows scores, percentage ect for the pve and not pvp"): its % of best and
+    -- rank too (full); a PvP main line (the window ranking for PvP) gets its PvE twin instead.
+    if not r.cant and OwnClass(p) and ns.PvP and ns.PvP.On() and ns.PvPProfile then
+        local ok, twin
+        if p.pvp then
+            twin = Tip.Profile(p, p.spec, p.setup)
+            twin.pvp, twin.weights, ok = nil, nil, true
+        else
+            ok, twin = pcall(ns.PvPProfile, p)
+        end
         local ts = ok and twin and State(twin, source)
         local tr = ts and Verdict(ts, item, id, nil, at)
         if tr then
             table.insert(lines, 2, twin)
-            table.insert(offs, 1, { r = tr, source = source })
+            table.insert(offs, 1, { r = tr, source = source, full = true })
         end
     end
     local labels, pieces = Tip.LineLabels(lines)
     main.label, main.pieces = labels[1], pieces[1]
     for i, o in ipairs(offs) do o.label, o.pieces = labels[i + 1], pieces[i + 1] end
+    -- WoW Mentor (12-27): an item the player you inspect wears: their PvE and PvP rows, its
+    -- score for them, % of their best and rank (the Inspect panel's ranking, its PvP panel's).
+    for _, o in ipairs(Tip.TheirRows(id, item)) do offs[#offs + 1] = o end
     -- Level 60 on, below 60: the main spec at 60 against the same gear (not
     -- for an item it can't use there: Not for, Blacklisted...).
     local p60 = not r.cant and SixtyOn() and Tip.AtMax(p)

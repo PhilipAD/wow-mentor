@@ -53,6 +53,13 @@ ns.BuildOf = function(c, s) return ns.Builds[c] and ns.Builds[c][s] end
 ns.IsPvPBuild = function(c, s) local b = ns.BuildOf(c, s); return b ~= nil and b.pvp == true end
 ns.SpecShown = function(c, s, level) local b = ns.BuildOf(c, s); return not b or level >= b.from end
 ns.Inspect = { Match = function() return "afflictionpvp", { 40, 11, 0 } end }
+saved.chars, saved.weightProfiles, saved.pvp = {}, { sets = {} }, true -- (the user had picked Pre-raid + PvP)
+ns.INSPECTED = "inspect"
+ns.PRESETS = { { key = "preraid" }, { key = "preraidpvp", sources = { pvp = true } },
+               { key = "t1", raids = {}, sources = { raid = true } }, { key = "t1pvp", raids = {}, sources = { raid = true, pvp = true } } }
+ns.SourceOn = function(t) return ns.db[t] == true end
+local pvpSeen
+ns.Rank = function(p) pvpSeen = ns.SourceOn("pvp"); return { scoredWith = p.weights } end
 local player = { classFile = "WARLOCK", spec = "affliction", level = 39 }
 local function copy(t) local o = {} for k, v in pairs(t) do o[k] = v end return o end
 ns.GetPlayer = function() return copy(player) end
@@ -89,16 +96,32 @@ assert(ns.Inspect.Match("WARLOCK") == "affliction", "PvP talents should match th
 local onBuild = ns.PvPProfile({ classFile = "WARLOCK", spec = "afflictionpvp", level = 39 })
 assert(onBuild and onBuild.spec == "affliction" and onBuild.weights == id, "PvP build not mapped to its spec")
 
+-- 1c. PvE and PvP apart: presets per side, PvP gear only in PvP rankings
+local function keys() local o = {} for _, q in ipairs(ns.PRESETS) do o[#o + 1] = q.key end return table.concat(o, ",") end
+for _, fr in ipairs(allFrames) do if fr.events and fr.events.PLAYER_LOGIN and fr.scripts.OnEvent then fr.scripts.OnEvent(fr, "PLAYER_LOGIN") end end
+assert(keys() == "preraid,t1", "PvE window offers PvP presets: " .. keys())
+assert(saved.pvp == nil, "the PvP source should be off in the PvE window")
+ns.Rank({ classFile = "WARLOCK", spec = "affliction" }); assert(pvpSeen == false, "PvE ranking counted PvP gear")
+ns.Rank({ classFile = "WARLOCK", spec = "affliction", pvp = true }); assert(pvpSeen == true, "PvP ranking left out PvP gear")
+saved.pvp = true
+ns.Rank({ classFile = "WARLOCK", spec = "affliction" }); assert(pvpSeen == false, "PvE ranking follows the PvP filter")
+saved.pvp = nil
+assert(ns.Preset("preraidpvp").key == "preraidpvp", "a PvP preset must still be found by key")
+assert(ns.PvP.PresetTwin("t1", true) == "t1pvp" and ns.PvP.PresetTwin(nil, true) == "preraidpvp", "preset twins")
+
 -- 2. the window: normal until opened from the PvP panel, normal again once closed
 assert(ns.GetProfile().weights == nil, "window should start normal")
 ns.PvP.OpenWindow()
 assert(win.shown and saved.winPvP == true, "window not opened for PvP")
 assert(ns.GetProfile().weights == id and ns.GetProfile().pvp, "window not ranked with PvP weights")
 assert(title.text:find("PvP"), "title has no PvP mark")
+assert(keys() == "preraidpvp,t1pvp", "PvP window should offer only the PvP presets: " .. keys())
+assert(saved.pvp == true, "PvP window: PvP source on")
 assert(player.weights == nil, "the real profile must not change")
 win:Hide()
 assert(saved.winPvP == nil and ns.GetProfile().weights == nil, "closing should put the window back to normal")
 assert(not title.text:find("PvP"), "title keeps the PvP mark after closing")
+assert(keys() == "preraid,t1" and saved.pvp == nil, "closing should give the PvE presets back")
 
 -- 3. the PvP panel: separate panel beside My gear, scored with the PvP profile
 local base = frame(); base.shown = true; base.fit = 400
@@ -142,15 +165,21 @@ assert(saved.winPvP == true, "row click should rank the window for PvP")
 local scoredWith, linkGearCalls = nil, 0
 local realLinkGear = function(p) linkGearCalls = linkGearCalls + 1; scoredWith = p.weights; return {} end
 ns.LinkGear = realLinkGear
+local presetUsed, standProfiles
 ns.Inspect.Score = function(cur, c, key)
+    presetUsed = key
+    local real = ns.db
+    ns.db = { chars = { inspect = {} } } -- (ns.WithPreset's stand-in)
     local p = { classFile = "WARLOCK", spec = c.spec, level = cur.level }
     local gear = ns.LinkGear(p, cur.links)
+    standProfiles = ns.db.weightProfiles
+    ns.db = real
     return { p = p, gear = gear, ranked = { scoredWith = p.weights }, have = 1, total = 2 }
 end
 local ibase = frame(); ibase.fit = 400
 function ibase:GetParent() return frame() end
 function ibase:GetHeight() return 400 end
-local cur = { unit = "target", level = 45, choice = { spec = "affliction", setup = "held" },
+local cur = { unit = "target", level = 45, class = { file = "WARLOCK" }, choice = { spec = "affliction", setup = "held" },
               result = { ranked = {} }, links = {} }
 ns.InspectPanel = { Panel = function() return ibase end, Current = function() return cur end }
 UnitName = function() return "Enemy" end
@@ -168,6 +197,8 @@ assert(them and them.shown, "no PvP panel beside the Inspect panel")
 assert(them.data and them.data.p.weights == id and them.data.ranked.scoredWith == id, "their gear not scored with PvP weights")
 assert(them.data.p.level == 45, "their level not used")
 assert(ns.LinkGear == realLinkGear, "LinkGear not put back")
+assert(standProfiles == saved.weightProfiles, "inside the preset stand-in the PvP weights can't be found")
+assert(presetUsed == "preraidpvp", "inspect PvP should use the PvP preset, got " .. tostring(presetUsed))
 assert(them.tagText == "PvP" and them.charName.text == "Enemy", "header should name them and say PvP")
 -- the normal Inspect panel's scoring is untouched: no weights without our pass
 scoredWith = "untouched"; ns.LinkGear({ classFile = "WARLOCK", spec = "affliction" }, {})

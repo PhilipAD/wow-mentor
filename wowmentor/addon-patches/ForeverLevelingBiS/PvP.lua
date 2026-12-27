@@ -145,6 +145,82 @@ function PvP.On()
     return ns.db and ns.db.pvpPanel ~= false
 end
 
+---------------------------------------------------------------- PvE and PvP apart
+
+-- PvE and PvP are separate goals with separate gear, never mixed in one list:
+-- * a ranking for a PvP profile (p.pvp: the PvP panels, the window opened from
+--   the PvP panel, the tooltip's PvP line) counts PvP gear (honor and
+--   battleground vendors); every other ranking never does, whatever the PvP
+--   source filter says;
+-- * the Sources preset box offers the PvE presets (Pre-raid, Raid Tier 1) in
+--   the normal window and the Inspect panel, and only their "+ PvP" twins in
+--   the window opened for PvP.
+-- (Inside ns.WithPreset, the Inspect panel's scoring, ns.db is a stand-in with
+-- the preset's sources: left to it.)
+local realDB
+function PvP.RealDB()
+    if not realDB and ns.db and ns.db.chars and not ns.db.chars[ns.INSPECTED or "inspect"] then realDB = ns.db end
+    return realDB
+end
+
+local rankingPvP = 0
+local Rank = ns.Rank
+function ns.Rank(p, ...)
+    if not (p and p.pvp) then return Rank(p, ...) end
+    rankingPvP = rankingPvP + 1
+    local out = { pcall(Rank, p, ...) }
+    rankingPvP = rankingPvP - 1
+    if not out[1] then error(out[2], 0) end
+    return unpack(out, 2)
+end
+
+local SourceOn = ns.SourceOn
+function ns.SourceOn(sourceType)
+    if sourceType == "pvp" and ns.db ~= nil and ns.db == PvP.RealDB() then
+        return rankingPvP > 0 or (ns.db.winPvP == true)
+    end
+    return SourceOn(sourceType)
+end
+
+-- The presets: all of them (ns.Preset finds any), the box shows one side's.
+local ALL = {}
+for i, p in ipairs(ns.PRESETS or {}) do ALL[i] = p end
+local function IsPvPPreset(p) return p.sources and p.sources.pvp == true or false end
+function ns.Preset(key)
+    for _, p in ipairs(ALL) do
+        if p.key == key then return p end
+    end
+    return ns.PRESETS[1] or ALL[1]
+end
+-- Preset `key`'s twin on the PvP side (pvp true) or the PvE side.
+function PvP.PresetTwin(key, pvp)
+    local p = ns.Preset(key)
+    if IsPvPPreset(p) == pvp then return p.key end
+    for _, q in ipairs(ALL) do
+        if IsPvPPreset(q) == pvp and (q.raids ~= nil) == (p.raids ~= nil) then return q.key end
+    end
+    return p.key
+end
+local function ShowPresets(pvp)
+    pvp = pvp == true
+    if not ns.PRESETS then return end
+    for i = #ns.PRESETS, 1, -1 do ns.PRESETS[i] = nil end
+    for _, p in ipairs(ALL) do
+        if IsPvPPreset(p) == pvp then ns.PRESETS[#ns.PRESETS + 1] = p end
+    end
+end
+-- The window's own filters follow its side: the PvP source on only while it
+-- ranks for PvP, so the filter bar's preset reads Pre-raid, or Pre-raid + PvP.
+local function FiltersFor(pvp)
+    local db = PvP.RealDB()
+    if not db then return end
+    db.pvp, db.pvpAuto = pvp and true or nil, nil
+    if db.inspectPreset and IsPvPPreset(ns.Preset(db.inspectPreset)) then db.inspectPreset = nil end
+    ShowPresets(pvp)
+end
+PvP.FiltersFor = FiltersFor
+ShowPresets(false)
+
 ---------------------------------------------------------------- the window in PvP
 
 -- The main window's title text (found once: W.TitleBand keeps it local).
@@ -188,6 +264,7 @@ function PvP.SetWindow(on)
     end
     if ns.db.winPvP == on then return ShowMark() end
     ns.db.winPvP = on
+    FiltersFor(on == true)
     ShowMark()
     if ns.QuestWindow and ns.QuestWindow.Refresh then pcall(ns.QuestWindow.Refresh) end
     if frame and frame:IsShown() then ns.UI.Refresh() end
@@ -214,6 +291,8 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function()
     if ns.db then ns.db.winPvP = nil end -- (each session's window opens normally)
+    PvP.RealDB()
+    FiltersFor(false)
     PvP.Ensure()
     -- (once) a main spec that is one of the release's PvP builds (picked from the spec box
     -- before they left it) goes back to its spec: PvP is the PvP panel's
