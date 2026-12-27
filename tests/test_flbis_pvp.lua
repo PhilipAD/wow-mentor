@@ -4,7 +4,7 @@
 local DIR = "wowmentor/addon-patches/ForeverLevelingBiS/"
 local function frame()
     local f = { scripts = {}, hooks = {}, shown = false, regions = {}, children = {} }
-    function f:RegisterEvent() end
+    function f:RegisterEvent(e) self.events = self.events or {}; self.events[e] = true end
     function f:SetScript(k, fn) self.scripts[k] = fn end
     function f:GetScript(k) return self.scripts[k] end
     function f:HookScript(k, fn) self.hooks[k] = self.hooks[k] or {}; table.insert(self.hooks[k], fn) end
@@ -19,7 +19,8 @@ local function frame()
     function f:GetEffectiveScale() return 1 end
     return f
 end
-CreateFrame = function() return frame() end
+local allFrames = {}
+CreateFrame = function() local f = frame(); allFrames[#allFrames + 1] = f; return f end
 C_Timer = nil
 hooksecurefunc = function(t, k, fn) local o = t[k]; t[k] = function(...) local r = o(...); fn(...); return r end end
 IsModifiedClick = function() return false end
@@ -47,6 +48,11 @@ ns.WeightProfiles = {
     end,
 }
 ns.db = saved
+ns.Builds = { WARLOCK = { afflictionpvp = { parent = "affliction", from = 60, pvp = true } } }
+ns.BuildOf = function(c, s) return ns.Builds[c] and ns.Builds[c][s] end
+ns.IsPvPBuild = function(c, s) local b = ns.BuildOf(c, s); return b ~= nil and b.pvp == true end
+ns.SpecShown = function(c, s, level) local b = ns.BuildOf(c, s); return not b or level >= b.from end
+ns.Inspect = { Match = function() return "afflictionpvp", { 40, 11, 0 } end }
 local player = { classFile = "WARLOCK", spec = "affliction", level = 39 }
 local function copy(t) local o = {} for k, v in pairs(t) do o[k] = v end return o end
 ns.GetPlayer = function() return copy(player) end
@@ -74,6 +80,14 @@ assert(b39.sta == 1.10 and b39.int == 0.40, "PvP stamina/intellect not laid over
 assert(math.abs(b39.critPct - 5.5 * 2 / 8) < 1e-9 and b60.critPct == 5.5, "crit not scaled to the level")
 assert(math.abs(b39.hitPct - 3 * 3 / 6) < 1e-9, "hit not scaled to the level")
 assert(ns.PvPId("WARLOCK", "afflictionpvp", "held") == nil, "the release's own PvP builds get no overlay")
+
+-- 1b. the release's PvP builds stay out of every spec box, at any level; their talents match the spec
+assert(ns.SpecShown("WARLOCK", "afflictionpvp", 60) == false, "release PvP build still offered")
+assert(ns.SpecShown("WARLOCK", "affliction", 39) == true, "normal spec hidden")
+assert(ns.Inspect.Match("WARLOCK") == "affliction", "PvP talents should match the spec")
+-- a main spec left on the release's PvP build still gets the spec's PvP profile
+local onBuild = ns.PvPProfile({ classFile = "WARLOCK", spec = "afflictionpvp", level = 39 })
+assert(onBuild and onBuild.spec == "affliction" and onBuild.weights == id, "PvP build not mapped to its spec")
 
 -- 2. the window: normal until opened from the PvP panel, normal again once closed
 assert(ns.GetProfile().weights == nil, "window should start normal")
@@ -123,4 +137,52 @@ assert(not panelMade.shown, "PvP panel should hide with My gear")
 win.shown = false
 panelMade.rows[1].scripts.OnClick(panelMade.rows[1])
 assert(saved.winPvP == true, "row click should rank the window for PvP")
+
+-- 4. the PvP panel beside the Inspect panel: their gear with their spec's PvP weights
+local scoredWith, linkGearCalls = nil, 0
+local realLinkGear = function(p) linkGearCalls = linkGearCalls + 1; scoredWith = p.weights; return {} end
+ns.LinkGear = realLinkGear
+ns.Inspect.Score = function(cur, c, key)
+    local p = { classFile = "WARLOCK", spec = c.spec, level = cur.level }
+    local gear = ns.LinkGear(p, cur.links)
+    return { p = p, gear = gear, ranked = { scoredWith = p.weights }, have = 1, total = 2 }
+end
+local ibase = frame(); ibase.fit = 400
+function ibase:GetParent() return frame() end
+function ibase:GetHeight() return 400 end
+local cur = { unit = "target", level = 45, choice = { spec = "affliction", setup = "held" },
+              result = { ranked = {} }, links = {} }
+ns.InspectPanel = { Panel = function() return ibase end, Current = function() return cur end }
+UnitName = function() return "Enemy" end
+InspectFrame = frame()
+updated = nil
+local made = {}
+local newPanel = ns.UI.NewGearPanel
+ns.UI.NewGearPanel = function(...) local p = newPanel(...); p.charName = { SetWidth = function() end, SetText = function(self, t) self.text = t end }; made[#made + 1] = p; return p end
+ibase.shown = true
+for _, fr in ipairs(allFrames) do
+    if fr.events and fr.events.INSPECT_READY then fr.scripts.OnEvent(fr, "INSPECT_READY") end
+end
+local them = made[#made]
+assert(them and them.shown, "no PvP panel beside the Inspect panel")
+assert(them.data and them.data.p.weights == id and them.data.ranked.scoredWith == id, "their gear not scored with PvP weights")
+assert(them.data.p.level == 45, "their level not used")
+assert(ns.LinkGear == realLinkGear, "LinkGear not put back")
+assert(them.tagText == "PvP" and them.charName.text == "Enemy", "header should name them and say PvP")
+-- the normal Inspect panel's scoring is untouched: no weights without our pass
+scoredWith = "untouched"; ns.LinkGear({ classFile = "WARLOCK", spec = "affliction" }, {})
+assert(scoredWith == nil, "the normal inspect score got PvP weights")
+-- not again for the same result; again for a new one; never in a fight
+local calls = linkGearCalls
+them.scripts.OnUpdate(them, 1)
+assert(linkGearCalls == calls, "scored again for the same result")
+cur.result = { ranked = {} }
+InCombatLockdown = function() return true end
+them.scripts.OnUpdate(them, 1)
+assert(linkGearCalls == calls, "scored in a fight")
+InCombatLockdown = function() return false end
+them.scripts.OnUpdate(them, 1)
+assert(linkGearCalls == calls + 1, "not scored for a new result")
+ibase:Hide()
+assert(not them.shown, "should hide with the Inspect panel")
 print("ok")

@@ -8,6 +8,9 @@ local _, ns = ...
 -- on the frame's other side without room), and follows My gear's spec box:
 -- pick Affliction there and this panel is Affliction PvP. Its emblem button
 -- and its rows open the main window ranked for PvP.
+-- The same beside the Inspect panel (InspectPanel.lua): the inspected player's
+-- gear for the spec that panel shows, scored with that spec's PvP weights at
+-- their level (after it scores them, never in a fight).
 -- Its close button puts it away until the Character frame opens again;
 -- /run ForeverLevelingBiSDB.pvpPanel = false turns it off for good (nil: on).
 
@@ -38,10 +41,9 @@ local function Redraw()
     if panel.tag then panel.tag.Set("PvP") end
 end
 
--- Beside My gear, on the side away from the Character frame; without room
--- there, beside the frame's other edge.
-local function Dock()
-    local frame = CharacterFrame
+-- Beside its base panel (My gear, or the Inspect panel), on the side away from
+-- the game's frame; without room there, beside the frame's other edge.
+local function DockBeside(panel, base, frame)
     if not (panel and base and frame and base:GetLeft() and frame:GetLeft()) then return end
     local scale = panel:GetEffectiveScale()
     local function X(f, edge) return (edge == "left" and f:GetLeft() or f:GetRight()) * f:GetEffectiveScale() / scale end
@@ -62,6 +64,8 @@ local function Dock()
         end
     end
 end
+
+local function Dock() DockBeside(panel, base, CharacterFrame) end
 
 local function OpenTip(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -164,3 +168,107 @@ for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN" }) do
 end
 HookFrames()
 
+---------------------------------------------------------------- the inspected player's
+
+local them, themBase -- (our panel, the Inspect panel)
+local scoredFrom, scoredChoice -- (the Inspect panel's result we scored after, and for which spec)
+
+local function InFight()
+    return (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+end
+
+-- Their gear as the Inspect panel scores it (ns.Inspect.Score, its preset), with
+-- their spec's PvP weights: the profile it makes gets them before their gear is read.
+local function ScoreThem(cur)
+    local c = cur and cur.choice
+    if not (c and ns.Inspect and ns.Inspect.Score) then return nil end
+    local LinkGear, id = ns.LinkGear, nil
+    ns.LinkGear = function(p, ...)
+        id = ns.PvPId(p.classFile, p.spec, c.setup)
+        if id then p.weights, p.pvp = id, true end
+        return LinkGear(p, ...)
+    end
+    local ok, r = pcall(ns.Inspect.Score, cur, c, ns.db.inspectPreset)
+    ns.LinkGear = LinkGear
+    return ok and id and r or nil
+end
+
+local function ThemHeader(cur)
+    -- (the header is My gear's: their name in place of yours, "PvP" after it, and none
+    -- of your own buttons or boxes)
+    for _, k in ipairs({ "spec", "weights", "equip", "wear", "setNote", "open" }) do
+        if them[k] and them[k].Hide then them[k]:Hide() end
+    end
+    if them.ilvl then them.ilvl:SetText("") end
+    if them.charName then
+        local name = cur.unit and (GetUnitName and GetUnitName(cur.unit, true) or UnitName(cur.unit))
+        them.charName:SetWidth(0)
+        them.charName:SetText(name or "")
+    end
+    if them.tag then them.tag.Set("PvP") end
+end
+
+local function DrawThem()
+    if not (them and them:IsVisible()) then return end
+    local cur = ns.InspectPanel.Current and ns.InspectPanel.Current()
+    local r = cur and cur.result
+    if not (r and r.ranked) or cur.waiting then return end
+    if r == scoredFrom and cur.choice == scoredChoice and them.data then return end
+    if InFight() then return end -- (as the Inspect panel: scored once the fight ends)
+    scoredFrom, scoredChoice = r, cur.choice
+    local pr = ScoreThem(cur)
+    if not pr then
+        them.data = nil
+        return them:Hide()
+    end
+    them.data = { p = pr.p, gear = pr.gear, worn = pr.gear, ranked = pr.ranked }
+    UI.UpdateGearPanel(them)
+    ThemHeader(cur)
+end
+
+local function CreateThem()
+    them = UI.NewGearPanel(themBase:GetParent(), themBase.fit or themBase:GetHeight())
+    them.pvp, them.inspect = true, true
+    them.OnClose = function() them:Hide() end
+    -- (their rows: item links on a modified click; a plain click opens nothing of yours)
+    for _, row in ipairs(them.rows) do
+        local click = row:GetScript("OnClick")
+        row:SetScript("OnClick", function(self, ...)
+            if click and self.entry and IsModifiedClick and IsModifiedClick() then click(self, ...) end
+        end)
+    end
+    them:SetScript("OnShow", function()
+        DockBeside(them, themBase, InspectFrame or themBase:GetParent())
+        them.data = nil
+        DrawThem()
+    end)
+    local wait = 0
+    them:SetScript("OnUpdate", function(_, elapsed)
+        wait = wait + elapsed
+        if wait < 0.3 then return end
+        wait = 0
+        DockBeside(them, themBase, InspectFrame or themBase:GetParent())
+        DrawThem()
+    end)
+    themBase:HookScript("OnShow", function() if On() then them:Show() end end)
+    themBase:HookScript("OnHide", function() them:Hide() end)
+end
+
+local function AttachThem()
+    themBase = themBase or (ns.InspectPanel and ns.InspectPanel.Panel and ns.InspectPanel.Panel())
+    if not themBase then return end
+    if not them then CreateThem() end
+    if On() and themBase:IsShown() then them:Show() else them:Hide() end
+end
+
+local inspectEvents = CreateFrame("Frame")
+inspectEvents:SetScript("OnEvent", function()
+    -- (the Inspect panel is made as the first inspect is ready: a moment later)
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.5, AttachThem)
+        C_Timer.After(2, AttachThem)
+    else
+        AttachThem()
+    end
+end)
+pcall(inspectEvents.RegisterEvent, inspectEvents, "INSPECT_READY")

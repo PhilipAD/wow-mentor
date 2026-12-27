@@ -100,15 +100,43 @@ function ns.PvPId(classFile, spec, setup)
     return prof and prof.id
 end
 
+-- The release's own level 60 PvP builds (Data/Builds.lua: afflictionpvp...): the spec
+-- they are built on. Our PvP panel is per spec, so they stay out of the spec boxes.
+local function ReleasePvP(classFile, spec)
+    if not (spec and ns.IsPvPBuild and ns.IsPvPBuild(classFile, spec)) then return nil end
+    local b = ns.BuildOf(classFile, spec)
+    return b and b.parent or nil
+end
+PvP.ReleasePvP = ReleasePvP
+
 -- A copy of profile `p` scored with its spec's PvP weights (p.pvp = true); nil without them.
 function ns.PvPProfile(p)
     if not p then return nil end
-    local id = ns.PvPId(p.classFile, p.spec, ns.GetWeaponSetupPref(p))
-    if not id then return nil end
     local out = {}
     for k, v in pairs(p) do out[k] = v end
+    out.spec = ReleasePvP(p.classFile, p.spec) or p.spec
+    local id = ns.PvPId(out.classFile, out.spec, ns.GetWeaponSetupPref(out))
+    if not id then return nil end
     out.weights, out.pvp = id, true
     return out
+end
+
+-- PvP has its own panels: the release's PvP builds are not offered in the spec boxes
+-- (My gear's, the window's, the Inspect panel's, Settings').
+local SpecShown = ns.SpecShown
+function ns.SpecShown(classFile, spec, level)
+    if ReleasePvP(classFile, spec) then return false end
+    return SpecShown(classFile, spec, level)
+end
+
+-- An inspected player's PvP talents match their spec (the Inspect panel scores
+-- the spec, its PvP panel the same spec's PvP).
+if ns.Inspect and ns.Inspect.Match then
+    local Match = ns.Inspect.Match
+    function ns.Inspect.Match(classFile, ...)
+        local spec, split = Match(classFile, ...)
+        return ReleasePvP(classFile, spec) or spec, split
+    end
 end
 
 -- Whether the PvP panel is on (ForeverLevelingBiSDB.pvpPanel = false: off). Its own setting:
@@ -187,4 +215,15 @@ events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function()
     if ns.db then ns.db.winPvP = nil end -- (each session's window opens normally)
     PvP.Ensure()
+    -- (once) a main spec that is one of the release's PvP builds (picked from the spec box
+    -- before they left it) goes back to its spec: PvP is the PvP panel's
+    local function Fix()
+        local you = ns.GetPlayer and ns.GetPlayer()
+        local parent = you and ReleasePvP(you.classFile, you.spec)
+        if parent and ns.Tooltip and ns.Tooltip.SetMainSpec then
+            ns.Tooltip.SetMainSpec(parent)
+            if ns.CharacterPanel and ns.CharacterPanel.Refresh then ns.CharacterPanel.Refresh() end
+        end
+    end
+    if C_Timer and C_Timer.After then C_Timer.After(1, function() pcall(Fix) end) else pcall(Fix) end
 end)
