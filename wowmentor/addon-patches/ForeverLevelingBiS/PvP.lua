@@ -186,6 +186,15 @@ end
 local ALL = {}
 for i, p in ipairs(ns.PRESETS or {}) do ALL[i] = p end
 local function IsPvPPreset(p) return p.sources and p.sources.pvp == true or false end
+-- (user 12-27: "why is it not just PvP"): in the PvP window they read as what they rank for.
+-- Its lists are ranked with the PvP weights; the sources are every non-raid one plus the
+-- battleground and honor vendors, because PvP gear is a mix: the honor set is 8 armor slots
+-- from level 55, and neck, cloak, rings and weapons come from dungeons, quests, crafting
+-- and battleground reputation (Wowhead Forever PvP overview, Skill Capped Forever PvP gear).
+local PVP_TEXT = { preraidpvp = "PvP", t1pvp = "PvP + Raid Tier 1" }
+for _, p in ipairs(ALL) do
+    if PVP_TEXT[p.key] then p.text = (ns.L and ns.L[PVP_TEXT[p.key]]) or PVP_TEXT[p.key] end
+end
 function ns.Preset(key)
     for _, p in ipairs(ALL) do
         if p.key == key then return p end

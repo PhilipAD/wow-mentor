@@ -55,7 +55,7 @@ ns.SpecShown = function(c, s, level) local b = ns.BuildOf(c, s); return not b or
 ns.Inspect = { Match = function() return "afflictionpvp", { 40, 11, 0 } end }
 saved.chars, saved.weightProfiles, saved.pvp = {}, { sets = {} }, true -- (the user had picked Pre-raid + PvP)
 ns.INSPECTED = "inspect"
-ns.PRESETS = { { key = "preraid" }, { key = "preraidpvp", sources = { pvp = true } },
+ns.PRESETS = { { key = "preraid" }, { key = "preraidpvp", text = "Pre-raid + PvP", sources = { pvp = true } },
                { key = "t1", raids = {}, sources = { raid = true } }, { key = "t1pvp", raids = {}, sources = { raid = true, pvp = true } } }
 ns.SourceOn = function(t) return ns.db[t] == true end
 local pvpSeen
@@ -116,6 +116,7 @@ assert(win.shown and saved.winPvP == true, "window not opened for PvP")
 assert(ns.GetProfile().weights == id and ns.GetProfile().pvp, "window not ranked with PvP weights")
 assert(title.text:find("PvP"), "title has no PvP mark")
 assert(keys() == "preraidpvp,t1pvp", "PvP window should offer only the PvP presets: " .. keys())
+assert(ns.PRESETS[1].text == "PvP" and ns.PRESETS[2].text == "PvP + Raid Tier 1", "PvP presets named PvP: " .. tostring(ns.PRESETS[1].text))
 assert(saved.pvp == true, "PvP window: PvP source on")
 assert(player.weights == nil, "the real profile must not change")
 win:Hide()
