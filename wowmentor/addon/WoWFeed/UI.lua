@@ -1837,7 +1837,30 @@ local function playSound(name)
 	if id and PlaySound then pcall(PlaySound, id, "Master") end
 end
 
-local TOAST_POOL = 6     -- frames are never freed in WoW: at most this many exist, the oldest one is reused when all are busy
+-- pool: frames are never freed in WoW: at most this many exist, the oldest one is reused when all are busy
+-- (one local for the toasts' settings and helpers: the main chunk is at Lua's 200-locals cap)
+local TS = { pool = 6, top = -110, gap = 6, seq = 0 }
+-- Toasts in a column, oldest on top, each new one under the last (user 12-27: "should appear one below one that just
+-- appeared and should shuffle up as the top most disappears"); each slides to its place (TS.step).
+function TS.restack()
+	local list = {}
+	for _, f in ipairs(toastFrames) do if f.busy then list[#list + 1] = f end end
+	table.sort(list, function(a, b) return (a.seq or 0) < (b.seq or 0) end)
+	local y = TS.top
+	for _, f in ipairs(list) do
+		f.ty = y
+		if not f.cy then f.cy = y end
+		y = y - (f:GetHeight() or 40) - TS.gap
+	end
+end
+function TS.step(f, dt)
+	if not (f.ty and f.cy) then return end
+	if f.placed == f.ty and f.cy == f.ty then return end
+	local c = f.cy + (f.ty - f.cy) * min(1, (dt or 0.04) * 12)
+	if abs(c - f.ty) < 0.5 then c = f.ty end
+	f.cy, f.placed = c, f.ty
+	f:ClearAllPoints(); f:SetPoint("TOP", UIParent, "TOP", 0, c)
+end
 local function showToast(t)
 	if type(t) ~= "table" or type(t.text) ~= "string" then return false end
 	local theme = S.theme
@@ -1847,7 +1870,7 @@ local function showToast(t)
 	local key = LEVEL_COLOR[t.level or "info"] or "accent"
 	local f
 	for _, cand in ipairs(toastFrames) do if not cand.busy then f = cand; break end end
-	if not f and #toastFrames >= TOAST_POOL then
+	if not f and #toastFrames >= TS.pool then
 		f = toastFrames[1]                                  -- reuse the longest-shown toast
 		table.remove(toastFrames, 1); toastFrames[#toastFrames + 1] = f
 	end
@@ -1873,21 +1896,30 @@ local function showToast(t)
 	f.text:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -y); f.text:SetText(expand(t.text))
 	y = y + (f.text:GetStringHeight() or 14) + 8
 	f:SetSize(w, y)
-	local idx = 0
-	for i, cand in ipairs(toastFrames) do if cand == f then idx = i end end
-	f:ClearAllPoints(); f:SetPoint("TOP", UIParent, "TOP", 0, -110 - (idx - 1) * 6)
+	TS.seq = TS.seq + 1
+	f.seq, f.cy, f.placed = TS.seq, nil, nil
+	TS.restack()
+	f.cy = f.ty                                        -- (a new toast starts in its place; the others slide)
+	f:ClearAllPoints(); f:SetPoint("TOP", UIParent, "TOP", 0, f.cy); f.placed = f.ty
 	f:SetAlpha(0); f:Show()
 	local start, ttl = now(), t.ttl or 8
 	local tacc = 0
 	f:SetScript("OnUpdate", function(self, dt)
 		tacc = tacc + (dt or 0.05)
 		if tacc < 0.04 then return end          -- ~25 fps is plenty for a fade
+		TS.step(self, tacc)
 		tacc = 0
 		local e = now() - start
 		local a = 1
 		if e < 0.25 then a = e / 0.25 elseif e > ttl then a = max(0, 1 - (e - ttl) / 0.6) end
 		self:SetAlpha(a)
-		if e > ttl + 0.6 then self:Hide(); self:SetScript("OnUpdate", nil); self.busy = false end
+		if e > ttl + 0.6 then
+			self:Hide(); self:SetScript("OnUpdate", nil); self.busy = false
+			TS.restack()                       -- the ones under it move up
+			for _, o in ipairs(toastFrames) do
+				if o.busy and o.ty ~= o.cy and not o:GetScript("OnUpdate") then TS.step(o, 1) end
+			end
+		end
 	end)
 	playSound(t.sound)
 	return true
