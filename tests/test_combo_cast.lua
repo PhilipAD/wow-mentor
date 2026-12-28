@@ -62,4 +62,24 @@ S.castSeq[10] = "item:5512"; S.castTex[10] = icon(430)
 WoWFeedUI.castSync()
 assert(b[9].shown and b[9].attr.type == "spell" and b[9].attr.spell == "Life Tap", "Life Tap clickable")
 assert(b[10].shown and b[10].attr.type == "item" and b[10].attr.item == "item:5512", "Healthstone used as an item")
+-- the window slides in a fight: it is moved back under the buttons, not the buttons
+local pinned
+WoWFeedUI.pinCombo = function(dx, dy) pinned = { dx, dy } end
+WoWFeedUI.unpinCombo = function() pinned = "off" end
+lock = false; S.castSeq = { "Corruption" }; S.castTex = { icon(100) }
+WoWFeedUI.castSync()
+b[1].GetCenter = function() return b[1].pt[4], b[1].pt[5] end
+ev.scripts.OnEvent(ev, "PLAYER_REGEN_DISABLED"); lock = true
+S.castTex[1] = icon(100); S.castTex[1].GetCenter = function() return 100, 260 end     -- slid 40 down
+ev.scripts.OnUpdate(ev, 0.3)
+assert(type(pinned) == "table" and pinned[1] == 0 and pinned[2] == 40, "window moved back by 40")
+assert(touchedInCombat == 0, "buttons untouched")
+lock = false; ev.scripts.OnEvent(ev, "PLAYER_REGEN_ENABLED")
+assert(pinned == "off", "released after the fight")
+-- a pull with no row on screen: the last drawn row is used
+S.castTex[1].shown = false
+ev.scripts.OnEvent(ev, "PLAYER_REGEN_DISABLED")
+assert(S.castPullFallback == true and b[1].shown and b[1].attr.spell == "Corruption" and S.castLock[1] == "Corruption", "fallback row at the pull")
+lock = false; ev.scripts.OnEvent(ev, "PLAYER_REGEN_ENABLED"); WoWFeedUI.castSync()
+assert(not b[1].shown, "fallback gone after the fight")
 io.stdout:write("combo cast ok\n")

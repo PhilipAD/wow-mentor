@@ -64,27 +64,43 @@ local function build()
 	return strip
 end
 
--- out of combat only: aim each button at the spell its icon shows and put it on the icon
-local function sync()
+-- out of combat only: aim each button at the spell its icon shows and put it on the icon.
+-- atPull: the moment before the lockdown. If the spell row is not on screen then (no target yet, window hidden), the row's
+-- buttons go where the row was last drawn, aimed at the spells it last had, so the fight still has a clickable row (the window
+-- then draws those spells there, or the buttons show their own icons).
+local function rowShown()
+	for i = 1, 6 do local t = S.castTex and S.castTex[i]; if S.castSeq and S.castSeq[i] and t and t.IsVisible and t:IsVisible() then return true end end
+	return false
+end
+local function sync(atPull)
 	if locked() or not build() then return end
 	local off = db().noCastClicks
+	local fallback = atPull and not off and not rowShown() and S.castLast and S.castPos
+	S.castPullFallback = fallback and true or false
 	for i = 1, SLOTS do
 		local b = btn[i]
 		local name = (not off) and S.castSeq and S.castSeq[i] or nil
 		local tex = S.castTex and S.castTex[i]
 		local cx, cy
 		if name and tex and tex.IsVisible and tex:IsVisible() then cx, cy = tex:GetCenter() end
+		local pos
 		if cx and cy then
+			local k = (tex:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+			local w, h = tex:GetSize()
+			pos = { cx * k, cy * k, (w or 30) * k, (h or 30) * k }
+			if i <= 6 then S.castPos = S.castPos or {}; S.castLast = S.castLast or {}; S.castPos[i] = pos; S.castLast[i] = name end
+		elseif fallback and i <= 6 and S.castLast[i] and S.castPos[i] then
+			name, pos = S.castLast[i], S.castPos[i]
+		end
+		if pos then
 			if b.spell ~= name then
 				local iid = itemOf(name)
 				if iid then b:SetAttribute("type", "item"); b:SetAttribute("item", name); b:SetAttribute("spell", nil)
 				else b:SetAttribute("type", "spell"); b:SetAttribute("spell", name); b:SetAttribute("item", nil) end
 				b.spell = name; b.icon:SetTexture(spellTex(name) or "Interface\\Icons\\INV_Misc_QuestionMark")
 			end
-			local k = (tex:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
-			local w, h = tex:GetSize()
-			b:ClearAllPoints(); b:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx * k, cy * k); b:SetSize((w or 30) * k, (h or 30) * k)
-			b.icon:SetAlpha(0)
+			b:ClearAllPoints(); b:SetPoint("CENTER", UIParent, "BOTTOMLEFT", pos[1], pos[2]); b:SetSize(pos[3], pos[4])
+			b.icon:SetAlpha((cx and cy) and 0 or 0.9)
 			b:Show()
 		else
 			b:Hide(); b.spell = nil; b:SetAttribute("spell", nil); b:SetAttribute("item", nil)
@@ -96,6 +112,20 @@ UI.castSync = sync
 -- in a fight: nothing moves; a button shows its own icon only where the window no longer draws the same spell under it
 local function combatLook()
 	if not btn then return end
+	-- the window slid (another panel above it grew or went): move it back under the buttons, which cannot move
+	for i = 1, 6 do
+		local b, tex = btn[i], S.castTex and S.castTex[i]
+		if b:IsShown() and b.spell and S.castSeq and S.castSeq[i] == b.spell and tex and tex:IsVisible() then
+			local bx, by = b:GetCenter()
+			local tx, ty = tex:GetCenter()
+			if bx and tx then
+				local k = (tex:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+				local dx, dy = bx - tx * k, by - ty * k
+				if (dx * dx + dy * dy) > 1 and UI.pinCombo then pcall(UI.pinCombo, dx, dy) end
+			end
+			break
+		end
+	end
 	for i = 1, SLOTS do
 		local b = btn[i]
 		if b:IsShown() then
@@ -111,12 +141,13 @@ ev:RegisterEvent("PLAYER_REGEN_DISABLED")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:SetScript("OnEvent", function(_, e)
 	if e == "PLAYER_REGEN_DISABLED" then
-		pcall(sync)                     -- the event comes just before the lockdown: last chance to aim
+		pcall(sync, true)               -- the event comes just before the lockdown: last chance to aim
 		local lock = {}
 		if btn then for i = 1, 6 do if btn[i]:IsShown() and btn[i].spell then lock[i] = btn[i].spell else break end end end
 		S.castLock = lock
 	else
 		S.castLock = nil
+		if UI.unpinCombo then pcall(UI.unpinCombo) end
 	end
 end)
 local acc = 0
@@ -133,5 +164,9 @@ SlashCmdList.WFCAST = function(msg)
 	if locked() then print("|cff00ff00WoWFeed|r: change this after the fight."); return end
 	if msg == "off" then db().noCastClicks = true elseif msg == "on" then db().noCastClicks = nil end
 	pcall(sync)
+	if msg == "why" then
+		print(("|cff00ff00WoWFeed|r last pull: row %s; window moved back under the buttons %d times"):format(S.castPullFallback and "placed from the last drawn row (it was not on screen)" or "aimed where it was drawn", S.castPinMoves or 0))
+		return
+	end
 	print("|cff00ff00WoWFeed|r click-to-cast on the combo row: " .. (db().noCastClicks and "off (/wfcast on)" or "on (/wfcast off). Click = target, Shift-click = focus."))
 end

@@ -1458,6 +1458,7 @@ local function newPanel(id)
 end
 
 local function placePanel(P)
+	if P.pinned then return end                                -- held in place for a fight (ComboCast.lua: its buttons cannot move)
 	local d = P.data
 	local f = P.frame
 	f:SetScale(max(0.3, (d.scale or 1) * DB.scale))
@@ -1480,7 +1481,7 @@ local function autoStack()
 	local y = -250
 	for _, id in ipairs(S.order) do
 		local P = S.panels[id]
-		if P and P.auto and P.shown and not (DB.user[id] and DB.user[id].pos) then
+		if P and P.auto and P.shown and not P.pinned and not (DB.user[id] and DB.user[id].pos) then
 			P.frame:ClearAllPoints()
 			P.frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, y)
 			y = y - (P.height or 100) * (P.frame:GetScale() or 1) - 10
@@ -1498,6 +1499,23 @@ local function findStack(pid)
 	end
 end
 function UI.stackHost(pid) local h = findStack(pid); return h or pid end
+-- In a fight the click-to-cast buttons cannot move, so the combo window moves instead: by (dx, dy) screen units, held there
+-- (no auto-stacking or re-placing) until the fight ends. (28 Dec 2026: other panels changing height slid the window away.)
+function UI.pinCombo(dx, dy)
+	local P = S.panels["sys-combo"]
+	if not P or not P.frame then return end
+	local f = P.frame
+	local l, t = f:GetLeft(), f:GetTop()
+	if not l or not t then return end
+	local k = (f:GetEffectiveScale() or 1) / ((UIParent and UIParent:GetEffectiveScale()) or 1)
+	f:ClearAllPoints(); f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l + dx / k, t + dy / k)
+	P.pinned = true
+	S.castPinMoves = (S.castPinMoves or 0) + 1
+end
+function UI.unpinCombo()
+	local P = S.panels["sys-combo"]
+	if P and P.pinned then P.pinned = nil; if P.data then placePanel(P); P.dirty = true end end
+end
 local function replaceStacked(st)
 	for _, id in ipairs(st.ids) do local Q = S.panels[id]; if Q and Q.data then placePanel(Q); Q.dirty = true; Q.lastActivity = now() end end
 end
@@ -5278,7 +5296,7 @@ function UI.boardTick()
 		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
 	do
 		local D = S.hitDiag
-		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
+		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | cast row at pull: " .. (S.castPullFallback == nil and "-" or S.castPullFallback and "from last drawn" or "drawn") .. ", window moved back " .. (S.castPinMoves or 0)) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
 			D.api == nil and "untested" or (D.api and "yes" or "NO"), D.bound, D.intactRows, D.rowsNow, D.lost, D.resets, D.rebound, D.resetRefused, D.refused, D.hooks, D.hoverYes, D.hoverNo, D.err and (", " .. D.err) or "")
 	end
 	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
