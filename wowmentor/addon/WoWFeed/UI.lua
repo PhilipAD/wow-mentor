@@ -4466,9 +4466,9 @@ local function buildCombo()
 			local fin = combo.grouped and { "Shadow Bolt", "Searing Pain" } or {}
 			if combo.wantShard and knows("Drain Soul") then fin = { "Drain Soul" } end
 			for _, name in ipairs(onlyKnown(fin)) do
-				if #strip < 2 then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS[name], iconSize = 22, glow = "#f5c518", tip = name .. ": he is nearly dead, finish with this, no new DoTs", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 } } end
+				if #strip < 2 then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS[name], iconSize = 22, glow = "#f5c518", tip = name .. ": he is nearly dead, finish with this, no new DoTs", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 }, castAs = name } end
 			end
-			if knows("Shoot") then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Shoot"], iconSize = 22, tip = "Wand: free damage to finish", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 } } end
+			if knows("Shoot") then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Shoot"], iconSize = 22, tip = "Wand: free damage to finish", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 }, castAs = "Shoot" } end
 			while #strip < 4 do strip[#strip + 1] = { type = "spacer", height = 1 } end
 			-- Life Tap, only when it is the right moment: mana at or under 30% (the game shows the icon), health over 55% (a red cover
 			-- hides it below that: mana is low but he cannot afford it), in a fight that will last, with at most one enemy on him.
@@ -4478,11 +4478,11 @@ local function buildCombo()
 			if knows("Life Tap") and lastsLong and onMe <= 1 then
 				strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Life Tap"], iconSize = 28, glow = "#4aa3ff",
 					tip = "Life Tap now: your mana is low and your health can afford it. Fights that end with mana left do not need it; a short fight is not worth the global cooldown.",
-					hp = { unit = "player", power = true, mode = "below", thr = 0.30, fallback = 0 }, mask = { unit = "player", thr = 0.55, peak = 0.8, color = "#3a0a0a" } }
+					hp = { unit = "player", power = true, mode = "below", thr = 0.30, fallback = 0 }, mask = { unit = "player", thr = 0.55, peak = 0.8, color = "#3a0a0a" }, castAs = "Life Tap" }
 			else strip[#strip + 1] = { type = "spacer", height = 1 } end
 			-- his own health: the lifesavers light up when he is low
 			for _, sv in ipairs({ { "Healthstone", 0.5 }, { "Drain Life", 0.6 } }) do
-				local ok
+				local ok, stoneId
 				if sv[1] == "Healthstone" then                      -- only a stone he carries and can use now (it has its own cooldown)
 					ok = false
 					pcall(function()
@@ -4492,14 +4492,15 @@ local function buildCombo()
 							if (plainNum(cnt(id)) or 0) > 0 then
 								local s, d = cdf(id)
 								s, d = plainNum(s), plainNum(d)
-								ok = not (s and d and d > 1.6 and s + d - now() > 0.5)
+								ok = not (s and d and d > 1.6 and s + d - now() > 0.5); stoneId = id
 								return
 							end
 						end
 					end)
 				else ok = knows(sv[1]) end
-				strip[#strip + 1] = ok and { type = "icon", spell = SPELL_IDS[sv[1]], iconSize = 22, glow = "#ff5a36", tip = sv[1] .. ": your health is low", hp = { unit = "player", mode = "below", thr = sv[2], fallback = 0 } } or { type = "spacer", height = 1 }
+				strip[#strip + 1] = ok and { type = "icon", spell = SPELL_IDS[sv[1]], iconSize = 22, glow = "#ff5a36", tip = sv[1] .. ": your health is low", hp = { unit = "player", mode = "below", thr = sv[2], fallback = 0 }, castAs = stoneId and ("item:" .. stoneId) or sv[1] } or { type = "spacer", height = 1 }
 			end
+			for k, c in ipairs(strip) do if c.castAs and k <= 7 then c.castSlot = 6 + k; S.castSeq[6 + k] = c.castAs end end   -- click-to-cast, ComboCast.lua
 			add({ type = "row", gap = 4, children = strip })
 			-- the next enemy's first DoT, lit as soon as this one is nearly dead: the gap between mobs was the biggest idle loss.
 			-- The row always takes the same height so the rows below do not move in a fight.
@@ -4514,11 +4515,15 @@ local function buildCombo()
 		if not DB.hideRange then add({ type = "rangebar" }); S.rangeWanted = true end      -- live distance ruler for this matchup (fixed height, Range.lua)
 		add({ type = "board", rows = S.boardMax or 0 })
 		if combo.now then
-			add({ type = "icon", spell = (combo.now.spell and SPELL_IDS[combo.now.spell]) or combo.now.spellId, item = combo.now.item, texture = combo.now.texture, iconSize = 26, text = "[c=#ff5a36]" .. combo.now.text .. "[/c]" })
+			local nowAs = (combo.now.spell and knows(combo.now.spell) and combo.now.spell) or (tonumber(combo.now.item) and ("item:" .. combo.now.item)) or nil
+			if nowAs then S.castSeq[14] = nowAs end
+			add({ type = "icon", spell = (combo.now.spell and SPELL_IDS[combo.now.spell]) or combo.now.spellId, item = combo.now.item, texture = combo.now.texture, iconSize = 26, text = "[c=#ff5a36]" .. combo.now.text .. "[/c]", castSlot = nowAs and 14 or nil })
 			if type(combo.now.also) == "table" then             -- the matchup coach's second and third hints (a potion, a buff to Devour)
 				for i, x in ipairs(combo.now.also) do
 					if i <= 2 and type(x) == "table" and x.text then
-						add({ type = "icon", spell = (x.spell and SPELL_IDS[x.spell]) or x.spellId, item = x.item, texture = x.texture, iconSize = 22, text = "[c=#f5c518]" .. x.text .. "[/c]" })
+						local xAs = (x.spell and knows(x.spell) and x.spell) or (tonumber(x.item) and ("item:" .. x.item)) or nil
+						if xAs then S.castSeq[14 + i] = xAs end
+						add({ type = "icon", spell = (x.spell and SPELL_IDS[x.spell]) or x.spellId, item = x.item, texture = x.texture, iconSize = 22, text = "[c=#f5c518]" .. x.text .. "[/c]", castSlot = xAs and (14 + i) or nil })
 					end
 				end
 			end

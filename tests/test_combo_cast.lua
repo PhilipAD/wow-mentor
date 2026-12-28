@@ -30,7 +30,7 @@ WoWFeedDB = {}
 dofile("wowmentor/addon/WoWFeed/ComboCast.lua")
 WoWFeedUI.castSync()
 local b = attrs
-assert(#b == 6, "6 secure slots made")
+assert(#b == 16, "16 secure slots made")
 assert(b[1].attr.type == "spell" and b[1].attr.spell == "Corruption" and b[1].attr.unit == "target" and b[1].attr["shift-unit*"] == "focus", "slot 1 casts Corruption on target, focus with shift")
 assert(b[2].attr.spell == "Bane of Agony" and b[3].attr.spell == "Drain Life", "slots follow the row")
 assert(b[1].shown and b[3].shown and not b[4].shown, "only slots with an icon are shown")
@@ -54,4 +54,12 @@ assert(S.castLock == nil, "unlocked after the fight")
 -- /wfcast off hides them
 SlashCmdList.WFCAST("off")
 assert(not b[1].shown and WoWFeedDB.noCastClicks, "switched off")
+-- Life Tap and a Healthstone in the strip below the row
+SlashCmdList.WFCAST("on")
+lock = false
+S.castSeq[9] = "Life Tap"; S.castTex[9] = icon(400)
+S.castSeq[10] = "item:5512"; S.castTex[10] = icon(430)
+WoWFeedUI.castSync()
+assert(b[9].shown and b[9].attr.type == "spell" and b[9].attr.spell == "Life Tap", "Life Tap clickable")
+assert(b[10].shown and b[10].attr.type == "item" and b[10].attr.item == "item:5512", "Healthstone used as an item")
 io.stdout:write("combo cast ok\n")

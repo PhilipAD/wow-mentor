@@ -10,12 +10,15 @@
 local UI = WoWFeedUI
 if not UI or not UI.state then return end
 local S = UI.state
-local SLOTS = 6
+local SLOTS = 16       -- 1-6 the spell row; 7-13 finishers, wand, Life Tap, Healthstone, Drain Life; 14-16 the coach's hints
 local strip, btn
 
 local function locked() local ok, v = pcall(InCombatLockdown); return ok and v == true end
 local function db() WoWFeedDB = WoWFeedDB or {}; return WoWFeedDB end
+local function itemOf(name) return type(name) == "string" and name:match("^item:(%d+)$") end
 local function spellTex(name)
+	local iid = itemOf(name)
+	if iid then local ok, t = pcall(function() return (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(tonumber(iid))) or (GetItemIcon and GetItemIcon(tonumber(iid))) end); return ok and t or nil end
 	local ok, t = pcall(function() return (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(name)) or (GetSpellTexture and GetSpellTexture(name)) end)
 	return ok and t or nil
 end
@@ -42,8 +45,10 @@ local function build()
 			b:HookScript("OnEnter", function(self)
 				pcall(function()
 					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-					local id = self.spell and spellID(self.spell)
-					if id and GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(id) else GameTooltip:AddLine(self.spell or "?", 1, 1, 1) end
+					local iid = itemOf(self.spell)
+					local id = self.spell and not iid and spellID(self.spell)
+					if iid and GameTooltip.SetItemByID then GameTooltip:SetItemByID(tonumber(iid))
+					elseif id and GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(id) else GameTooltip:AddLine(self.spell or "?", 1, 1, 1) end
 					GameTooltip:AddLine("Click: cast on your target.  Shift-click: on your focus.", 0.6, 0.9, 0.6, true)
 					if locked() then GameTooltip:AddLine("This row stays as it was at the pull until the fight ends.", 0.7, 0.7, 0.7, true) end
 					GameTooltip:Show()
@@ -70,14 +75,19 @@ local function sync()
 		local cx, cy
 		if name and tex and tex.IsVisible and tex:IsVisible() then cx, cy = tex:GetCenter() end
 		if cx and cy then
-			if b.spell ~= name then b:SetAttribute("spell", name); b.spell = name; b.icon:SetTexture(spellTex(name) or "Interface\\Icons\\INV_Misc_QuestionMark") end
+			if b.spell ~= name then
+				local iid = itemOf(name)
+				if iid then b:SetAttribute("type", "item"); b:SetAttribute("item", name); b:SetAttribute("spell", nil)
+				else b:SetAttribute("type", "spell"); b:SetAttribute("spell", name); b:SetAttribute("item", nil) end
+				b.spell = name; b.icon:SetTexture(spellTex(name) or "Interface\\Icons\\INV_Misc_QuestionMark")
+			end
 			local k = (tex:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
 			local w, h = tex:GetSize()
 			b:ClearAllPoints(); b:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx * k, cy * k); b:SetSize((w or 30) * k, (h or 30) * k)
 			b.icon:SetAlpha(0)
 			b:Show()
 		else
-			b:Hide(); b.spell = nil; b:SetAttribute("spell", nil)
+			b:Hide(); b.spell = nil; b:SetAttribute("spell", nil); b:SetAttribute("item", nil)
 		end
 	end
 end
@@ -91,7 +101,7 @@ local function combatLook()
 		if b:IsShown() then
 			local tex = S.castTex and S.castTex[i]
 			local same = S.castSeq and S.castSeq[i] == b.spell and tex and tex:IsVisible()
-			b.icon:SetAlpha(same and 0 or 0.9)
+			b.icon:SetAlpha(same and 0 or (i <= 6 and 0.9 or 0.45))
 		end
 	end
 end
@@ -103,7 +113,7 @@ ev:SetScript("OnEvent", function(_, e)
 	if e == "PLAYER_REGEN_DISABLED" then
 		pcall(sync)                     -- the event comes just before the lockdown: last chance to aim
 		local lock = {}
-		if btn then for i = 1, SLOTS do if btn[i]:IsShown() and btn[i].spell then lock[i] = btn[i].spell else break end end end
+		if btn then for i = 1, 6 do if btn[i]:IsShown() and btn[i].spell then lock[i] = btn[i].spell else break end end end
 		S.castLock = lock
 	else
 		S.castLock = nil
