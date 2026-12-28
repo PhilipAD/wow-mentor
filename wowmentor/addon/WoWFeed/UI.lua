@@ -261,7 +261,7 @@ local function nextSecure(P)
 	if not b then
 		local ok, bb = pcall(CreateFrame, "Button", nil, P.body, "SecureActionButtonTemplate")
 		if not ok or not bb then return nil end
-		bb:RegisterForClicks("AnyUp", "AnyDown"); bb:SetAttribute("type", "macro"); bb.isSecure = true
+		bb:RegisterForClicks("AnyUp", "AnyDown"); bb:SetAttribute("useOnKeyDown", false); bb:SetAttribute("type", "macro"); bb.isSecure = true
 		if bb.SetMouseClickEnabled then bb:SetMouseClickEnabled(true) end
 		b = bb; P.secure[P.secN] = b
 	end
@@ -627,7 +627,8 @@ local function cleanName(n) return (tostring(n or ""):gsub("[^%w ',%.:%-\128-\25
 local MACRO_MAX = 255
 local function targetMacros(names)
 	local out, cur, len = {}, nil, 0
-	local tail = "\n/cleartarget [dead]"
+	-- a miss (out of range, gone) must not leave him without a target: the cleared target comes back
+	local tail = "\n/targetlasttarget [noexists]\n/cleartarget [dead]"
 	for _, n in ipairs(names) do
 		local nm = cleanName(n)
 		if nm ~= "" then
@@ -870,7 +871,14 @@ local function targetPreClick(self, _, down)
 		local seen = 0; for _ in pairs(self.wfSeen) do seen = seen + 1 end
 		S.targetDiag = strfmt("cycle: %d listed in view, picked %s (band %d), %d visited this round", #cands, tostring(nm or pick.unit), pick.d or 9, seen)
 	end
-	pcall(self.SetAttribute, self, "macrotext", "/target " .. pick.unit)
+	-- The game engine refuses /target nameplateN from an addon button (measured here 29 Nov; warcraft.wiki.gg UnitToken), so the pick
+	-- above only steers which NAME the macro tries first: the listed name of the picked creature leads this click.
+	local nmP; pcall(function() local n = UnitName(pick.unit); if plain(n) then nmP = n end end)
+	self.wfPickUnit = pick.unit                                       -- (for the tests and the diagnostics line)
+	if nmP and type(self.wfChunks) == "table" then
+		local cn = cleanName(nmP)
+		pcall(self.SetAttribute, self, "macrotext", "/cleartarget\n/targetexact " .. cn .. "\n/targetlasttarget [noexists]\n/cleartarget [dead]")
+	else self.wfCycled = false end
 end
 UI.targetPreClick, UI.cycleCandidates = targetPreClick, cycleCandidates
 
@@ -3603,7 +3611,10 @@ local function unitInfo(u)
 		if k.c < 50 then k.c = k.c + 1 end
 		DB.mobKinds[plainStr(nm)] = k
 	end
-	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil, npcClass = npcClass,
+	-- the name a /targetexact needs: a player from another realm only answers to Name-Realm
+	local tname
+	if isPlayer and GetUnitName then local okF, fn = pcall(GetUnitName, u, true); tname = okF and plainStr(fn) or nil end
+	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", tname = tname, player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil, npcClass = npcClass,
 		elite = okK and (kind == "elite" or kind == "rareelite" or kind == "worldboss") or false, humanoid = okT and plainStr(ctype) == "Humanoid" or false,
 		realGuid = okG and plainStr(guid) or nil, guid = (UI.unitKey(u)), level = plainNum(call(UnitLevel, u)), playerPet = isPet or nil,
 		casting = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u))), onParty = UI.partyTargetOf(u),
@@ -4394,7 +4405,7 @@ local function buildCombo()
 		-- the picture of an enemy: class icon for a player, his own face for anything else; a click targets him
 		local function faceFor(o, size)
 			local cls = o.class and CLASS_NAME[o.class]
-			local face = { type = "icon", iconSize = size, targets = o.name and { o.name } or nil, tip = o.name,
+			local face = { type = "icon", iconSize = size, targets = (o.tname or o.name) and { o.tname or o.name } or nil, tip = o.name,
 				texture = cls and ("ClassIcon_" .. cls) or ((not o.unit) and "Ability_DualWield" or "INV_Misc_QuestionMark"), portrait = (not cls) and o.unit or nil }
 			local sp, phase = UI.castOn(o.guid)                    -- which spell is going on this one right now
 			if sp then face.over = { spell = sp, color = CAST_COLOR[phase] }; face.glow = CAST_COLOR[phase]; face.tip = (o.name or "") .. ": " .. sp end
@@ -4636,10 +4647,13 @@ end
 -- fight, so the faces inside the combo window can only be aimed between fights. This strip is different: its buttons are made
 -- once and each is aimed for good at a unit that changes by itself ("whatever party member 2 is attacking", "what my demon is
 -- attacking", "who my target is attacking"). The game shows and hides each button itself. His click does the targeting.
-local ASSIST = { { "party1target", "party1" }, { "party2target", "party2" }, { "party3target", "party3" }, { "party4target", "party4" }, { "pettarget", "pet" }, { "targettarget", "target" } }
+-- 28 Dec 2026: also your focus and dungeon bosses (boss1-3): unit names the game keeps for the whole fight, so their buttons work in
+-- combat; and the strip is made solo too (your demon's target, your focus). Each button shows only while its unit is a live enemy.
+local ASSIST = { { "pettarget", "pet" }, { "focus", "focus" }, { "targettarget", "target" }, { "party1target", "party1" }, { "party2target", "party2" },
+	{ "party3target", "party3" }, { "party4target", "party4" }, { "boss1", "boss1" }, { "boss2", "boss2" }, { "boss3", "boss3" } }
 function UI.assistBuild()
 	if S.assist or DB.hideCombo or truthy(call(InCombatLockdown)) then return S.assist end
-	if not truthy(call(UnitExists, "party1")) or not RegisterStateDriver then return nil end     -- made the first time he is in a party
+	if not RegisterStateDriver then return nil end
 	local ok, err = pcall(function()
 		local f = CreateFrame("Frame", "WoWFeedAssist", UIParent)
 		f:SetSize(30, #ASSIST * 40); f:SetFrameStrata("MEDIUM"); f:SetPoint("CENTER", UIParent, "CENTER", -170, -200)
@@ -4647,7 +4661,7 @@ function UI.assistBuild()
 		for i, tk in ipairs(ASSIST) do
 			local b = CreateFrame("Button", nil, f, "SecureActionButtonTemplate")
 			b:SetSize(28, 28); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(i - 1) * 40)
-			b:RegisterForClicks("AnyUp", "AnyDown"); b:SetAttribute("type", "target"); b:SetAttribute("unit", tk[1])
+			b:RegisterForClicks("AnyUp", "AnyDown"); b:SetAttribute("useOnKeyDown", false); b:SetAttribute("type", "target"); b:SetAttribute("unit", tk[1])
 			RegisterStateDriver(b, "visibility", "[@" .. tk[1] .. ",harm,nodead] show; hide")
 			b.edge = b:CreateTexture(nil, "BACKGROUND"); b.edge:SetColorTexture(hex("#f5c518")); b.edge:SetPoint("TOPLEFT", -1, 1); b.edge:SetPoint("BOTTOMRIGHT", 1, -1)
 			b.tex = b:CreateTexture(nil, "ARTWORK"); b.tex:SetAllPoints()
@@ -4689,7 +4703,7 @@ function UI.boardBuild()
 		local draw = CreateFrame("Frame", nil, f); draw:SetAllPoints(); draw:EnableMouse(false)
 		for r = 1, BOARD_ROWS do
 			local b = CreateFrame("Button", nil, f, "SecureActionButtonTemplate")
-			b:SetSize(BOARD_W, BOARD_H - 2); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(r - 1) * BOARD_H); b:RegisterForClicks("AnyUp", "AnyDown")
+			b:SetSize(BOARD_W, BOARD_H - 2); b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(r - 1) * BOARD_H); b:RegisterForClicks("AnyUp", "AnyDown"); b:SetAttribute("useOnKeyDown", false)
 			b:SetAttribute("type1", "macro"); b:SetAttribute("macrotext1", "/targetenemy")
 			b:SetAttribute("type2", "macro"); b:SetAttribute("macrotext2", "/targetenemy 1")
 			b:EnableMouse(false)
@@ -4705,8 +4719,8 @@ function UI.boardBuild()
 				elseif row and row.hpUnit then
 					pcall(function()
 						GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-						GameTooltip:AddLine("Cannot pick this one by click here", 1, 1, 1)
-						GameTooltip:AddLine("The game hides names in dungeons. Click its face on the strip beside this window, or press Tab.", 0.7, 0.8, 1, true)
+						GameTooltip:AddLine("Click: next enemy (like Tab).  Right-click: previous", 1, 1, 1)
+						GameTooltip:AddLine("The game hides this enemy's name here, so a click cannot pick it exactly. The white frame shows where the target landed.", 0.7, 0.8, 1, true)
 						GameTooltip:Show()
 					end)
 				end
@@ -4994,7 +5008,10 @@ end
 function UI.boardTick()
 	local f = S.board or UI.boardBuild()
 	if not f then return end
-	if DB.rowModeVer ~= 2 then DB.rowMode, DB.rowModeVer = nil, 2 end      -- once: the new default (name button when unique, redirect otherwise)
+	-- once (28 Dec 2026): every named row targets by name (duplicates too: one of that name, the white frame shows which), nameless rows
+	-- step like Tab, and the nameplate click redirect is off. The Forever 1.60.1 build only lets a nameplate take clicks near its own
+	-- unit (warcraft.wiki.gg Patch_1.60.1/API_changes), so the redirect cannot work and it took the plates' own click areas away.
+	if DB.rowModeVer ~= 3 then DB.rowMode, DB.rowModeVer, DB.noHit = nil, 3, true end
 	local inCombat = truthy(call(InCombatLockdown))
 	-- the enemies of this fight that have a nameplate, by nameplate number
 	local enemies, n = {}, 0
@@ -5023,12 +5040,12 @@ function UI.boardTick()
 		local nameCount = {}
 		for r = 1, BOARD_ROWS do
 			local info = rows[r]
-			local n0 = info and info.name ~= "Enemy" and cleanName(info.name) or nil
+			local n0 = info and info.name ~= "Enemy" and cleanName(info.tname or info.name) or nil
 			if n0 and n0 ~= "" then nameCount[n0] = (nameCount[n0] or 0) + 1 end
 		end
 		for r = 1, BOARD_ROWS do
 			local info, b = rows[r], f.btn[r]
-			local nm = info and info.name ~= "Enemy" and cleanName(info.name) or nil
+			local nm = info and info.name ~= "Enemy" and cleanName(info.tname or info.name) or nil
 			if nm == "" then nm = nil end
 			-- A row acts only when it can do the job: exact, by name, where the game shows the name (open world). Where it cannot
 			-- (dungeons hide enemy names and the game ignores clicks aimed at a nameplate or a mouseover) the row does nothing
@@ -5039,18 +5056,23 @@ function UI.boardTick()
 			-- /wfui rows redirect: the redirect only. /wfui rows buttons: a button for every named row, duplicates too.
 			local want = nm
 			if want and DB.rowMode == "redirect" then want = nil end
-			if want and DB.rowMode ~= "buttons" and (nameCount[want] or 0) > 1 then want = nil end
-			if b.wfWant ~= (want or false) then
-				b.wfWant = want or false
+			if want and DB.rowMode == "unique" and (nameCount[want] or 0) > 1 then want = nil end
+			local wantKey = want or (info and "tab") or false             -- an empty row stays inert (it must not catch clicks)
+			if b.wfWant ~= wantKey then
+				b.wfWant = wantKey
 				b.wfAimName = want
 				nm = want
 				if nm then
 					pcall(b.SetAttribute, b, "type1", "macro"); pcall(b.SetAttribute, b, "macrotext1", "/targetexact " .. nm)
-					pcall(b.SetAttribute, b, "type2", nil)
+					pcall(b.SetAttribute, b, "type2", "macro"); pcall(b.SetAttribute, b, "macrotext2", "/targetexact " .. nm)
+				elseif info then                                   -- name hidden: step through the enemies like Tab (right click: back)
+					pcall(b.SetAttribute, b, "type1", "macro"); pcall(b.SetAttribute, b, "macrotext1", "/targetenemy")
+					pcall(b.SetAttribute, b, "type2", "macro"); pcall(b.SetAttribute, b, "macrotext2", "/targetenemy 1")
+					nm = "next enemy"
 				else
 					pcall(b.SetAttribute, b, "type1", nil); pcall(b.SetAttribute, b, "type2", nil)
 				end
-				b.wfAim = nm or "no pick (name hidden)"
+				b.wfAim = nm or "empty row"
 				-- A button that has nothing to do must not take the mouse: the click then falls through to the game world, where the
 				-- enemy's own nameplate (its click area moved onto this row, see UI.hitApply) takes it.
 				pcall(b.EnableMouse, b, nm ~= nil)
@@ -5103,7 +5125,7 @@ function UI.boardTick()
 			pcall(function() row.hp:SetMinMaxValues(0, UnitHealthMax(info.plate)); row.hp:SetValue(UnitHealth(info.plate)) end)
 			local cls = info.class and CLASS_NAME[info.class]
 			if cls then row.face:SetTexture("Interface\\Icons\\ClassIcon_" .. cls) else pcall(SetPortraitTexture, row.face, info.plate) end
-			local nmNow = info.name ~= "Enemy" and cleanName(info.name) or nil
+			local nmNow = info.name ~= "Enemy" and cleanName(info.tname or info.name) or nil
 			local clickable = nmNow ~= nil and nmNow ~= "" and f.btn[r].wfAimName == nmNow
 			f.btn[r].wfClickable = clickable
 			-- his current target: a clear white frame round the picture and a light band across the whole row

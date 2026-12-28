@@ -64,9 +64,9 @@ end
 -- 1. every creature square and the target-all square get a secure button with a clean macro; the template's OnClick is never replaced
 local m = macros()
 assert(#m == 3, "three secure buttons (qall, Sire, Murkdeep), got " .. #m .. ": " .. table.concat(m, " || "))
-local D = "\n/cleartarget [dead]"
-assert(m[1] == "/cleartarget\n/targetexact Moonstalker Sire" .. D, m[1])
-assert(m[2] == "/cleartarget\n/targetexact Moonstalker Sire\n/targetexact [noexists][dead]Murkdeep" .. D, m[2])
+local D = "\n/targetlasttarget [noexists]\n/cleartarget [dead]"
+assert(m[2] == "/cleartarget\n/targetexact Moonstalker Sire" .. D, m[2])         -- (sorted: the two-name macro sorts first now)
+assert(m[1] == "/cleartarget\n/targetexact Moonstalker Sire\n/targetexact [noexists][dead]Murkdeep" .. D, m[1])
 assert(m[3] == "/cleartarget\n/targetexact Murkdeep" .. D, m[3])
 local body = S.panels.squares.body; assert(body, "panel body exists")
 for _, b in ipairs(shownSecure()) do assert(b.parent == body, "secure buttons sit on the panel body out of combat") end
@@ -119,7 +119,7 @@ assert(#mm >= 1, "the Murkdeep buttons are back for the injection check")
 assert(mm[1]:find("^/cleartarget\n/targetexact Murkdeep"), "unexpected: " .. mm[1])
 for _, t in ipairs(mm) do
 	assert(not t:find("/run"), "injected line survived: " .. t)
-	for line in t:gmatch("[^\n]+") do assert(line == "/cleartarget" or line == "/cleartarget [dead]" or line:find("^/targetexact [%w ',%.:%-]+$") or line:find("^/targetexact %[noexists%]%[dead%][%w ',%.:%-]+$"), "unexpected macro line: " .. line) end
+	for line in t:gmatch("[^\n]+") do assert(line == "/cleartarget" or line == "/cleartarget [dead]" or line == "/targetlasttarget [noexists]" or line:find("^/targetexact [%w ',%.:%-]+$") or line:find("^/targetexact %[noexists%]%[dead%][%w ',%.:%-]+$"), "unexpected macro line: " .. line) end
 end
 io.stdout:write("squares ok: " .. #secure .. " secure buttons created, last macros: " .. table.concat(macros(), " || "):gsub("\n", "\\n") .. "\n")
 
@@ -181,7 +181,7 @@ done[986] = "complete"
 for _, f in ipairs(W.frames) do if f.events.QUEST_LOG_UPDATE and f.scripts.OnEvent then f.scripts.OnEvent(f, "QUEST_LOG_UPDATE") end end
 tick(5)
 local hasSire = false
-for _, t in ipairs(macros()) do if t == "/cleartarget\n/targetexact Moonstalker Sire\n/cleartarget [dead]" then hasSire = true end end
+for _, t in ipairs(macros()) do if t == "/cleartarget\n/targetexact Moonstalker Sire\n/targetlasttarget [noexists]\n/cleartarget [dead]" then hasSire = true end end
 assert(hasSire, "Moonstalker Sire still targetable for quest 5555: " .. table.concat(macros(), " || "))
 assert(#S.errors == 0, "errors: " .. table.concat(S.errors, " | "))
 io.stdout:write("squares long/shared ok\n")

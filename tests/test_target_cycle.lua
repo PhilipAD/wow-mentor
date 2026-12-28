@@ -1,5 +1,7 @@
--- Target any cycles: out of combat each click targets the NEXT listed creature among the enemy nameplates in view (priority order,
--- skipping ones already picked this round), so clicking walks through every one nearby; in combat it falls back to the name macro.
+-- Target any: out of combat each click picks the NEXT listed creature among the enemy nameplates in view (priority order, nearest
+-- first, skipping ones already picked this round) and puts ITS NAME first in the macro. The macro never uses /target nameplateN:
+-- the game engine refuses nameplate units from addon buttons (measured 29 Nov; warcraft.wiki.gg UnitToken). The test stands in for
+-- the game by giving the click the picked creature when the macro names it.
 package.path = "tests/?.lua;" .. package.path
 local W = require("wowstub")
 W.install()
@@ -33,8 +35,11 @@ local function click()
 	UI.targetPreClick(btn, "LeftButton", true)
 	UI.targetPreClick(btn, "LeftButton", false)          -- the up half of the same click must not pick again
 	local m = btn.attrs.macrotext
-	local unit = m and m:match("^/target (nameplate%d+)$")
-	if unit then target = unit end                         -- what the secure macro would do
+	check(not (m or ""):find("/target nameplate"), "never a nameplate unit in the macro: " .. tostring(m))
+	local p = btn.wfPickUnit and byUnit(btn.wfPickUnit)
+	local unit = (p and m and m:find("/targetexact " .. p.name, 1, true)) and btn.wfPickUnit or nil
+	if unit then target = unit end                         -- the game's pick by that name
+	btn.wfPickUnit = nil
 	return m, unit
 end
 
@@ -106,7 +111,7 @@ plates = {
 }
 yards = { nameplate1 = 25, nameplate2 = 5, nameplate3 = 29 }
 target = nil
-local function click2() clock = clock + 1; UI.targetPreClick(b2, "LeftButton", true); local u = (b2.attrs.macrotext or ""):match("^/target (nameplate%d+)$"); if u then target = u end; return u end
+local function click2() clock = clock + 1; UI.targetPreClick(b2, "LeftButton", true); local p = b2.wfPickUnit and byUnit(b2.wfPickUnit); local u = (p and (b2.attrs.macrotext or ""):find("/targetexact " .. p.name, 1, true)) and b2.wfPickUnit or nil; b2.wfPickUnit = nil; if u then target = u end; return u end
 check(click2() == "nameplate2", "the Tarantula 5 yards away comes before a Goretusk 25 yards away")
 check(click2() == "nameplate1", "then the next nearest (25 yards)")
 check(click2() == "nameplate3", "then the farthest (29 yards)")

@@ -33,6 +33,7 @@ local function build()
 		for i = 1, SLOTS do
 			local b = CreateFrame("Button", "WoWFeedCast" .. i, f, "SecureActionButtonTemplate")
 			b:RegisterForClicks("AnyUp", "AnyDown")
+			b:SetAttribute("useOnKeyDown", false)          -- act once, on release, whatever the key-down setting is
 			b:SetAttribute("type", "spell")
 			b:SetAttribute("unit", "target")
 			b:SetAttribute("shift-unit*", "focus")
