@@ -1,0 +1,66 @@
+diff -ru base/Core/Warlock_Hud_PlayerEffects.lua Warlock_Hud/Core/Warlock_Hud_PlayerEffects.lua
+--- base/Core/Warlock_Hud_PlayerEffects.lua	2026-12-27 06:36:15.000000000 +0000
++++ Warlock_Hud/Core/Warlock_Hud_PlayerEffects.lua	2026-12-28 00:22:28.374181627 +0000
+@@ -132,7 +132,7 @@
+         { key = "spelldamage", label = "Spell Damage Elixir",
+             names = { "Lesser Arcane Elixir", "Arcane Elixir", "Greater Arcane Elixir" },
+             ids = { [1250971] = true, [439959] = true, [11390] = true,
+-                [16889] = true }, itemID = 13454 },
++                [16889] = true, [17539] = true }, itemID = 13454 }, -- (17539: Forever's 1-hour Greater Arcane Elixir, Foreverhead)
+         { key = "shadow", label = "Shadow Damage Elixir",
+             names = { "Shadow Power", "Elixir of Shadow Power" },
+             ids = { [11474] = true }, itemID = 9264 },
+diff -ru base/Options/Warlock_Hud_Options.lua Warlock_Hud/Options/Warlock_Hud_Options.lua
+--- base/Options/Warlock_Hud_Options.lua	2026-12-27 06:36:15.000000000 +0000
++++ Warlock_Hud/Options/Warlock_Hud_Options.lua	2026-12-28 00:18:40.144545808 +0000
+@@ -312,7 +312,7 @@
+         manaregen = 24363,
+         owl = 1250940, wickedregen = 1250932, greaterfortitude = 1250931,
+         phalanx = 1250920, whale = 1250797,
+-        demon = 5500, burningshadow = 18789, felstamina = 18790,
++        demon = 691, burningshadow = 18789, felstamina = 18790,
+         touchoffire = 18791, felenergy = 18792, soullink = 19028,
+         fort = 1243, motw = 1126, int = 1459,
+         spirit = 14752, kings = 20217, salv = 1038,
+diff -ru base/Warlock_Hud.lua Warlock_Hud/Warlock_Hud.lua
+--- base/Warlock_Hud.lua	2026-12-27 06:36:15.000000000 +0000
++++ Warlock_Hud/Warlock_Hud.lua	2026-12-28 00:22:28.373714606 +0000
+@@ -2300,7 +2300,15 @@
+         local icon = demonAnchor:CreateTexture(nil, "ARTWORK")
+         icon:SetSize(demonSize, demonSize)
+         icon:SetPoint("CENTER", demonAnchor, "CENTER", demonX, 0)
+-        icon:SetTexture(C_Spell.GetSpellTexture(5500))
++        -- WoW Mentor (12-28, user: "it shows Sense Demons but when I cast it it still flashes red"): the
++        -- reminder means no demon out and no Demonic Sacrifice, which Sense Demons can't fix, so it shows
++        -- the summon you would cast (Felhunter, else Voidwalker, else Imp).
++        local summonID
++        for _, name in ipairs({ "Summon Felhunter", "Summon Voidwalker", "Summon Imp" }) do
++            local ok, id = pcall(C_Spell.GetSpellIDForSpellIdentifier, name)
++            if ok and id and not (issecretvalue and issecretvalue(id)) then summonID = id break end
++        end
++        icon:SetTexture(C_Spell.GetSpellTexture(summonID or 691))
+         icon:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP)
+         icon:SetVertexColor(1, 0.3, 0.3, 1)
+         local border = MakeBorder(demonAnchor, demonX, demonSize)
+@@ -2609,6 +2617,11 @@
+                         auraIcon:SetAllPoints(button)
+                         auraIcon:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP)
+                         button:SetIcon(auraIcon)
++                        -- WoW Mentor (12-28, user: "ensure they all mean what they mean"): Soul Harvest's
++                        -- buff (mana regen) has the very icon of Shadow and Flame's Shadow (+10% Shadow
++                        -- damage), inv_elemental_primal_shadow (Wowhead Forever 1242853, 1293816): blue for mana.
++                        local manaProc = proc.key == "soulharvest"
++                        if manaProc then auraIcon:SetVertexColor(0.55, 0.75, 1, 1) end
+ 
+                         local glow = CreateFrame("Frame", nil, button)
+                         glow:SetSize(PROC_ICON_SIZE + 20, PROC_ICON_SIZE + 20)
+@@ -2617,7 +2630,8 @@
+                         glowTexture:SetAllPoints(glow)
+                         glowTexture:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+                         glowTexture:SetBlendMode("ADD")
+-                        glowTexture:SetVertexColor(1, 0.72, 0.12, 1)
++                        if manaProc then glowTexture:SetVertexColor(0.3, 0.6, 1, 1)
++                        else glowTexture:SetVertexColor(1, 0.72, 0.12, 1) end
+                         local pulse = glow:CreateAnimationGroup()
+                         pulse:SetLooping("BOUNCE")
+                         local fade = pulse:CreateAnimation("Alpha")

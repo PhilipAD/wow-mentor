@@ -2617,6 +2617,11 @@ local function Build()
                         auraIcon:SetAllPoints(button)
                         auraIcon:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP)
                         button:SetIcon(auraIcon)
+                        -- WoW Mentor (12-28, user: "ensure they all mean what they mean"): Soul Harvest's
+                        -- buff (mana regen) has the very icon of Shadow and Flame's Shadow (+10% Shadow
+                        -- damage), inv_elemental_primal_shadow (Wowhead Forever 1242853, 1293816): blue for mana.
+                        local manaProc = proc.key == "soulharvest"
+                        if manaProc then auraIcon:SetVertexColor(0.55, 0.75, 1, 1) end
 
                         local glow = CreateFrame("Frame", nil, button)
                         glow:SetSize(PROC_ICON_SIZE + 20, PROC_ICON_SIZE + 20)
@@ -2625,7 +2630,8 @@ local function Build()
                         glowTexture:SetAllPoints(glow)
                         glowTexture:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
                         glowTexture:SetBlendMode("ADD")
-                        glowTexture:SetVertexColor(1, 0.72, 0.12, 1)
+                        if manaProc then glowTexture:SetVertexColor(0.3, 0.6, 1, 1)
+                        else glowTexture:SetVertexColor(1, 0.72, 0.12, 1) end
                         local pulse = glow:CreateAnimationGroup()
                         pulse:SetLooping("BOUNCE")
                         local fade = pulse:CreateAnimation("Alpha")
