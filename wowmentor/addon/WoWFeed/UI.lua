@@ -4801,6 +4801,9 @@ function UI.boardBuild()
 					end)
 				end)
 				c:HookScript("OnLeave", function() pcall(GameTooltip.Hide, GameTooltip) end)
+				c:HookScript("PreClick", function(self, _, down)                -- the click log (ComboCast.lua)
+					if not down and UI.logCastClick then pcall(UI.logCastClick, "enemy row " .. r .. " on " .. tostring(self.who), self.spell, true) end
+				end)
 				c:Hide()
 				f.cast[r][k] = c
 			end

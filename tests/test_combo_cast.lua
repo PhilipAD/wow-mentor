@@ -82,4 +82,16 @@ ev.scripts.OnEvent(ev, "PLAYER_REGEN_DISABLED")
 assert(S.castPullFallback == true and b[1].shown and b[1].attr.spell == "Corruption" and S.castLock[1] == "Corruption", "fallback row at the pull")
 lock = false; ev.scripts.OnEvent(ev, "PLAYER_REGEN_ENABLED"); WoWFeedUI.castSync()
 assert(not b[1].shown, "fallback gone after the fight")
+-- the click log: a click, then the game's answer
+local sent = {}
+WoWFeedCoach = { event = function(t, d) sent[#sent + 1] = { t, d } end }
+GetTime = function() return 100 end
+WoWFeedUI.logCastClick("row 1", "Curse of Weakness", true)
+local le
+for _, f in ipairs(W.frames) do if f.events and f.events.UI_ERROR_MESSAGE and f.scripts.OnUpdate then le = f end end
+le.scripts.OnEvent(le, "UI_ERROR_MESSAGE", 51, "Out of range.")
+GetTime = function() return 100.3 end
+le.scripts.OnUpdate(le, 0.3)
+assert(#sent == 1 and sent[1][1] == "cast_click" and sent[1][2].result == "refused: Out of range." and sent[1][2].spell == "Curse of Weakness", "click logged with the game's answer")
+assert(WoWFeedDB.castClicks[#WoWFeedDB.castClicks].onIcon == true, "kept in saved log")
 io.stdout:write("combo cast ok\n")

@@ -170,3 +170,83 @@ SlashCmdList.WFCAST = function(msg)
 	end
 	print("|cff00ff00WoWFeed|r click-to-cast on the combo row: " .. (db().noCastClicks and "off (/wfcast on)" or "on (/wfcast off). Click = target, Shift-click = focus."))
 end
+
+-- Click log (28 Dec 2026): every click on a combo-window spell, with what the game did with it, so a click that "did nothing" can
+-- be explained afterwards: the spell started or was cast, the game refused it (its own red error text), or nothing came back.
+-- Kept: the last 40 in WoWFeedDB.castClicks (saved), each sent to the feed as a "cast_click" event. /wfcast log prints the last 10.
+local pend
+local function plain(v) if v == nil or (issecretvalue and issecretvalue(v)) then return nil end return v end
+local function finish()
+	if not pend then return end
+	local p = pend; pend = nil
+	local rec = { at = date and date("%H:%M:%S") or "", slot = p.slot, spell = p.spell, fight = p.fight, target = p.target, onIcon = p.onIcon,
+		result = p.result or "nothing came back (no cast, no error: GCD, already casting, or the button was not under the pointer)" }
+	local d = db(); d.castClicks = d.castClicks or {}
+	table.insert(d.castClicks, rec); while #d.castClicks > 40 do table.remove(d.castClicks, 1) end
+	if WoWFeedCoach and WoWFeedCoach.event then pcall(WoWFeedCoach.event, "cast_click", rec) end
+end
+-- slot: "row 3", "strip 2", "board 1/2" ...; onIcon: true/false/nil (unknown)
+function UI.logCastClick(slot, spell, onIcon)
+	if pend then finish() end
+	local t = "none"
+	pcall(function()
+		if UnitExists("target") then
+			t = (UnitIsDead("target") and "dead " or "") .. (UnitCanAttack("player", "target") and "enemy" or "friendly")
+		end
+	end)
+	pend = { slot = slot, spell = spell, fight = locked(), target = plain(t) or "hidden", onIcon = onIcon, t0 = GetTime and GetTime() or 0 }
+end
+local function alignedOf(i)
+	local b, tex = btn and btn[i], S.castTex and S.castTex[i]
+	if not b or not tex or not tex.IsVisible or not tex:IsVisible() or not (S.castSeq and S.castSeq[i] == b.spell) then return false end
+	local bx, by = b:GetCenter(); local tx, ty = tex:GetCenter()
+	if not bx or not tx then return nil end
+	local k = (tex:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+	return ((bx - tx * k) ^ 2 + (by - ty * k) ^ 2) <= 9
+end
+local hooked = false
+local function hookButtons()
+	if hooked or not btn then return end
+	hooked = true
+	for i = 1, SLOTS do
+		local b = btn[i]
+		b:HookScript("PreClick", function(self, mb, down)
+			if down then return end                                   -- acts on release only
+			local where = (i <= 6 and ("row " .. i)) or (i <= 13 and ("strip " .. (i - 6))) or ("hint " .. (i - 13))
+			pcall(UI.logCastClick, where, self.spell, alignedOf(i))
+		end)
+	end
+end
+local logEv = CreateFrame("Frame")
+for _, e in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UI_ERROR_MESSAGE" }) do pcall(logEv.RegisterEvent, logEv, e) end
+logEv:SetScript("OnEvent", function(_, e, a1, a2, a3)
+	if not pend or pend.result then return end
+	if e == "UI_ERROR_MESSAGE" then
+		local msg = plain(type(a2) == "string" and a2 or a1)
+		if type(msg) == "string" then pend.result = "refused: " .. msg end
+		return
+	end
+	if a1 ~= "player" then return end
+	local name
+	pcall(function() local info = C_Spell.GetSpellInfo(a3); name = plain(info and info.name) end)
+	if e == "UNIT_SPELLCAST_FAILED" then pend.result = "failed: " .. (name or "?")
+	elseif e == "UNIT_SPELLCAST_SUCCEEDED" then pend.result = "cast: " .. (name or "?")
+	else pend.result = "started: " .. (name or "?") end
+end)
+logEv:SetScript("OnUpdate", function()
+	if not hooked then pcall(hookButtons) end
+	if pend and GetTime and (GetTime() - pend.t0 > 0.8 or (pend.result and GetTime() - pend.t0 > 0.15)) then pcall(finish) end
+end)
+local oldSlash = SlashCmdList.WFCAST
+SlashCmdList.WFCAST = function(msg)
+	if (msg or ""):lower() == "log" then
+		local L = db().castClicks or {}
+		print("|cff00ff00WoWFeed|r last clicks on combo spells:")
+		for i = math.max(1, #L - 9), #L do
+			local r = L[i]
+			print(("%s %s %s (%s, target %s%s): %s"):format(r.at or "", r.slot or "?", r.spell or "?", r.fight and "fight" or "no fight", r.target or "?", r.onIcon == false and ", button NOT on its icon" or "", r.result or "?"))
+		end
+		return
+	end
+	return oldSlash(msg)
+end
