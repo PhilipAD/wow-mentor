@@ -12,6 +12,7 @@ WoWFeed.lua
 UI.lua
 PvPCoach.lua
 Range.lua
+ComboCast.lua
 Coach.lua
 CoachState.lua
 CoachRules.lua

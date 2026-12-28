@@ -1211,6 +1211,7 @@ render.icon = function(P, c, x, w, y)
 	end
 	if hover then tex:SetTexCoord(0.07, 0.93, 0.07, 0.93); tex:SetDrawLayer("ARTWORK", 2) end
 	tex:SetSize(size, size); tex:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y)
+	if c.castSlot then S.castTex = S.castTex or {}; S.castTex[c.castSlot] = tex end      -- where ComboCast.lua puts its click-to-cast button
 	local secRow
 	if hover then
 		local targets = c.targets or (c.npc and (c.tip or c.text) and { c.tip or c.text }) or nil
@@ -4358,6 +4359,7 @@ local function buildCombo()
 	if not combo and #rem == 0 and not idle and not between then return nil end
 	local kids = {}
 	local function add(c) kids[#kids + 1] = c end
+	if not combo then S.castSeq = {} end
 	if combo then
 		local function cellFor(name, st, size)
 			st = st or {}
@@ -4404,10 +4406,18 @@ local function buildCombo()
 		local len = combo.predict and combo.predict.len or "normal"
 		local thr = (len == "long") and 0.12 or 0.25
 		S.comboThr = thr                                           -- the enemy rows put their notch at the same point
+		-- click-to-cast (ComboCast.lua, 28 Dec 2026): the game forbids re-aiming a cast button in a fight, so from the pull the row keeps
+		-- the spells its buttons were aimed at; their states (next, on him, cooldown) still update. What he sees is what a click casts.
+		if S.castLock and #S.castLock > 0 and truthy(call(InCombatLockdown)) then
+			combo.seq = S.castLock
+			if combo.states then combo.states = UI.comboStates(S.castLock, combo.main and combo.main.guid) end
+		end
+		S.castSeq = {}
 		local live = combo.states ~= nil
 		for i, name in ipairs(combo.seq) do
 			if i > 6 then break end
 			local cell, state = cellFor(name, combo.states and combo.states[i], 30)
+			cell.castSlot = i; S.castSeq[i] = name
 			if live and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and (state == "next" or state == "ready") then cell.hp = { unit = "target", mode = "above", thr = thr, fallback = 1 } end
 			if name == "Rain of Fire" or name == "Hellfire" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.25, fallback = 1 }; cell.tip = name .. ": on 3 or more together; it fades when your mana is under 25%" end
 			-- Siphon Life and Drain Soul give the least damage per mana: they fade under 40% mana, when mana is better spent elsewhere
