@@ -53,7 +53,7 @@ for _, m in ipairs(aims) do
 	if m == "/targetenemy" then tab = tab + 1 end
 end
 assert(bandits == 2 and kobold == 1, "duplicate names get name buttons too: " .. all)
-assert(tab == 1, "the nameless row steps like Tab, the empty row does nothing: " .. all)
+assert(tab == 2, "the nameless row and the empty row step like Tab: " .. all)
 for r = 1, 5 do local b = rows[r]; if b then assert(b.attrs.useOnKeyDown == false, "row " .. r .. " acts on release only") end end
 -- spell icons on named rows: target that enemy and cast; nameless rows keep plain icons
 C_Spell = C_Spell or {}

@@ -5076,7 +5076,7 @@ function UI.boardTick()
 	if not inCombat then
 		-- aim each row's click at its enemy by name, where the game shows the name
 		-- how many rows carry each name: a name shared by two rows cannot pick the right one, so those rows are left to the redirect
-		local nameCount = {}
+		local nameCount, hiddenOf = {}, {}
 		for r = 1, BOARD_ROWS do
 			local info = rows[r]
 			local n0 = info and info.name ~= "Enemy" and cleanName(info.tname or info.name) or nil
@@ -5096,7 +5096,15 @@ function UI.boardTick()
 			local want = nm
 			if want and DB.rowMode == "redirect" then want = nil end
 			if want and DB.rowMode == "unique" and (nameCount[want] or 0) > 1 then want = nil end
-			local wantKey = want or (info and "tab") or false             -- an empty row stays inert (it must not catch clicks)
+			-- the hidden name (dungeons): the game may take it into the button without showing it to us (probe, 28 Dec 2026)
+			local hidden
+			if not want and info and DB.rowMode ~= "redirect" then
+				local okR, raw = pcall(UnitName, info.plate or info.unit)
+				if okR and raw ~= nil and issecretvalue and issecretvalue(raw) then hidden = raw end
+			end
+			-- an empty row steps like Tab: an enemy that arrives mid-fight takes it, and rows cannot be re-aimed in combat
+			local wantKey = want or (hidden and ("h:" .. tostring(info.key or info.plate or r))) or "tab"
+			hiddenOf[r] = hidden and { n = hidden, k = tostring(info.key or info.plate or r) } or nil
 			if b.wfWant ~= wantKey then
 				b.wfWant = wantKey
 				b.wfAimName = want
@@ -5104,19 +5112,28 @@ function UI.boardTick()
 				if nm then
 					pcall(b.SetAttribute, b, "type1", "macro"); pcall(b.SetAttribute, b, "macrotext1", "/targetexact " .. nm)
 					pcall(b.SetAttribute, b, "type2", "macro"); pcall(b.SetAttribute, b, "macrotext2", "/targetexact " .. nm)
-				elseif info then                                   -- name hidden: step through the enemies like Tab (right click: back)
-					pcall(b.SetAttribute, b, "type1", "macro"); pcall(b.SetAttribute, b, "macrotext1", "/targetenemy")
-					pcall(b.SetAttribute, b, "type2", "macro"); pcall(b.SetAttribute, b, "macrotext2", "/targetenemy 1")
-					nm = "next enemy"
 				else
-					pcall(b.SetAttribute, b, "type1", nil); pcall(b.SetAttribute, b, "type2", nil)
+					local took = false
+					if hidden then                                 -- the hidden name, straight into the button
+						took = pcall(function()
+							local m = "/targetexact " .. hidden .. "\n/targetlasttarget [noexists]"
+							b:SetAttribute("macrotext1", m); b:SetAttribute("macrotext2", m)
+						end)
+						if took then pcall(b.SetAttribute, b, "type1", "macro"); pcall(b.SetAttribute, b, "type2", "macro"); nm = "hidden name" end
+						S.hiddenTook = took
+					end
+					if not took then                               -- step through the enemies like Tab (right click: back)
+						pcall(b.SetAttribute, b, "type1", "macro"); pcall(b.SetAttribute, b, "macrotext1", "/targetenemy")
+						pcall(b.SetAttribute, b, "type2", "macro"); pcall(b.SetAttribute, b, "macrotext2", "/targetenemy 1")
+						nm = "next enemy"
+					end
 				end
-				b.wfAim = nm or "empty row"
+				b.wfAim = nm
 				-- A button that has nothing to do must not take the mouse: the click then falls through to the game world, where the
 				-- enemy's own nameplate (its click area moved onto this row, see UI.hitApply) takes it.
-				pcall(b.EnableMouse, b, nm ~= nil)
-				if b.SetMouseClickEnabled then pcall(b.SetMouseClickEnabled, b, nm ~= nil) end
-				if b.SetMouseMotionEnabled then pcall(b.SetMouseMotionEnabled, b, nm ~= nil) end
+				pcall(b.EnableMouse, b, true)
+				if b.SetMouseClickEnabled then pcall(b.SetMouseClickEnabled, b, true) end
+				if b.SetMouseMotionEnabled then pcall(b.SetMouseMotionEnabled, b, true) end
 			end
 			-- its spell icons: target this enemy by name and cast. A corpse found by the name gives the old target back and casts
 			-- nothing. Rows without a usable name (dungeons hide them) keep plain icons.
@@ -5125,13 +5142,18 @@ function UI.boardTick()
 				local c = f.cast and f.cast[r] and f.cast[r][k]
 				if c then
 					local sp = seqA[k]
-					local key = (want and sp) and (want .. "|" .. sp) or false
+					local key = (want and sp) and (want .. "|" .. sp) or (hiddenOf[r] and sp and ("h:" .. hiddenOf[r].k .. "|" .. sp)) or false
 					if c.wfKey ~= key then
 						c.wfKey = key
-						if key then
+						local took = false
+						if key and want then
+							took = pcall(c.SetAttribute, c, "macrotext", "/targetexact " .. want .. "\n/targetlasttarget [dead]\n/cast [harm,nodead] " .. sp)
+						elseif key then                                -- dungeon: the hidden name, if the game takes it
+							took = pcall(function() c:SetAttribute("macrotext", "/targetexact " .. hiddenOf[r].n .. "\n/targetlasttarget [dead]\n/cast [harm,nodead] " .. sp) end)
+						end
+						if took then
 							pcall(c.SetAttribute, c, "type", "macro")
-							pcall(c.SetAttribute, c, "macrotext", "/targetexact " .. want .. "\n/targetlasttarget [dead]\n/cast [harm,nodead] " .. sp)
-							c.spell, c.who = sp, want
+							c.spell, c.who = sp, want or "this enemy"
 							c:Show()
 						else
 							pcall(c.SetAttribute, c, "type", nil); c.spell, c.who = nil, nil
@@ -5246,12 +5268,12 @@ function UI.boardTick()
 		S.boardSendAt = 0
 	end
 	local aims = {}
-	for r = 1, BOARD_ROWS do if rows[r] then aims[#aims + 1] = ("row%d:%s"):format(r, (f.btn[r].wfAim == "next enemy") and "next" or "name") end end
+	for r = 1, BOARD_ROWS do if rows[r] then aims[#aims + 1] = ("row%d:%s"):format(r, (f.btn[r].wfAim == "next enemy") and "next" or (f.btn[r].wfAim == "hidden name") and "hidden" or "name") end end
 	S.boardDiag = ("rows %d, in combat %s, clicks %d, landed on the clicked row %d times, last click: %s | %s%s"):format(n, inCombat and "yes" or "no", S.boardClicks or 0, S.boardHits or 0, S.boardLast or "none",
 		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
 	do
 		local D = S.hitDiag
-		S.boardDiag = S.boardDiag .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
+		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
 			D.api == nil and "untested" or (D.api and "yes" or "NO"), D.bound, D.intactRows, D.rowsNow, D.lost, D.resets, D.rebound, D.resetRefused, D.refused, D.hooks, D.hoverYes, D.hoverNo, D.err and (", " .. D.err) or "")
 	end
 	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
@@ -5301,6 +5323,7 @@ comboEv:SetScript("OnEvent", function(_, e, unit, a2, spellID, a4, a5)
 	end
 	if unit == "player" and (e == "UNIT_SPELLCAST_CHANNEL_STOP" or e == "UNIT_SPELLCAST_FAILED" or e == "UNIT_SPELLCAST_INTERRUPTED") then S.myCasting = nil; S.myChannel = nil end
 	if e == "PLAYER_REGEN_DISABLED" or e == "PLAYER_REGEN_ENABLED" then S.fightMembers = {} end    -- membership is per fight
+	if e == "PLAYER_REGEN_DISABLED" and S.board then pcall(UI.boardTick) end     -- last chance to aim the rows at the mobs just pulled
 	if e == "PLAYER_REGEN_DISABLED" then
 		S.combatAt = now(); S.fightCasts = 0
 		if not S.groupCombatAt then S.lastCastAt = nil; S.fightIdle = 0; S.fightGap, S.fightGapAt = nil, nil end         -- the party started earlier: keep counting from then
