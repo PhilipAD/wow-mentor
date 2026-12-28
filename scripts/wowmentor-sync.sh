@@ -43,6 +43,8 @@ if [ -d "$W/Interface/AddOns" ]; then
   both "$W/Interface/AddOns/ForeverLevelingBiS" "$RW/Interface/AddOns/ForeverLevelingBiS"
   both "$W/Interface/AddOns/GearPlanner" "$RW/Interface/AddOns/GearPlanner"
   both "$W/Interface/AddOns/Top1" "$RW/Interface/AddOns/Top1"
+  # every other addon: copied whole to the Mac that has the older copy; removals mirrored (wowmentor-addon-mirror.py)
+  /usr/bin/python3 "$HOME/.wowmentor/bin/wowmentor-addon-mirror.py" "$PEER" "$KEY" >> "$LOG" 2>&1 || fail=1
   # saved data: only into a Mac where the game is closed
   if [ "$PEER_WOW" = "0" ]; then
     rsync -a -u -e "$SSH" "${EX[@]}" "$W/WTF/Account/" "$PEER:$RW/WTF/Account/" >> "$LOG" 2>&1 || fail=1
