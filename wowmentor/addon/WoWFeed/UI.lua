@@ -3691,8 +3691,16 @@ function UI.comboThreats()
 		-- is it fighting? When the game hides that, a mob that has a target is fighting; when that is hidden too, it is counted.
 		local fighting = tri(call(UnitAffectingCombat, u))
 		if fighting == nil then fighting = tri(call(UnitExists, u .. "target")); if fighting == nil then fighting = true end end
+		-- Once in his fight, an enemy stays in it while it is alive and fighting, even when it stops pointing at him: Feared, Banished,
+		-- Seduced, fleeing, or turned on his demon or someone else. An enemy carrying his DoT or Fear is in his fight too.
+		-- (28 Dec 2026: before, a Feared mob had no target and dropped off the list until it came back.)
+		if not inFight and truthy(call(UnitAffectingCombat, "player")) then
+			local mine = S.myDots and S.myDots[k]
+			if (S.fightMembers and S.fightMembers[k]) or (mine and next(mine) ~= nil) then inFight = true end
+		end
 		if inFight and fighting then
 			info.partyOn = by
+			if truthy(call(UnitAffectingCombat, "player")) then S.fightMembers = S.fightMembers or {}; S.fightMembers[k] = true end
 			if #out < 16 then out[#out + 1] = info end
 		elseif info.player or info.playerPet then
 			info.idle = true
@@ -5241,9 +5249,10 @@ comboEv:SetScript("OnEvent", function(_, e, unit, a2, spellID, a4, a5)
 		S.boardSendAt = 0
 	end
 	if e == "NAME_PLATE_UNIT_REMOVED" and type(unit) == "string" then
-		pcall(function() local k = UI.unitKey(unit); if type(k) ~= "string" then S.myDots[k] = nil end end)     -- the frame will be reused for another enemy
+		pcall(function() local k = UI.unitKey(unit); if type(k) ~= "string" then S.myDots[k] = nil; if S.fightMembers then S.fightMembers[k] = nil end end end)     -- the frame will be reused for another enemy
 	end
 	if unit == "player" and (e == "UNIT_SPELLCAST_CHANNEL_STOP" or e == "UNIT_SPELLCAST_FAILED" or e == "UNIT_SPELLCAST_INTERRUPTED") then S.myCasting = nil; S.myChannel = nil end
+	if e == "PLAYER_REGEN_DISABLED" or e == "PLAYER_REGEN_ENABLED" then S.fightMembers = {} end    -- membership is per fight
 	if e == "PLAYER_REGEN_DISABLED" then
 		S.combatAt = now(); S.fightCasts = 0
 		if not S.groupCombatAt then S.lastCastAt = nil; S.fightIdle = 0; S.fightGap, S.fightGapAt = nil, nil end         -- the party started earlier: keep counting from then
