@@ -17,6 +17,7 @@ local function bindDB()
 	DB = WoWFeedDB.ui
 	DB.user = DB.user or {}
 	if DB.lockedVer ~= 2 then DB.locked = false; DB.lockedVer = 2 end
+	if DB.comboOpenVer ~= 1 then DB.comboOpenVer = 1; if DB.user["sys-combo"] then DB.user["sys-combo"].collapsed = false end end   -- folded by an accidental click
 	DB.alpha = DB.alpha or 1
 	DB.scale = DB.scale or 1
 end
@@ -1442,6 +1443,9 @@ local function newPanel(id)
 	P.header = CreateFrame("Button", nil, f); P.header:EnableMouse(true)
 	P.header:RegisterForDrag("LeftButton")
 	P.header:SetScript("OnClick", function()
+		-- the combo window's title sits right above its click-to-cast row: a plain click there folded it by accident (28 Dec 2026),
+		-- so it folds only with Shift-click
+		if P.id == "sys-combo" and not (IsShiftKeyDown and IsShiftKeyDown()) then return end
 		if P.data and P.data.collapsible ~= false then
 			local u = userFor(P.id)
 			local cur = (u.collapsed ~= nil) and u.collapsed or (P.data.collapsed == true)
