@@ -1,0 +1,108 @@
+--- a/Radar.lua
++++ b/Radar.lua
+@@ -480,6 +480,28 @@
+ 	end
+ end
+ 
++-- WoWMentor: how far away a unit is, in yards (a number), or a string like "30+" when only a floor is known. WoW Feed's estimate
++-- (nameplate size checked against the game's range checks) when it is loaded, else the game's own range checks alone.
++local function Yards(unit)
++	local feed = WoWFeedUI and WoWFeedUI.rangeNow
++	if feed then
++		local ok, r = pcall(feed, unit)
++		if ok and type(r) == "table" then
++			if r.live and type(r.d) == "number" then return math.floor(r.d + 0.5) end
++			if type(r.hi) == "number" then return math.floor(((r.lo or 0) + r.hi) / 2 + 0.5) end
++			if type(r.lo) == "number" and r.lo > 0 then return math.floor(r.lo) .. "+" end
++		end
++		return nil
++	end
++	if not CheckInteractDistance then return nil end
++	for _, c in ipairs({ { 3, 10 }, { 2, 11 }, { 4, 28 } }) do
++		local ok, v = pcall(CheckInteractDistance, unit, c[1])
++		v = ok and Readable(v)
++		if v == true or v == 1 then return c[2] end
++	end
++	return "28+"
++end
++
+ local function Scan()
+ 	if not active then return end
+ 	local now = GetTime()
+@@ -491,6 +513,9 @@
+ 			if info and info.name then
+ 				local e = Upsert(guid, info, true, Readable(UnitIsDeadOrGhost(unit)) == true)
+ 				if e then
++					-- several tokens can show one enemy: a plain number (a real reading) beats a "30+" floor
++					local d = Yards(unit)
++					if d ~= nil and (not seenNow[e.key] or type(e.dist) ~= "number") then e.dist = d end
+ 					seenNow[e.key] = true
+ 					UpdateTarget(e, unit)
+ 				end
+@@ -1199,7 +1224,7 @@
+ 	row.name:SetWordWrap(false)
+ 	row.sub = UI.Text(face, F.small)
+ 	row.sub:SetPoint("BOTTOMLEFT", 16, 4)
+-	row.sub:SetPoint("RIGHT", -48, 0)
++	row.sub:SetPoint("RIGHT", -68, 0) -- WoWMentor: room for the distance on the right
+ 	row.sub:SetWordWrap(false)
+ 	row.age = UI.Text(face, F.small, "RIGHT")
+ 	row.age:SetPoint("BOTTOMRIGHT", -10, 4)
+@@ -1281,15 +1306,18 @@
+ 		if anchor then row.heal:SetPoint("RIGHT", anchor, "LEFT", -4, 0) else row.heal:SetPoint("TOPRIGHT", -10, -5) end
+ 	end
+ 
++	-- WoWMentor: distance first, number only (last known while out of view; a guildmate's or the combat log's when that is all there is)
++	local dist = (e.remote and e.remoteDist) or e.dist
++	local pre = dist and (UI.Hex(C.text or C.good) .. dist .. "|r  ") or ""
+ 	if e.remote then
+-		row.age:SetText("via " .. e.remote)
++		row.age:SetText(pre .. "via " .. e.remote)
+ 		UI.Color(row.age, C.gold)
+ 	elseif e.visible then
+-		row.age:SetText("in view")
++		row.age:SetText(pre .. "in view")
+ 		UI.Color(row.age, C.good)
+ 	else
+ 		local s = math.floor(now - (e.last or now))
+-		row.age:SetText(s < 60 and (s .. "s") or s < 3600 and (math.floor(s / 60) .. "m") or "1h")
++		row.age:SetText(pre .. (s < 60 and (s .. "s") or s < 3600 and (math.floor(s / 60) .. "m") or "1h"))
+ 		UI.Color(row.age, C.faint)
+ 	end
+ 	row.face:SetAlpha((e.visible or e.remote) and 1 or 0.5)
+--- a/Enemies.lua
++++ b/Enemies.lua
+@@ -108,13 +108,21 @@
+ 		Enemies.hidden.guid = Enemies.hidden.guid + 1
+ 		return
+ 	end
++	-- WoWMentor: a player still loading in reads as "Unknown". Leave them untracked until the real name arrives;
++	-- the one-second rescan below picks them up then (before, a plate read too early was never read again).
++	local fullName = ns.UnitFullName(unit)
++	if fullName == UNKNOWNOBJECT or fullName == UKNOWNBEING or fullName == "Unknown" then fullName = nil end
++	if not fullName and not (info[guid] and info[guid].name) then
++		Enemies.hidden.name = Enemies.hidden.name + 1
++		tracked[unit] = nil
++		return
++	end
+ 	tracked[unit] = guid
+ 
+ 	local entry = info[guid] or {}
+ 	info[guid] = entry
+ 	entry.seen = GetTime()
+-	entry.name = ns.UnitFullName(unit) or entry.name
+-	if not entry.name then Enemies.hidden.name = Enemies.hidden.name + 1 end
++	entry.name = fullName or entry.name
+ 	entry.class = Readable(select(2, UnitClass(unit))) or entry.class
+ 	local raceName, raceFile = UnitRace(unit)
+ 	entry.race = Readable(raceFile) or entry.race
+@@ -261,6 +269,9 @@
+ 	end
+ 	for i = 1, 40 do
+ 		local p = "nameplate" .. i
++		-- WoWMentor: like Spy, look again every second at enemy players' plates that are not on the list yet (read too early,
++		-- while the player was still loading in, or the faction was not known yet)
++		if not tracked[p] and UnitExists(p) and Readable(UnitIsPlayer(p)) == true then Track(p) end
+ 		if UnitExists(p) and Readable(UnitIsPlayer(p)) == true and Readable(UnitIsFriend("player", p)) == true then Track(p .. "target")
+ 		else tracked[p .. "target"] = nil end
+ 	end
