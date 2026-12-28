@@ -1,0 +1,23 @@
+--- a/ExtraSkins.lua
++++ b/ExtraSkins.lua
+@@ -1528,8 +1528,12 @@
+ -- at the same size and place. So the icon is the original art, untouched
+ -- and not zoomed, and only the outer frame is dark.
+ S.minimapRims=S.minimapRims or {}
++-- WoWMentor fix: the copies this draws are never rimmed themselves (the addon list button's loop
++-- picked them up on every redraw and stacked one more each time, until a show or hide overflowed the stack).
++S.rimCopies=S.rimCopies or {}
+ local FRAME=.13
+ function S:MinimapButtonRim(texture)
++    if self.rimCopies[texture] then return end
+     local rec=self.minimapRims[texture]
+     local parent=texture.GetParent and texture:GetParent()
+     if not rec then
+@@ -1537,6 +1541,7 @@
+         rec={}
+         -- Above the picture (and the button's other art), below its text.
+         rec.inner=parent:CreateTexture(nil,"OVERLAY",nil,-8)
++        self.rimCopies[rec.inner]=true
+         -- Rounded corners: the copy's square corners held a little of the
+         -- bronze rim (the rim is round).
+         if parent.CreateMaskTexture and rec.inner.AddMaskTexture then
