@@ -3682,6 +3682,12 @@ function UI.comboThreats()
 		byKey[k] = info; info.key = k
 		-- in a group the game hides who a mob is attacking, so every enemy nameplate that is in combat belongs to the fight
 		local inFight = info.onMe or info.onPet or info.onParty or by or (grouped and u:sub(1, 9) == "nameplate" and not info.player)
+		-- solo, the same: inside dungeons the game also hides from him who a mob attacks, so while he is fighting, a hostile mob
+		-- nameplate whose target is hidden belongs to his fight (28 Dec 2026: two mobs pulled in the Stockade showed as one)
+		if not inFight and not grouped and u:sub(1, 9) == "nameplate" and not info.player and truthy(call(UnitAffectingCombat, "player")) then
+			local whoHidden = tri(call(UnitIsUnit, u .. "target", "player")) == nil or tri(call(UnitIsUnit, u .. "target", "pet")) == nil
+			if whoHidden then inFight = true end
+		end
 		-- is it fighting? When the game hides that, a mob that has a target is fighting; when that is hidden too, it is counted.
 		local fighting = tri(call(UnitAffectingCombat, u))
 		if fighting == nil then fighting = tri(call(UnitExists, u .. "target")); if fighting == nil then fighting = true end end
