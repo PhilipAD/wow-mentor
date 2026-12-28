@@ -152,6 +152,22 @@ local function snap(tag)
 		pet_action_cooldown_1 = callfields(GetPetActionCooldown, 1),
 		pet_action_1 = callfields(GetPetActionInfo, 1),
 	}
+	-- 28 Dec 2026: the three checks that decide how DoT timers, the DoT-fell-off sound and per-plate range get built
+	do
+		local UA = C_UnitAuras or {}
+		local P = {}
+		local okI, ids = pcall(UA.GetUnitAuraInstanceIDs or function() error("missing") end, "target", "HARMFUL|PLAYER")
+		P.target_dot_ids = okI and (type(ids) == "table" and inspectTable(ids, 8) or kind(ids)) or ("error: " .. tostring(ids):sub(1, 80))
+		if okI and type(ids) == "table" and ids[1] ~= nil then
+			P.first_dot_duration = callfields(UA.GetAuraDuration, "target", ids[1])
+			local okD, d = pcall(UA.GetAuraDataByAuraInstanceID or function() error("missing") end, "target", ids[1])
+			P.first_dot_data = okD and (type(d) == "table" and inspectTable(d, 16) or kind(d)) or ("error: " .. tostring(d):sub(1, 80))
+		end
+		P.add_aura_sound_exists = type(UA.AddAuraSound) == "function" or (C_Sound and type(C_Sound.AddAuraSound) == "function") or false
+		P.spell_cooldown_duration_686 = callfields(C_Spell and C_Spell.GetSpellCooldownDuration, 686)
+		for i = 1, 3 do P["range_corruption_nameplate" .. i] = callfields(C_Spell and C_Spell.IsSpellInRange, "Corruption", "nameplate" .. i) end
+		R.probe_dec28 = P
+	end
 	-- nameplates & frames: can we read positions / castbar text?
 	R.frames = {}
 	do
