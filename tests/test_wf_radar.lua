@@ -62,5 +62,27 @@ check(yards(function() return { lo = 20, hi = 30 } end) == 25, "a bracket only: 
 check(yards(function() return { lo = 30 } end) == "30+", "only a floor: 30+")
 check(yards(nil, function(_, i) return i == 4 end) == 28, "without WoW Feed: the game's 28-yard check")
 check(yards(nil, function() return false end) == "28+", "farther than every check: 28+")
+
+-- nameplate settings: the radar raises the player plate distance and keeps fighting enemies' plates off screen,
+-- and puts both back when its range setting is switched off
+do
+	local cv = { nameplateMaxDistance = "60", nameplatePlayerMaxDistance = "40", nameplateShowOffscreen = "0" }
+	C_CVar = { GetCVar = function(n) return cv[n] end, SetCVar = function(n, v) cv[n] = v end, GetCVarBool = function(n) return cv[n] == "1" end }
+	InCombatLockdown = function() return false end
+	local a2 = src:find("local PLATE_CVAR = ")
+	local b2 = src:find("\nfunction Radar:PlateRange", a2)
+	local settings = { radar = true, radarPlateRange = true }
+	local ns2 = { db = {} }
+	local env2 = setmetatable({ Readable = function(v) return v end, S = function() return settings end, ns = ns2 }, { __index = _G })
+	local f = assert(loadstring(src:sub(a2, b2) .. "\nreturn ApplyPlateRange"))
+	setfenv(f, env2)
+	local apply = f()
+	apply()
+	check(cv.nameplatePlayerMaxDistance == "60", "player plate distance raised to 60: " .. tostring(cv.nameplatePlayerMaxDistance))
+	check(cv.nameplateShowOffscreen == "1", "plates of enemies fighting you stay when you look away")
+	settings.radarPlateRange = false
+	apply()
+	check(cv.nameplatePlayerMaxDistance == "40" and cv.nameplateShowOffscreen == "0", "both put back when switched off")
+end
 if fails > 0 then os.exit(1) end
 print("radar ok")

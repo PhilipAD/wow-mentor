@@ -143,6 +143,30 @@ local function ApplyPlateRange()
 		SetPlateRange(ns.db.plateRangeBefore)
 		ns.db.plateRangeBefore = nil
 	end
+	-- WoWMentor: two more settings with the same switch (old values put back when it is off):
+	--   nameplatePlayerMaxDistance: players have their own nameplate distance limit on Forever, raised like the one above;
+	--   nameplateShowOffscreen: keeps the nameplate of anyone fighting you or your group while you look away, so the radar
+	--   keeps them "in view" and keeps their distance live (the game gives no nameplate to an idle player behind the camera).
+	if not (C_CVar and C_CVar.GetCVar and C_CVar.SetCVar) then return end
+	local on = (S().radar or S().guildIcons) and S().radarPlateRange
+	ns.db.plateExtraBefore = ns.db.plateExtraBefore or {}
+	local before = ns.db.plateExtraBefore
+	for _, c in ipairs({ { "nameplatePlayerMaxDistance", 60, true }, { "nameplateShowOffscreen", 1 } }) do
+		local name, want, atLeast = c[1], c[2], c[3]
+		local ok, v = pcall(C_CVar.GetCVar, name)
+		local cur = ok and tonumber(Readable(v))
+		if cur then
+			if on then
+				if (atLeast and cur < want) or (not atLeast and cur ~= want) then
+					if before[name] == nil then before[name] = cur end
+					pcall(C_CVar.SetCVar, name, tostring(want))
+				end
+			elseif before[name] ~= nil then
+				pcall(C_CVar.SetCVar, name, tostring(before[name]))
+				before[name] = nil
+			end
+		end
+	end
 end
 
 function Radar:PlateRange() return GetPlateRange() end

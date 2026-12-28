@@ -11,5 +11,10 @@ changes.diff is against the copy that was installed before this change.
   The number comes from WoW Feed's range estimate (WoWFeedUI.rangeNow: nameplate size checked against the game's range
   checks) when WoW Feed is loaded, else the game's 10/11/28-yard checks. "30+" means farther than every check. Out of
   view the row keeps the last known number; guildmates' and combat-log sightings show their own distance.
+- Radar.lua: with "Extend nameplate range" on, two more game settings are set (old values restored when it is off):
+  nameplatePlayerMaxDistance raised to 60 (players have their own plate distance limit), and nameplateShowOffscreen on
+  ("the nameplate is always shown if owner is in combat with player or player's group member"), so enemies fighting you
+  or your group stay in view and keep a live distance while you look away. An idle enemy behind the camera still has no
+  nameplate, so their row still greys out: the game gives addons nothing for them.
 
 Test: tests/test_wf_radar.lua.
