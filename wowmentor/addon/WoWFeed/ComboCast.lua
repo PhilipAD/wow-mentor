@@ -75,8 +75,12 @@ end
 local function sync(atPull)
 	if locked() or not build() then return end
 	local off = db().noCastClicks
-	local fallback = atPull and not off and not rowShown() and S.castLast and S.castPos
+	local shownNow = rowShown()
+	local fallback = atPull and not off and not shownNow and S.castLast and S.castPos
 	S.castPullFallback = fallback and true or false
+	-- the last drawn row is kept whole: a shorter row must not leave an older row's spells behind in the slots after it
+	-- (28 Dec 2026: a curse showed twice after a pull built from such a mix)
+	if shownNow and not off then S.castLast, S.castPos = {}, {} end
 	for i = 1, SLOTS do
 		local b = btn[i]
 		local name = (not off) and S.castSeq and S.castSeq[i] or nil
@@ -142,8 +146,12 @@ ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:SetScript("OnEvent", function(_, e)
 	if e == "PLAYER_REGEN_DISABLED" then
 		pcall(sync, true)               -- the event comes just before the lockdown: last chance to aim
-		local lock = {}
-		if btn then for i = 1, 6 do if btn[i]:IsShown() and btn[i].spell then lock[i] = btn[i].spell else break end end end
+		local lock, seen = {}, {}
+		if btn then for i = 1, 6 do
+			local sp = btn[i]:IsShown() and btn[i].spell
+			if not sp or seen[sp] then break end              -- never the same spell twice in the frozen row
+			seen[sp] = true; lock[i] = sp
+		end end
 		S.castLock = lock
 	else
 		S.castLock = nil

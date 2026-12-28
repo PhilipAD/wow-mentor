@@ -4459,6 +4459,15 @@ local function buildCombo()
 			combo.seq = S.castLock
 			if combo.states then combo.states = UI.comboStates(S.castLock, combo.main and combo.main.guid) end
 		end
+		-- the same spell never twice in the row (whatever built it: a tuned row from the mentor, a curse added for this enemy, the
+		-- row frozen at the pull); its timer state goes with it
+		do
+			local seen, seq2, st2 = {}, {}, combo.states and {} or nil
+			for i, nm in ipairs(combo.seq) do
+				if not seen[nm] then seen[nm] = true; seq2[#seq2 + 1] = nm; if st2 then st2[#seq2] = combo.states[i] end end
+			end
+			if #seq2 < #combo.seq then S.rowDupes = (S.rowDupes or 0) + 1; combo.seq = seq2; if st2 then combo.states = st2 end end
+		end
 		S.castSeq = {}
 		local live = combo.states ~= nil
 		for i, name in ipairs(combo.seq) do
@@ -5303,7 +5312,7 @@ function UI.boardTick()
 		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
 	do
 		local D = S.hitDiag
-		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | cast row at pull: " .. (S.castPullFallback == nil and "-" or S.castPullFallback and "from last drawn" or "drawn") .. ", window moved back " .. (S.castPinMoves or 0)) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
+		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | cast row at pull: " .. (S.castPullFallback == nil and "-" or S.castPullFallback and "from last drawn" or "drawn") .. ", window moved back " .. (S.castPinMoves or 0) .. ", repeated spells removed " .. (S.rowDupes or 0)) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
 			D.api == nil and "untested" or (D.api and "yes" or "NO"), D.bound, D.intactRows, D.rowsNow, D.lost, D.resets, D.rebound, D.resetRefused, D.refused, D.hooks, D.hoverYes, D.hoverNo, D.err and (", " .. D.err) or "")
 	end
 	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon

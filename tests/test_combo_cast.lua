@@ -94,4 +94,15 @@ GetTime = function() return 100.3 end
 le.scripts.OnUpdate(le, 0.3)
 assert(#sent == 1 and sent[1][1] == "cast_click" and sent[1][2].result == "refused: Out of range." and sent[1][2].spell == "Curse of Weakness", "click logged with the game's answer")
 assert(WoWFeedDB.castClicks[#WoWFeedDB.castClicks].onIcon == true, "kept in saved log")
+-- a long row, then a shorter one, then a pull with no row on screen: the fallback is the short row only, never a mix
+lock = false
+S.castSeq = { "Corruption", "Bane of Agony", "Curse of Weakness", "Immolate", "Drain Life" }; S.castTex = { icon(100), icon(134), icon(168), icon(202), icon(236) }
+WoWFeedUI.castSync()
+S.castSeq = { "Curse of Weakness", "Corruption" }; S.castTex = { icon(100), icon(134) }
+WoWFeedUI.castSync()
+S.castTex[1].shown = false; S.castTex[2].shown = false
+ev.scripts.OnEvent(ev, "PLAYER_REGEN_DISABLED")
+local L = S.castLock
+assert(L[1] == "Curse of Weakness" and L[2] == "Corruption" and L[3] == nil, "fallback = the last row only: " .. table.concat(L, ","))
+lock = false; ev.scripts.OnEvent(ev, "PLAYER_REGEN_ENABLED")
 io.stdout:write("combo cast ok\n")
