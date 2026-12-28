@@ -1028,7 +1028,8 @@ local function rangeFrame(P)
 	for i = 1, 4 do f.edge[i] = f:CreateTexture(nil, "OVERLAY"); f.edge[i]:SetColorTexture(1, 0.15, 0.1, 1) end
 	f.dist = f:CreateFontString(nil, "OVERLAY"); f.dist:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 14, "OUTLINE")
 	f.adv = f:CreateFontString(nil, "OVERLAY"); f.adv:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 12, "OUTLINE"); f.adv:SetJustifyH("LEFT")
-	f.acc = 0
+	f.near = f:CreateFontString(nil, "OVERLAY"); f.near:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 11, "OUTLINE"); f.near:SetJustifyH("LEFT")
+	f.acc, f.nearAt = 0, 0
 	f:SetScript("OnUpdate", function(self, el)
 		self.acc = self.acc + el
 		if self.acc < 0.1 then return end
@@ -1039,8 +1040,46 @@ local function rangeFrame(P)
 	P.range = f
 	return f
 end
+-- How many live enemies on nameplates each of your spells reaches (added 28 Dec 2026). The game's per-spell range check on a
+-- plate is a plain yes/no even in combat (APIAudit, 28 Dec). Howl of Terror (10 yd) falls back to the 10-yard interact check
+-- until it is learned (level 40).
+local NEAR = { { "Howl", "Howl of Terror", 10 }, { "Fear", "Fear", 20 }, { "DoTs", "Corruption", 30 } }
+local function inRangeOf(spell, yd, u)
+	local ok, r = pcall(C_Spell.IsSpellInRange, spell, u)
+	if ok and type(r) == "boolean" and not (issecretvalue and issecretvalue(r)) then return r end
+	if yd == 10 then
+		local ok2, r2 = pcall(CheckInteractDistance, u, 3)
+		if ok2 and type(r2) == "boolean" and not (issecretvalue and issecretvalue(r2)) then return r2 end
+	end
+	return nil
+end
+function UI.nearbyCounts()
+	if not (C_Spell and C_Spell.IsSpellInRange) then return nil end
+	local n, seen = { 0, 0, 0 }, 0
+	for i = 1, 40 do
+		local u = "nameplate" .. i
+		if truthy(call(UnitExists, u)) and truthy(call(UnitCanAttack, "player", u)) and not truthy(call(UnitIsDead, u)) then
+			seen = seen + 1
+			for k, s in ipairs(NEAR) do if inRangeOf(s[2], s[3], u) then n[k] = n[k] + 1 end end
+		end
+	end
+	return n, seen
+end
 function UI.rangeDraw(f)
 	local w, barH = f.w, 12
+	local now = GetTime()
+	if f.near and now >= (f.nearAt or 0) then                       -- twice a second is plenty for a count
+		f.nearAt = now + 0.5
+		local n, seen = UI.nearbyCounts()
+		if n and seen > 0 then
+			local parts = {}
+			for k, s in ipairs(NEAR) do
+				local c = n[k] > 0 and ((k == 1 and n[k] >= 2) and "|cff4cd94c" or "|cffffffff") or "|cff6f6f6f"
+				parts[#parts + 1] = c .. s[1] .. " " .. n[k] .. "|r"
+			end
+			f.near:SetText("|cff9a9a9ain reach of " .. seen .. " enemies:|r  " .. table.concat(parts, "  "))
+		else f.near:SetText("") end
+	end
 	local hostile = truthy(call(UnitExists, "target")) and truthy(call(UnitCanAttack, "player", "target")) and not truthy(call(UnitIsDead, "target"))
 	local zones = GENERIC
 	if hostile and truthy(call(UnitIsPlayer, "target")) then
@@ -1099,10 +1138,12 @@ render.rangebar = function(P, c, x, w, y)
 	e[4]:ClearAllPoints(); e[4]:SetPoint("TOPLEFT", f, "TOPLEFT", w, 2); e[4]:SetSize(2, 16)
 	f.dist:ClearAllPoints(); f.dist:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -16)
 	f.adv:ClearAllPoints(); f.adv:SetPoint("LEFT", f.dist, "RIGHT", 8, 0); f.adv:SetPoint("RIGHT", f, "RIGHT", 0, 0)
-	f.zonesFor = nil
+	f.near:ClearAllPoints(); f.near:SetPoint("TOPLEFT", f.dist, "BOTTOMLEFT", 0, -2); f.near:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+	f.zonesFor, f.nearAt = nil, 0
+	f:SetSize(w, 48)
 	f:Show()
 	pcall(UI.rangeDraw, f)
-	return 36
+	return 50
 end
 end
 -- a plain filled bar (0 to 1) drawn from a number the window already holds (the idle meter)
@@ -4074,6 +4115,20 @@ function UI.comboFor(threats, pet, me)
 		end
 		res.title = (quiet and "Player nearby" or "Player") .. (t.class and CLASS_NAME[t.class] and (": " .. CLASS_NAME[t.class]) or "") .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
 		res.seq, res.note, res.tuned = rowFor("pvp:" .. (t.class or "?"), c[1], c[2])
+		do   -- his spec, from WarlockSense's out-of-combat inspect (added 28 Dec 2026): shown in the title, and a healer or tank changes the plan
+			local okS, sp, role = pcall(function()
+				local db = rawget(_G, "WarlockSenseDB")
+				local rec = type(t.name) == "string" and db and db.inspect and db.inspect[t.name]
+				if not (rec and type(rec.spec) == "number" and rec.spec > 0 and GetSpecializationInfoByID) then return nil end
+				local _, nm, _, _, rl = GetSpecializationInfoByID(rec.spec)
+				return nm, rl
+			end)
+			if okS and type(sp) == "string" and not (issecretvalue and issecretvalue(sp)) then
+				res.title = res.title .. " (" .. sp .. ")"
+				if role == "HEALER" then res.note = "Healer: Curse of Tongues on him, Spell Lock his big heal, keep every DoT up so he heals instead of casting. " .. (res.note or "")
+				elseif role == "TANK" then res.note = "Tank spec: low damage, long fight. Full DoTs and drain; do not waste Death Coil early. " .. (res.note or "") end
+			end
+		end
 	elseif n >= 4 then
 		res.title = n .. " on you: too many"
 		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Rain of Fire", "Drain Life" }), "Fear one, DoT the rest, back away. Leave if it turns."
