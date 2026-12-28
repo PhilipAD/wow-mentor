@@ -5312,7 +5312,7 @@ function UI.boardTick()
 		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
 	do
 		local D = S.hitDiag
-		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | cast row at pull: " .. (S.castPullFallback == nil and "-" or S.castPullFallback and "from last drawn" or "drawn") .. ", window moved back " .. (S.castPinMoves or 0) .. ", repeated spells removed " .. (S.rowDupes or 0)) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
+		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | cast row at pull: " .. (S.castPullFallback == nil and "-" or S.castPullFallback and "from last drawn" or "drawn") .. ", window moved back " .. (S.castPinMoves or 0) .. ", repeated spells removed " .. (S.rowDupes or 0) .. ", DoTs found on by a refused cast " .. (S.bounceFixes or 0)) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
 			D.api == nil and "untested" or (D.api and "yes" or "NO"), D.bound, D.intactRows, D.rowsNow, D.lost, D.resets, D.rebound, D.resetRefused, D.refused, D.hooks, D.hoverYes, D.hoverNo, D.err and (", " .. D.err) or "")
 	end
 	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
@@ -5343,8 +5343,38 @@ end
 -- redraw when the target changes at once, and a few times a second while anything is engaged (the driver calls comboTick)
 local comboEv = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
-	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE", "UNIT_COMBAT" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
+	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE", "UNIT_COMBAT", "UI_ERROR_MESSAGE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
+-- The game refused a DoT because it is already on the target ("A more powerful spell is already active"): it IS on him, so the
+-- row shows it as up. The window lost track of it (the game hides enemy auras in combat; a DoT cast before the window saw the
+-- target, or through a nameplate that was recycled). 28 Dec 2026: six Bane of Agony clicks failed this way, the icon never greyed.
+function UI.comboBounce(e, a1, a2, spellID)
+	local t = now()
+	if e == "UI_ERROR_MESSAGE" then
+		local msg = plainStr(type(a2) == "string" and a2 or a1)
+		local want = plainStr(rawget(_G, "SPELL_FAILED_AURA_BOUNCED"))
+		if not msg or not ((want and msg == want) or msg:lower():find("more powerful", 1, true)) then return end
+		S.bounceAt = t
+	elseif e == "UNIT_SPELLCAST_FAILED" and a1 == "player" then
+		local nm
+		pcall(function() if spellID and not (issecretvalue and issecretvalue(spellID)) then local info = C_Spell.GetSpellInfo(spellID); nm = plainStr(info and info.name) end end)
+		if not nm then return end
+		S.failCast = { spell = nm, at = t, key = truthy(call(UnitExists, "target")) and (UI.unitKey("target")) or nil }
+	else return end
+	local f = S.failCast
+	if f and S.bounceAt and math.abs(S.bounceAt - f.at) < 0.6 and DUR[f.spell] and f.key then
+		local g = S.myDots[f.key]; if not g then g = {}; S.myDots[f.key] = g end
+		if CURSES[f.spell] then for k in pairs(g) do if CURSES[k] and k ~= f.spell then g[k] = nil end end end   -- one curse per target
+		local cur = g[f.spell]
+		if not cur or (DUR[f.spell] - (t - cur.at)) <= 0 then
+			g[f.spell] = { at = t - DUR[f.spell] * 0.5, seen = false, bounced = true }       -- time left unknown: half of it
+			S.bounceFixes = (S.bounceFixes or 0) + 1; S.comboDue = 0
+		end
+		S.failCast, S.bounceAt = nil, nil
+	end
+end
 comboEv:SetScript("OnEvent", function(_, e, unit, a2, spellID, a4, a5)
+	if e == "UI_ERROR_MESSAGE" or e == "UNIT_SPELLCAST_FAILED" then pcall(UI.comboBounce, e, unit, a2, spellID) end
+	if e == "UI_ERROR_MESSAGE" then return end
 	if e == "UNIT_COMBAT" then                                 -- many a second: only a miss on the enemy he just cast at redraws
 		if S.pendingHit then local ok, hit = pcall(UI.comboCombatText, unit, a2, a5); if ok and hit then S.comboDue = 0 end end
 		return

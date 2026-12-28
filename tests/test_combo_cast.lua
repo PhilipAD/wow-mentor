@@ -105,4 +105,13 @@ ev.scripts.OnEvent(ev, "PLAYER_REGEN_DISABLED")
 local L = S.castLock
 assert(L[1] == "Curse of Weakness" and L[2] == "Corruption" and L[3] == nil, "fallback = the last row only: " .. table.concat(L, ","))
 lock = false; ev.scripts.OnEvent(ev, "PLAYER_REGEN_ENABLED")
+-- "failed" first, then the game's reason: both kept
+sent = {}
+GetTime = function() return 200 end
+WoWFeedUI.logCastClick("row 2", "Bane of Agony", true)
+le.scripts.OnEvent(le, "UNIT_SPELLCAST_FAILED", "player", "x", 980)
+le.scripts.OnEvent(le, "UI_ERROR_MESSAGE", 51, "A more powerful spell is already active")
+GetTime = function() return 201 end
+le.scripts.OnUpdate(le, 0.3)
+assert(sent[1] and sent[1][2].result:find("already active", 1, true), "reason kept: " .. tostring(sent[1] and sent[1][2].result))
 io.stdout:write("combo cast ok\n")

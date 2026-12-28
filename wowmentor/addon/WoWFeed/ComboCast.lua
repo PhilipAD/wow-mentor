@@ -228,12 +228,16 @@ end
 local logEv = CreateFrame("Frame")
 for _, e in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UI_ERROR_MESSAGE" }) do pcall(logEv.RegisterEvent, logEv, e) end
 logEv:SetScript("OnEvent", function(_, e, a1, a2, a3)
-	if not pend or pend.result then return end
+	if not pend then return end
 	if e == "UI_ERROR_MESSAGE" then
 		local msg = plain(type(a2) == "string" and a2 or a1)
-		if type(msg) == "string" then pend.result = "refused: " .. msg end
+		if type(msg) ~= "string" then return end
+		-- the game's reason, also when its "failed" signal came first (28 Dec 2026: six failed Banes logged without a reason)
+		if not pend.result then pend.result = "refused: " .. msg
+		elseif pend.result:sub(1, 7) == "failed:" and not pend.result:find(" %- ") then pend.result = pend.result .. " - " .. msg end
 		return
 	end
+	if pend.result then return end
 	if a1 ~= "player" then return end
 	local name
 	pcall(function() local info = C_Spell.GetSpellInfo(a3); name = plain(info and info.name) end)
@@ -243,7 +247,7 @@ logEv:SetScript("OnEvent", function(_, e, a1, a2, a3)
 end)
 logEv:SetScript("OnUpdate", function()
 	if not hooked then pcall(hookButtons) end
-	if pend and GetTime and (GetTime() - pend.t0 > 0.8 or (pend.result and GetTime() - pend.t0 > 0.15)) then pcall(finish) end
+	if pend and GetTime and (GetTime() - pend.t0 > 0.8 or (pend.result and pend.result:sub(1, 7) ~= "failed:" and GetTime() - pend.t0 > 0.15)) then pcall(finish) end
 end)
 local oldSlash = SlashCmdList.WFCAST
 SlashCmdList.WFCAST = function(msg)
