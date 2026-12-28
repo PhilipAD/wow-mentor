@@ -66,7 +66,7 @@ check(yards(nil, function() return false end) == "28+", "farther than every chec
 -- nameplate settings: the radar raises the player plate distance and keeps fighting enemies' plates off screen,
 -- and puts both back when its range setting is switched off
 do
-	local cv = { nameplateMaxDistance = "60", nameplatePlayerMaxDistance = "40", nameplateShowOffscreen = "0" }
+	local cv = { nameplateMaxDistance = "60", nameplatePlayerMaxDistance = "40", nameplateShowOffscreen = "0", nameplateMaxVerticalDistance = "30", nameplateTargetBehindMaxDistance = "0.1" }
 	C_CVar = { GetCVar = function(n) return cv[n] end, SetCVar = function(n, v) cv[n] = v end, GetCVarBool = function(n) return cv[n] == "1" end }
 	InCombatLockdown = function() return false end
 	local a2 = src:find("local PLATE_CVAR = ")
@@ -80,9 +80,12 @@ do
 	apply()
 	check(cv.nameplatePlayerMaxDistance == "60", "player plate distance raised to 60: " .. tostring(cv.nameplatePlayerMaxDistance))
 	check(cv.nameplateShowOffscreen == "1", "plates of enemies fighting you stay when you look away")
+	check(cv.nameplateMaxVerticalDistance == "0", "no height cutoff for plates")
+	check(cv.nameplateMaxVerticalDistanceAtMaxRange == nil, "a setting the client doesn't have is left alone")
+	check(cv.nameplateTargetBehindMaxDistance == "60", "target's plate kept behind the camera out to 60")
 	settings.radarPlateRange = false
 	apply()
-	check(cv.nameplatePlayerMaxDistance == "40" and cv.nameplateShowOffscreen == "0", "both put back when switched off")
+	check(cv.nameplatePlayerMaxDistance == "40" and cv.nameplateShowOffscreen == "0" and cv.nameplateMaxVerticalDistance == "30" and cv.nameplateTargetBehindMaxDistance == "0.1", "all put back when switched off")
 end
 if fails > 0 then os.exit(1) end
 print("radar ok")

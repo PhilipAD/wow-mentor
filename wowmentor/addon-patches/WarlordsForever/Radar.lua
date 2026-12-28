@@ -151,7 +151,13 @@ local function ApplyPlateRange()
 	local on = (S().radar or S().guildIcons) and S().radarPlateRange
 	ns.db.plateExtraBefore = ns.db.plateExtraBefore or {}
 	local before = ns.db.plateExtraBefore
-	for _, c in ipairs({ { "nameplatePlayerMaxDistance", 60, true }, { "nameplateShowOffscreen", 1 } }) do
+	-- nameplateMaxVerticalDistance(AtMaxRange) 0: Forever 1.60.1 beta 5 hides plates of non-target units far above or below you
+	--   (Blizzard's notes: "a value of 0 disables the check"), so enemies on ledges, hills and bridges get plates again;
+	-- nameplateTargetBehindMaxDistance: how far your target's plate stays while they are behind the camera (default 0.1).
+	-- A setting this client doesn't have reads as nil and is skipped.
+	for _, c in ipairs({ { "nameplatePlayerMaxDistance", 60, true }, { "nameplateShowOffscreen", 1 },
+		{ "nameplateMaxVerticalDistance", 0 }, { "nameplateMaxVerticalDistanceAtMaxRange", 0 },
+		{ "nameplateTargetBehindMaxDistance", 60, true } }) do
 		local name, want, atLeast = c[1], c[2], c[3]
 		local ok, v = pcall(C_CVar.GetCVar, name)
 		local cur = ok and tonumber(Readable(v))

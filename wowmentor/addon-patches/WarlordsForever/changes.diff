@@ -1,6 +1,6 @@
 --- a/Radar.lua
 +++ b/Radar.lua
-@@ -143,6 +143,30 @@
+@@ -143,6 +143,36 @@
  		SetPlateRange(ns.db.plateRangeBefore)
  		ns.db.plateRangeBefore = nil
  	end
@@ -12,7 +12,13 @@
 +	local on = (S().radar or S().guildIcons) and S().radarPlateRange
 +	ns.db.plateExtraBefore = ns.db.plateExtraBefore or {}
 +	local before = ns.db.plateExtraBefore
-+	for _, c in ipairs({ { "nameplatePlayerMaxDistance", 60, true }, { "nameplateShowOffscreen", 1 } }) do
++	-- nameplateMaxVerticalDistance(AtMaxRange) 0: Forever 1.60.1 beta 5 hides plates of non-target units far above or below you
++	--   (Blizzard's notes: "a value of 0 disables the check"), so enemies on ledges, hills and bridges get plates again;
++	-- nameplateTargetBehindMaxDistance: how far your target's plate stays while they are behind the camera (default 0.1).
++	-- A setting this client doesn't have reads as nil and is skipped.
++	for _, c in ipairs({ { "nameplatePlayerMaxDistance", 60, true }, { "nameplateShowOffscreen", 1 },
++		{ "nameplateMaxVerticalDistance", 0 }, { "nameplateMaxVerticalDistanceAtMaxRange", 0 },
++		{ "nameplateTargetBehindMaxDistance", 60, true } }) do
 +		local name, want, atLeast = c[1], c[2], c[3]
 +		local ok, v = pcall(C_CVar.GetCVar, name)
 +		local cur = ok and tonumber(Readable(v))
@@ -31,7 +37,7 @@
  end
  
  function Radar:PlateRange() return GetPlateRange() end
-@@ -480,6 +504,28 @@
+@@ -480,6 +510,28 @@
  	end
  end
  
@@ -60,7 +66,7 @@
  local function Scan()
  	if not active then return end
  	local now = GetTime()
-@@ -491,6 +537,9 @@
+@@ -491,6 +543,9 @@
  			if info and info.name then
  				local e = Upsert(guid, info, true, Readable(UnitIsDeadOrGhost(unit)) == true)
  				if e then
@@ -70,7 +76,7 @@
  					seenNow[e.key] = true
  					UpdateTarget(e, unit)
  				end
-@@ -1199,7 +1248,7 @@
+@@ -1199,7 +1254,7 @@
  	row.name:SetWordWrap(false)
  	row.sub = UI.Text(face, F.small)
  	row.sub:SetPoint("BOTTOMLEFT", 16, 4)
@@ -79,7 +85,7 @@
  	row.sub:SetWordWrap(false)
  	row.age = UI.Text(face, F.small, "RIGHT")
  	row.age:SetPoint("BOTTOMRIGHT", -10, 4)
-@@ -1281,15 +1330,18 @@
+@@ -1281,15 +1336,18 @@
  		if anchor then row.heal:SetPoint("RIGHT", anchor, "LEFT", -4, 0) else row.heal:SetPoint("TOPRIGHT", -10, -5) end
  	end
  

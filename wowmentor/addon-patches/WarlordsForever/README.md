@@ -16,5 +16,8 @@ changes.diff is against the copy that was installed before this change.
   ("the nameplate is always shown if owner is in combat with player or player's group member"), so enemies fighting you
   or your group stay in view and keep a live distance while you look away. An idle enemy behind the camera still has no
   nameplate, so their row still greys out: the game gives addons nothing for them.
+- Also: nameplateMaxVerticalDistance and nameplateMaxVerticalDistanceAtMaxRange set to 0 (Forever beta 5 stopped showing
+  plates for non-target units far above or below you; Blizzard: "a value of 0 disables the check"), and
+  nameplateTargetBehindMaxDistance raised from 0.1 to 60 (your target's plate stays while they are behind the camera).
 
 Test: tests/test_wf_radar.lua.
