@@ -3816,7 +3816,10 @@ local CAST_COLOR = { casting = "#f5c518", landed = "#5fd35f" }
 -- "on the target, do not recast" for the whole duration. UNIT_COMBAT (the floating combat text on a unit) reports MISS, RESIST,
 -- IMMUNE, EVADE... with the spell school: one on the enemy he just cast at, in that spell's school, within the flight time, undoes
 -- the cast and lights the cell red until he recasts. (kept on UI, not as file locals: this file is at Lua's 200-locals limit)
-UI.MISS_KIND = { MISS = true, RESIST = true, IMMUNE = true, EVADE = true, DODGE = true, PARRY = true, DEFLECT = true, REFLECT = true }
+-- Only outcomes a spell can have: a dodge, parry or deflect is always a melee swing (his demon's, a party member's), never his DoT.
+UI.MISS_KIND = { MISS = true, RESIST = true, IMMUNE = true, EVADE = true, REFLECT = true }
+-- outcomes that are his spell's even when the game does not say the school: only spells are resisted or reflected
+UI.SPELL_ONLY = { RESIST = true, REFLECT = true }
 UI.SPELL_SCHOOL = { ["Corruption"] = 32, ["Bane of Agony"] = 32, ["Siphon Life"] = 32, ["Drain Life"] = 32, ["Drain Soul"] = 32, ["Drain Mana"] = 32,
 	["Shadow Bolt"] = 32, ["Death Coil"] = 32, ["Fear"] = 32, ["Howl of Terror"] = 32, ["Shadowburn"] = 32, ["Wrack"] = 32,
 	["Curse of Weakness"] = 32, ["Curse of Tongues"] = 32, ["Curse of Recklessness"] = 32, ["Curse of the Elements"] = 32, ["Curse of Doom"] = 32,
@@ -3835,6 +3838,9 @@ function UI.comboCombatText(unit, action, school)
 	S.missDiag.seen = S.missDiag.seen + 1
 	local want, sch = UI.SPELL_SCHOOL[p.spell], plainNum(school)
 	if want and sch and sch > 0 and sch ~= want then return false end   -- someone else's spell of another school
+	-- school not reported: a MISS, IMMUNE or EVADE may be his demon's swing (28 Dec 2026: a Bane of Agony that was on the mob showed
+	-- as missed), so only a resist or reflect undoes the DoT then
+	if not (sch and sch > 0) and not UI.SPELL_ONLY[action] then S.missDiag.unsure = (S.missDiag.unsure or 0) + 1; return false end
 	local ok, k = pcall(UI.unitKey, unit)
 	if not ok or k == nil or k ~= p.key then return false end
 	if S.myDots[p.key] then S.myDots[p.key][p.spell] = nil end

@@ -420,6 +420,12 @@ do
 	check(S.lastMiss == nil and UI.comboLeft("Corruption", "mobM") > 10, "the recast clears the miss and times it again")
 	UI.comboCast("Death Coil", "mobM")
 	check(UI.comboCombatText("target", "IMMUNE", 32) == true and UI.comboCooldown("Death Coil") > 100, "a missed Death Coil keeps its real cooldown")
+	-- his demon's swing on the same mob right after his DoT: never undoes it (28 Dec 2026)
+	UI.comboCast("Bane of Agony", "mobM")
+	check(UI.comboCombatText("target", "DODGE", 1) == false and UI.comboLeft("Bane of Agony", "mobM") > 10, "a dodged demon swing does not undo Agony")
+	check(UI.comboCombatText("target", "MISS", nil) == false and UI.comboLeft("Bane of Agony", "mobM") > 10, "a miss with no school does not undo Agony")
+	check(UI.comboCombatText("target", "PARRY", 0) == false and UI.comboLeft("Bane of Agony", "mobM") > 10, "a parry does not undo Agony")
+	check(UI.comboCombatText("target", "RESIST", nil) == true, "a resist with no school is still his spell")
 	S.pendingHit = { spell = "Fear", key = "mobM", at = GetTime() - 5 }
 	check(UI.comboCombatText("target", "MISS", 32) == false and S.pendingHit == nil, "a miss text long after the cast is someone else's")
 	UI.unitKey = oldKey
