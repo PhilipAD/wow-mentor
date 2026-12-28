@@ -419,9 +419,16 @@ local RACIALS = WarlockHudPlayerEffects.Racials
 
 local function RowPlacement(key, mainOrder, utilityOrder)
     local x = Position(mainOrder, key, ICON_SIZE)
-    if x then return rowFrames.hudAnchor, x, ICON_SIZE, true end
+    -- (WoW Mentor: each placed icon gets its hover tooltip, WoWMentor_Hover.lua)
+    if x then
+        if WarlockHudHover then pcall(WarlockHudHover.Spot, rowFrames.hudAnchor, x, ICON_SIZE, key) end
+        return rowFrames.hudAnchor, x, ICON_SIZE, true
+    end
     x = Position(utilityOrder, key, COOLDOWN_ICON_SIZE)
-    if x then return rowFrames.cooldownAnchor, x, COOLDOWN_ICON_SIZE, false end
+    if x then
+        if WarlockHudHover then pcall(WarlockHudHover.Spot, rowFrames.cooldownAnchor, x, COOLDOWN_ICON_SIZE, key) end
+        return rowFrames.cooldownAnchor, x, COOLDOWN_ICON_SIZE, false
+    end
 end
 
 local function MakeBorder(anchor, x, iconSize)
@@ -2198,6 +2205,7 @@ local function Build()
     local _, _, raceID = UnitRace("player")
     for index, racial in ipairs(RACIALS[raceID] or {}) do
         local anchor, x, iconSize = RowPlacement("racial" .. index, mainOrder, cooldownOrder)
+        if x and WarlockHudHover then pcall(WarlockHudHover.Spot, anchor, x, iconSize, "racial" .. index, racial[2]) end
         if x then
         local icon = anchor:CreateTexture(nil, "ARTWORK")
         icon:SetSize(iconSize, iconSize)
@@ -2331,6 +2339,7 @@ local function Build()
             Position(buffOrder, key, BUFF_ICON_SIZE), 0)
         groupBuffIcons.holders = groupBuffIcons.holders or {}
         groupBuffIcons.holders[key] = holder
+        if WarlockHudHover then pcall(WarlockHudHover.Attach, holder, key) end
     end
     local armorX = Position(buffOrder, "armor", BUFF_ICON_SIZE)
     if armorX then
@@ -2392,6 +2401,7 @@ local function Build()
             (index - 1) * (consumeState.size + ICON_SPACING)
                 + consumeState.size / 2, 0)
         consumeHolders[key] = holder
+        if WarlockHudHover then pcall(WarlockHudHover.Attach, holder, key) end
     end
     local foodX = Position(consumeOrder, "wellfed", consumeState.size)
     if foodX then
@@ -2621,6 +2631,7 @@ local function Build()
                         -- buff (mana regen) has the very icon of Shadow and Flame's Shadow (+10% Shadow
                         -- damage), inv_elemental_primal_shadow (Wowhead Forever 1242853, 1293816): blue for mana.
                         local manaProc = proc.key == "soulharvest"
+                        if WarlockHudHover then pcall(WarlockHudHover.Attach, button, proc.key) end
                         if manaProc then auraIcon:SetVertexColor(0.55, 0.75, 1, 1) end
 
                         local glow = CreateFrame("Frame", nil, button)
