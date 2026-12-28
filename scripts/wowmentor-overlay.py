@@ -12,7 +12,8 @@ Every run (launchd, every 30 s):
   * an update  -> (the .toc version changed, or most files were rewritten at once) each of our files is merged
                   three-way with the new author file: base = the old author file, ours, theirs = the new one.
                   Clean -> written. Conflict -> data addons (guide packs) keep ours, so Guidelime's saved step
-                  positions stay right; code addons keep the author's file so nothing breaks. Both are reported.
+                  positions stay right; code addons get the merge with ours winning each clashing block (the
+                  author's other changes kept; the author's new file saved under update-copies/). Both are reported.
 Nothing is ever deleted from the AddOns folder. Each write is atomic.
 
   wowmentor-overlay.py seed <Addon> --base <dir with the author's untouched files> [--kind data|code]
@@ -98,15 +99,16 @@ def ctime(p):
         return 0
 
 
-def merge3(ours, base, theirs, union=False):
+def merge3(ours, base, theirs, union=False, favor_ours=False):
     """(merged bytes, clean?) using git merge-file. A conflict returns clean=False; with union=True (load lists)
-    both sides' lines are kept instead, which is always right for a .toc file list."""
+    both sides' lines are kept instead, which is always right for a .toc file list. favor_ours=True settles each
+    clashing block in our favour and still takes every other change of the author's (git merge-file --ours)."""
     with tempfile.TemporaryDirectory() as t:
         po, pb, pt = (os.path.join(t, n) for n in ("ours", "base", "theirs"))
         for p, b in ((po, ours), (pb, base), (pt, theirs)):
             with open(p, "wb") as f:
                 f.write(b)
-        r = subprocess.run(["git", "merge-file", "-p"] + (["--union"] if union else []) +
+        r = subprocess.run(["git", "merge-file", "-p"] + (["--union"] if union else []) + (["--ours"] if favor_ours else []) +
                            ["-L", "ours", "-L", "base", "-L", "update", po, pb, pt],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if r.returncode < 0 or r.returncode > 127:
@@ -251,8 +253,16 @@ class Addon:
                 write_atomic(dst, ours)
                 report.append((self.name, "CONFLICT-kept-ours", rel))
             else:
-                report.append((self.name, "CONFLICT-kept-update", rel))
+                # code: our change must survive every update. Where our lines and the author's new lines clash, ours
+                # win; the author's other changes in the file are kept. The author's new file is saved next to the
+                # store (update-copies/) so it can be looked at, and the alert says so.
+                won, _ = merge3(ours, old, theirs, favor_ours=True)
+                write_atomic(dst, won)
+                write_atomic(self.opath(rel), won)
+                write_atomic(os.path.join(self.store, "update-copies", rel), theirs)
+                f["ours"] = hashlib.md5(won).hexdigest()
                 f["pending"] = True
+                report.append((self.name, "CONFLICT-ours-won", rel))
             f["base"] = hashlib.md5(theirs).hexdigest()
         shutil.rmtree(os.path.join(self.store, "base"), ignore_errors=True)
         for rel, b in new_base.items():
@@ -305,6 +315,10 @@ def main(argv=None):
         elif a.cmd == "forget":
             ad = Addon(a.addon)
             ad.state.get("files", {}).pop(a.path, None)
+            try:
+                os.remove(ad.opath(a.path))                 # no stale copy of ours left behind to mislead anyone
+            except OSError:
+                pass
             ad.save()
             log("%s: no longer protecting %s" % (a.addon, a.path))
         elif a.cmd == "status":

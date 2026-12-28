@@ -91,13 +91,19 @@ class OverlayTest(unittest.TestCase):
         self.assertIn("step 30 (our fix)", get(self.a, "Guides/A.lua"))
         self.assertIn(("Pack", "CONFLICT-kept-ours", "Guides/A.lua"), rep)
 
-    def test_conflict_in_code_keeps_the_update(self):
+    def test_conflict_in_code_keeps_ours_and_the_authors_other_changes(self):
         st_path = os.path.join(self.store, "Pack", "state.json")
         st = json.load(open(st_path)); st["kind"] = "code"; json.dump(st, open(st_path, "w"))
-        self.update(a_text=GUIDE.replace("step 30\n", "step 30 (author rewrite)\n"))
+        self.update(a_text=GUIDE.replace("step 30\n", "step 30 (author rewrite)\n").replace("step 1\n", "step 1 (author)\n"))
         rep = self.run_overlay()
-        self.assertIn("step 30 (author rewrite)", get(self.a, "Guides/A.lua"))
-        self.assertIn(("Pack", "CONFLICT-kept-update", "Guides/A.lua"), rep)
+        text = get(self.a, "Guides/A.lua")
+        self.assertIn("step 30 (our fix)", text)                 # ours won the clash
+        self.assertNotIn("<<<<<<<", text)
+        self.assertIn("step 1 (author)", text)                   # the author's other change kept
+        self.assertIn(("Pack", "CONFLICT-ours-won", "Guides/A.lua"), rep)
+        self.assertIn("step 30 (author rewrite)", get(os.path.join(self.store, "Pack", "update-copies"), "Guides/A.lua"))
+        rep = self.run_overlay()                                  # and it stays that way on the next run
+        self.assertEqual(text, get(self.a, "Guides/A.lua"))
 
     def test_later_edits_become_ours_and_survive(self):
         self.run_overlay()
