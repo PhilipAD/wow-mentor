@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: API Audit
+## Notes: Read-only probe of the Forever client API surface for the WoW Mentor audit. Writes APIAuditDB and prints a summary. /apiaudit re-runs it.
+## Author: WoW Mentor audit
+## Version: 1.0
+## SavedVariables: APIAuditDB
+
+APIAudit.lua
+APIAuditAdvanced.lua

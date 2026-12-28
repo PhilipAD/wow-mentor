@@ -1,10 +1,14 @@
--- The addon reloads the UI itself when the overlay slot pool is 85% used, but only at a quiet moment and not twice in 10 minutes
+-- When the overlay slot pool is 85% used the addon ASKS for a reload (ReloadUI from a timer is blocked: it needs a click), only at a
+-- quiet moment and not twice in 10 minutes. The test clicks Yes on the popup, which is what reloads.
 package.path = "tests/?.lua;" .. package.path
 local W = require("wowstub")
 W.install()
 local reloads = 0
 time = function() return W.epoch + W.clock end
 ReloadUI = function() reloads = reloads + 1 end
+StaticPopupDialogs = {}
+local asks = 0
+StaticPopup_Show = function(name) asks = asks + 1; local d = StaticPopupDialogs[name]; if d and d.OnAccept then d.OnAccept() end; return true end
 W.combat = false
 UnitAffectingCombat = function() return W.combat end
 InCombatLockdown = function() return W.combat end
@@ -55,9 +59,10 @@ W.combat = true; secs(2); W.combat = false; secs(8)
 assert(reloads == 0, "waits 15 s after combat")
 secs(10)
 
--- quiet: the toast, then the reload 5 s later
+-- quiet: the toast and the popup; the player clicks Yes, which reloads
 secs(40)
-assert(reloads == 1, "reloaded once when quiet, got " .. reloads)
+assert(asks == 1, "asked once when quiet, got " .. asks)
+assert(reloads == 1, "reloaded once on the click, got " .. reloads)
 assert(WoWFeedDB.ui.lastAutoReload and WoWFeedDB.ui.lastAutoReload > 0, "the time is saved so the reload cannot loop")
 
 -- the pool is refilled by the reload (modelled: slot back to 0): and a still-wanted flag cannot reload again within 10 minutes

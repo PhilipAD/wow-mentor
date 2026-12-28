@@ -1,11 +1,13 @@
 -- Mentor overlay: renders a validated document (see server/uidoc.py) that the bridge delivers.
---   inbound : bridge rewrites pre-created load-on-demand slot addons (WFSlot###) and raises a silent-sound
---             "doorbell" (sig/###.wav); we load the next slot and read WoWFeedInbox. No input is injected.
+--   inbound : bridge rewrites pre-created load-on-demand slot addons (WFSlot###/Inbox.lua) and advertises the newest
+--             revision as X-Door in WFSlot000.toc; the addon polls (loads the next slot on demand) and reads
+--             WoWFeedInbox. This client does not re-read TOC metadata live, so the poll is the channel. No input is injected.
 --   outbound: UI.kv() and the "ui_state" section ride the existing pixel strip back to the agent.
 -- Everything is non-secure, click-through by default, and dims in combat. Lua 5.1 only (WoW runtime).
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 local strfmt, tconcat = string.format, table.concat
-local pcall, type, pairs, ipairs, tostring, tonumber, select = pcall, type, pairs, ipairs, tostring, tonumber, select
+-- (pcall, type, pairs, ipairs, tostring, tonumber, select are used as the globals they are: no local copies, so this file
+-- keeps room under Lua's 200-locals limit for the main chunk)
 
 -- SavedVariables are applied AFTER this file runs and replace the global table, so DB is (re)bound at PLAYER_LOGIN.
 local DB = { user = {}, locked = false, alpha = 1, scale = 1 }
@@ -5355,14 +5357,15 @@ local function loadSlot(n)
 end
 
 local function loadNext()
-	if S.slot >= S.poolMax then S.refreshWanted = true; lerr("slot pool used up (" .. S.slot .. "): the addon reloads itself at a quiet moment (or /reload); a restart discovers more folders"); return end
+	if S.slot >= S.poolMax then S.refreshWanted = true; lerr("slot pool used up (" .. S.slot .. "): waiting for the player to /reload; a restart discovers more folders"); return end
 	S.slot = S.slot + 1
-	if S.slot >= floor(S.poolMax * 0.85) then S.refreshWanted = true end      -- see maybeRefresh: the addon reloads itself at a quiet moment
+	if S.slot >= floor(S.poolMax * 0.85) then S.refreshWanted = true end      -- see maybeRefresh: asks the player to reload at a quiet moment
 	loadSlot(S.slot)
 end
 
--- Slots only come back with a reload, so the addon does it itself once the pool is 85% used, never in a hurry: out of combat for
--- 15 s, alive, not casting or on a flight, not typing in chat, not twice within 10 minutes. A toast says so 5 s before.
+-- Slots only come back with a reload, so the addon asks for one once the pool is 85% used, never in a hurry: out of combat for
+-- 15 s, alive, not casting or on a flight, not typing in chat, not twice within 10 minutes. A toast and a clickable popup say so
+-- (ReloadUI() from a timer is blocked: it needs a hardware event).
 local REFRESH_COOLDOWN = 600
 local function quietEnough()
 	if truthy(call(UnitAffectingCombat, "player")) or truthy(call(InCombatLockdown)) then S.lastCombat = now(); return false end
@@ -5373,18 +5376,33 @@ local function quietEnough()
 	return true
 end
 local function maybeRefresh()
-	if not S.refreshWanted or S.refreshing or type(ReloadUI) ~= "function" then return end
+	if not S.refreshWanted or S.refreshing then return end
 	local t = time and time() or 0
 	if DB.lastAutoReload and t - DB.lastAutoReload < REFRESH_COOLDOWN then return end
+	if DB.lastReloadAsk and t - DB.lastReloadAsk < REFRESH_COOLDOWN then return end   -- asked recently: do not nag
 	if not quietEnough() then return end
 	S.refreshing = true
-	pcall(showToast, { text = "Refreshing the overlay in 5 seconds (automatic, slots are 85% used).", level = "info", ttl = 6 })
-	C_Timer.After(5, function()
+	DB.lastReloadAsk = t
+	pcall(showToast, { text = "Overlay update slots are 85% used. Type /reload (or click Reload) to refresh them.", level = "info", ttl = 10 })
+	-- ReloadUI() needs a hardware event: calling it from a timer is blocked (ADDON_ACTION_BLOCKED: WoWFeed -> Reload()).
+	-- Ask the player instead: the popup's button is a real click, so the OnAccept below is allowed to reload.
+	local function done() S.refreshing = false; DB.lastAutoReload = time and time() or 0 end
+	if type(StaticPopupDialogs) == "table" and type(StaticPopup_Show) == "function" then
+		if not StaticPopupDialogs["WOWFEED_RELOAD_SLOTS"] then
+			StaticPopupDialogs["WOWFEED_RELOAD_SLOTS"] = {
+				text = "WoW Feed: the overlay update slots are 85% used.\nReload the interface now to refresh them?",
+				button1 = YES or OKAY, button2 = NO or CANCEL, timeout = 0, whileDead = true, hideOnEscape = true,
+				OnAccept = function() done(); if ReloadUI then pcall(ReloadUI) end end,
+				OnCancel = function() S.refreshing = false end,
+			}
+		end
+		local ok = pcall(StaticPopup_Show, "WOWFEED_RELOAD_SLOTS")
+		if not ok then S.refreshing = false; return end
+		-- if the popup is closed some other way (hideOnEscape does not always call OnCancel), allow another try later
+		C_Timer.After(60, function() S.refreshing = false end)
+	else
 		S.refreshing = false
-		if not quietEnough() then return end                         -- something started: the next tick tries again
-		DB.lastAutoReload = time and time() or 0                      -- saved by the reload itself
-		pcall(ReloadUI)
-	end)
+	end
 end
 
 -- The bridge advertises the newest revision in WFSlot000.toc as "## X-Door: <rev>". If the client re-reads TOC metadata

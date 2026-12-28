@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: WarlockKit
+## Notes: One-click installer for the Warlock PvP + PvE macro kit (CreateMacro/EditMacro + PickupMacro on your click). /wk
+## Author: WoW Mentor kit
+## Version: 1.0
+## SavedVariables: WarlockKitDB
+
+WarlockKit.lua

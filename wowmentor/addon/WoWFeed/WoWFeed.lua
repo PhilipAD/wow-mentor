@@ -1116,12 +1116,17 @@ local EVENTS = {
 	"ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED_INDOORS", "PLAYER_TARGET_CHANGED", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "QUEST_LOG_UPDATE",
 	"CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_WHISPER", "CHAT_MSG_WHISPER_INFORM", "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_GUILD", "CHAT_MSG_OFFICER", "CHAT_MSG_CHANNEL", "CHAT_MSG_EMOTE", "CHAT_MSG_SYSTEM",
 	"CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_SKILL", "CHAT_MSG_COMBAT_XP_GAIN", "CHAT_MSG_COMBAT_FACTION_CHANGE", "CHAT_MSG_COMBAT_HONOR_GAIN",
-	"UNIT_SPELLCAST_SUCCEEDED", "PLAYER_MONEY", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "UNIT_AURA", "MERCHANT_SHOW", "TAXIMAP_OPENED", "GROUP_ROSTER_UPDATE",
+	"PLAYER_MONEY", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "MERCHANT_SHOW", "TAXIMAP_OPENED", "GROUP_ROSTER_UPDATE",
 	"READY_CHECK", "DUEL_REQUESTED", "PARTY_INVITE_REQUEST", "PLAYER_LOGOUT", "SKILL_LINES_CHANGED", "CHARACTER_POINTS_CHANGED", "UPDATE_FACTION", "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE", "CRAFT_SHOW", "CRAFT_UPDATE", "HONOR_XP_UPDATE", "PLAYER_PVP_KILLS_CHANGED", "UPDATE_BATTLEFIELD_STATUS",
 }
 local dirty = { slow = true }
 local noisy = { QUEST_LOG_UPDATE = true, UNIT_AURA = true, BAG_UPDATE_DELAYED = true, PLAYER_TARGET_CHANGED = true, UPDATE_FACTION = true, UNIT_SPELLCAST_SUCCEEDED = true }
 for _, e in ipairs(EVENTS) do pcall(F.RegisterEvent, F, e) end
+-- Own auras and casts only: registered for every unit, each nameplate's aura change woke the slow sections every second.
+pcall(F.RegisterUnitEvent, F, "UNIT_SPELLCAST_SUCCEEDED", "player")
+pcall(F.RegisterUnitEvent, F, "UNIT_AURA", "player")
+-- Events that never change what the slow sections (bags, quests, recipes, prices, ...) report: they must not rebuild them.
+local fastOnly = { PLAYER_TARGET_CHANGED = true, UNIT_SPELLCAST_SUCCEEDED = true, UNIT_AURA = true, PLAYER_REGEN_DISABLED = true, PLAYER_REGEN_ENABLED = true, READY_CHECK = true, DUEL_REQUESTED = true, PARTY_INVITE_REQUEST = true }
 local function onEventBody(e, a1, a2, a3, a4)
 	if e == "UNIT_SPELLCAST_SUCCEEDED" then
 		if not (issecretvalue and issecretvalue(a1)) and a1 == "player" then
@@ -1141,7 +1146,7 @@ local function onEventBody(e, a1, a2, a3, a4)
 	end
 	if e == "TAXIMAP_OPENED" then C_Timer.After(0.3, function() pcall(captureTaxi) end) end
 	if e == "TRADE_SKILL_SHOW" or e == "TRADE_SKILL_UPDATE" or e == "CRAFT_SHOW" or e == "CRAFT_UPDATE" then C_Timer.After(0.3, function() pcall(captureTradeSkill); last.recipes = nil end) end
-	if e ~= "PLAYER_TARGET_CHANGED" and e ~= "UNIT_SPELLCAST_SUCCEEDED" then dirty.slow = true end
+	if not fastOnly[e] and not (e:find("^CHAT_MSG") and e ~= "CHAT_MSG_LOOT" and e ~= "CHAT_MSG_MONEY" and e ~= "CHAT_MSG_SKILL" and e ~= "CHAT_MSG_COMBAT_FACTION_CHANGE") then dirty.slow = true end
 end
 F:SetScript("OnEvent", function(_, e, a1, a2, a3, a4)
 	local ok, err = pcall(onEventBody, e, a1, a2, a3, a4)      -- a handler that raises must not spam the player's error frame
@@ -1470,7 +1475,7 @@ local function tickBody()
 	tickN = tickN + 1
 	push("summary", safe(sSummary), 5); push("fast", safe(sPlayerFast), 5)
 	if tickN % 3 == 0 then push("guides", safe(sGuides), 40); push("guides_done", safe(sGuidesDone), 120); push("readiness", safe(sReadiness), 30); push("spell_watch", safe(sSpellWatch), 30); push("marks", safe(sMarks), 30); push("item_watch", safe(sItemWatch), 60); push("bis_gain", safe(sBisGains), 60); push("merchant", safe(sMerchant), 30); push("auras", safe(sAuras), 20); push("group", safe(sGroup), 30); push("nearby", safe(sNearby), 30) end
-	if tickN % 15 == 0 or dirty.slow then
+	if tickN % 15 == 0 or (dirty.slow and not tb(try(InCombatLockdown))) then      -- in combat: the 15-tick schedule only
 		dirty.slow = false
 		push("stats", safe(sStats), 120); push("equipment", safe(sEquipment), 300); push("bags", safe(sBags), 300)
 		push("quests", safe(sQuests), 300); push("pvp", safe(sPvP), 120); push("professions", safe(sProfessions), 120); push("talents_traits", safe(sTalents2), 300); push("social", safe(sSocial), 300); push("misc", safe(sMisc), 120); push("addons", safe(sAddons), 60); push("bag_value", safe(sItemsValue), 120); push("recipes", safe(sRecipes), 600); push("flightpaths", safe(sFlightPaths), 300); push("cooldowns", safe(sCooldowns), 30); push("system", safe(sSystem), 60)
@@ -1514,7 +1519,12 @@ boot:SetScript("OnEvent", function()
 	end)
 end)
 SLASH_WOWFEED1 = "/wowfeed"
-SlashCmdList.WOWFEED = function()
+SlashCmdList.WOWFEED = function(msg)
+	msg = (msg or ""):lower()
+	if msg:find("^tidy") and WoWFeedTidy then
+		if msg:find("undo") then WoWFeedTidy.undo() else WoWFeedTidy.report() end
+		return
+	end
 	dirty.slow = true; tickN = 0
 	layoutStrip(); print("WoWFeed: seq=" .. seq)
 end

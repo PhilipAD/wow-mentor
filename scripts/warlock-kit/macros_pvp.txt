@@ -1,0 +1,198 @@
+WARLOCK PVP MACRO PACKAGE (shared core + PvP-only)
+WoW: Forever 1.60.1 (Interface 16001) - level 39+ Warlock (Affliction, talents 30/0/0 at 39; PvP/PvE plan in full_plan.md).
+Each block is one macro: the name line (<=16 chars), then the body exactly as it must be pasted. [N/255] = body bytes.
+Install: in game type /wk and click Install next to a macro (it lands on your cursor: click a bar slot), or paste into /macro.
+Conventions: no modifier = current target, or the hostile mouseover if you hover one; Shift = focus target; Ctrl/Alt = alternate spell/beast.
+
+==============================================================================
+SHARED  (35 macros)
+==============================================================================
+
+--- Focus   [87/255]  (shared)
+    Set focus: hover an enemy + press = focus; no mouseover = current target; Shift = clear focus.
+#showtooltip Focus
+/clearfocus [mod:shift]
+/focus [nomod,@mouseover,harm,nodead][nomod]
+
+--- Fear   [116/255]  (shared)
+    Fear on the current target, else the hostile mouseover. Shift = focus (if it is a live hostile).
+#showtooltip Fear
+/cast [mod:shift,@focus,harm,nodead] Fear; [harm,nodead] Fear; [@mouseover,harm,nodead] Fear; Fear
+
+--- Howl   [71/255]  (shared)
+    Howl of Terror (level 40, 2s cast, 40s cd). No-op until trained; never errors before that.
+#showtooltip Howl of Terror
+/cast [known:Howl of Terror] Howl of Terror
+
+--- DeathCoil   [216/255]  (shared)
+    Death Coil (level 42). Shift = focus, else your hostile target, else the hostile mouseover. No-op until trained.
+#showtooltip Death Coil
+/cast [mod:shift,@focus,harm,nodead,known:Death Coil] Death Coil; [harm,nodead,known:Death Coil] Death Coil; [@mouseover,harm,nodead,known:Death Coil] Death Coil; [known:Death Coil] Death Coil
+
+--- Seduce   [207/255]  (shared)
+    Succubus Seduce: she goes passive first (her Lash would break it). Shift = focus, else your hostile target, else the hostile mouseover. Only fires with Succubus out.
+#showtooltip Seduction
+/petpassive
+/cast [mod:shift,@focus,harm,nodead,pet:Succubus] Seduction; [harm,nodead,pet:Succubus] Seduction; [@mouseover,harm,nodead,pet:Succubus] Seduction; [pet:Succubus] Seduction
+
+--- SpellLock   [204/255]  (shared)
+    Felhunter Spell Lock: Shift = focus, else your hostile target, else the hostile mouseover. Only fires with the Felhunter out; silence has no DR, school lock 6s (8s from rank 2 at 52).
+#showtooltip Spell Lock
+/cast [mod:shift,@focus,harm,nodead,pet:Felhunter] Spell Lock; [harm,nodead,pet:Felhunter] Spell Lock; [@mouseover,harm,nodead,pet:Felhunter] Spell Lock; [pet:Felhunter] Spell Lock
+
+--- Devour   [161/255]  (shared)
+    Devour Magic: no modifier = on the friendly mouseover else on yourself (cleanse Fear/Polymorph/roots); Shift = on the current enemy target (strip their buff). Felhunter only.
+#showtooltip Devour Magic
+/cast [mod:shift,pet:Felhunter] Devour Magic; [@mouseover,help,nodead,pet:Felhunter] Devour Magic; [@player,pet:Felhunter] Devour Magic
+
+--- PetAttack   [30/255]  (shared)
+    Send the pet at your current target (pair with a DoT key or use alone after a swap).
+#showtooltip Attack
+/petattack
+
+--- PetPassive   [43/255]  (shared)
+    Pet passive + follow: stop pulls, park it, set up a Seduce/CC or avoid pet-breaking.
+#showtooltip Passive
+/petpassive
+/petfollow
+
+--- PetDefense   [36/255]  (shared)
+    Pet defensive: attacks what attacks you, returns to you out of combat. Solo default.
+#showtooltip Defensive
+/petdefensive
+
+--- PetTauntOff   [76/255]  (shared)
+    Turn off Voidwalker Torment and Suffering (group/raid: never pull off the tank).
+#showtooltip Pet Taunt Off
+/petautocastoff Torment
+/petautocastoff Suffering
+
+--- PetTauntOn   [48/255]  (shared)
+    Turn Torment back on (solo tanking).
+#showtooltip Pet Taunt On
+/petautocaston Torment
+
+--- PetLashOff   [50/255]  (shared)
+    Stop the Succubus auto-casting Lash of Pain (pure Seduction / parked pet).
+#showtooltip Lash Off
+/petautocastoff Lash of Pain
+
+--- PetSwap   [216/255]  (shared)
+    One key, four demons: Shift=Voidwalker, Ctrl=Succubus, Alt=Imp, no modifier=Felhunter (falls back to Imp until the Felhunter quest is done). Swap between pulls: your demon is stunned while a new one is summoned.
+#showtooltip Summon Felhunter
+/cast [mod:shift,known:Summon Voidwalker] Summon Voidwalker; [mod:ctrl,known:Summon Succubus] Summon Succubus; [mod:alt] Summon Imp; [known:Summon Felhunter] Summon Felhunter; Summon Imp
+
+--- Healthstone   [41/255]  (shared)
+    Use your Healthstone (separate cooldown from potions; make a fresh one after every fight/login).
+#showtooltip Healthstone
+/use Healthstone
+
+--- HealPot   [63/255]  (shared)
+    Use a healing potion (shares the 2-minute potion cooldown with other potions).
+#showtooltip Greater Healing Potion
+/use Greater Healing Potion
+
+--- Trinket   [39/255]  (shared)
+    Use trinket slot 13 (currently Satchel of Potions: random potion, 10 min cd). Swap to a PvP trinket/Insignia when you get one.
+#showtooltip Satchel of Potions
+/use 13
+
+--- WillSurvive   [50/255]  (shared)
+    Human racial: instantly removes all Stun effects, 3 min cooldown (your Kidney Shot / Cheap Shot answer).
+#showtooltip Will to Survive
+/cast Will to Survive
+
+--- Soulstone   [101/255]  (shared)
+    Use a Soulstone on a friendly mouseover, else on yourself. Replace the item name with your highest rank (Minor/Lesser/Greater/Major Soulstone).
+#showtooltip Minor Soulstone
+/use [@mouseover,help,nodead] Minor Soulstone; [@player] Minor Soulstone
+
+--- LifeTap   [36/255]  (shared)
+    Life Tap (Improved Life Tap 2/2 = +20%). Tap before a pull or when low; never with a rogue nearby.
+#showtooltip Life Tap
+/cast Life Tap
+
+--- ShadowWard   [42/255]  (shared)
+    Shadow Ward vs Shadow damage (Warlock/Priest/SPriest burst, Shadow Bolt).
+#showtooltip Shadow Ward
+/cast Shadow Ward
+
+--- Banish   [126/255]  (shared)
+    Banish a demon/elemental: Shift = focus, else your hostile target, else the hostile mouseover (one at a time, 20s; use on Felhunter/Succubus/Voidwalker or dungeon elementals).
+#showtooltip Banish
+/cast [mod:shift,@focus,harm,nodead] Banish; [harm,nodead] Banish; [@mouseover,harm,nodead] Banish; Banish
+
+--- CurseTongue   [176/255]  (shared)
+    Curse of Tongues (+50% cast time at rank 1): Shift = focus, else your hostile target, else the hostile mouseover. The anti-healer/anti-caster curse; only Orc Shatter Curse / cleanse removes it.
+#showtooltip Curse of Tongues
+/cast [mod:shift,@focus,harm,nodead] Curse of Tongues; [harm,nodead] Curse of Tongues; [@mouseover,harm,nodead] Curse of Tongues; Curse of Tongues
+
+--- Exhaust   [231/255]  (shared)
+    Curse of Exhaustion (30% slow, 12s; Amplify Curse before it for the bigger slow): Shift = focus, else your hostile target, else the hostile mouseover. No-op if the talent is not learned.
+#showtooltip Curse of Exhaustion
+/cast [mod:shift,@focus,harm,nodead,known:Curse of Exhaustion][harm,nodead,known:Curse of Exhaustion][@mouseover,harm,nodead,known:Curse of Exhaustion][known:Curse of Exhaustion] Curse of Exhaustion
+
+--- CurseElems   [201/255]  (shared)
+    Curse of the Elements (all magic res -30, +4/6/8/10% magic damage taken by rank: raid caster debuff, PvE default). Shift = focus, else your hostile target, else the hostile mouseover.
+#showtooltip Curse of the Elements
+/cast [mod:shift,@focus,harm,nodead] Curse of the Elements; [harm,nodead] Curse of the Elements; [@mouseover,harm,nodead] Curse of the Elements; Curse of the Elements
+
+--- CurseSel   [187/255]  (shared)
+    One curse key for PvE/PvP: Shift = Tongues, Ctrl = Exhaustion, Alt = Elements, no modifier = Weakness (tank/melee damage reduction; -attack power).
+#showtooltip Curse of the Elements
+/cast [mod:shift] Curse of Tongues; [mod:ctrl,known:Curse of Exhaustion] Curse of Exhaustion; [mod:alt] Curse of the Elements; [nomod] Curse of Weakness
+
+--- Corruption   [146/255]  (shared)
+    Corruption (instant, 5/5 Improved Corruption): Shift = focus, else your hostile target, else the mouseover (multi-DoT: hover with no hostile target).
+#showtooltip Corruption
+/cast [mod:shift,@focus,harm,nodead] Corruption; [harm,nodead] Corruption; [@mouseover,harm,nodead] Corruption; Corruption
+
+--- Bane   [161/255]  (shared)
+    Bane of Agony: Shift = focus, else your hostile target, else the hostile mouseover.
+#showtooltip Bane of Agony
+/cast [mod:shift,@focus,harm,nodead] Bane of Agony; [harm,nodead] Bane of Agony; [@mouseover,harm,nodead] Bane of Agony; Bane of Agony
+
+--- Siphon   [225/255]  (shared)
+    Siphon Life: Shift = focus, else your hostile target, else the hostile mouseover. Needs the talent (you have it).
+#showtooltip Siphon Life
+/cast [mod:shift,@focus,harm,nodead,known:Siphon Life] Siphon Life; [harm,nodead,known:Siphon Life] Siphon Life; [@mouseover,harm,nodead,known:Siphon Life] Siphon Life; [known:Siphon Life] Siphon Life
+
+--- Immolate   [136/255]  (shared)
+    Immolate (Fire; your big mana cost, cast on elites/big mobs only while leveling): Shift = focus, else your hostile target, else the hostile mouseover.
+#showtooltip Immolate
+/cast [mod:shift,@focus,harm,nodead] Immolate; [harm,nodead] Immolate; [@mouseover,harm,nodead] Immolate; Immolate
+
+--- ShadowBolt   [42/255]  (shared)
+    Shadow Bolt: hard-cast only on a Nightfall proc (Shadow Trance) while leveling/PvP; PvE filler in the Shadow build.
+#showtooltip Shadow Bolt
+/cast Shadow Bolt
+
+--- SearingPain   [44/255]  (shared)
+    Searing Pain (Fire, short cast): the answer while Shadow is locked out (school interrupt) and the kick-bait spell in PvP.
+#showtooltip Searing Pain
+/cast Searing Pain
+
+--- Wand   [30/255]  (shared)
+    Shoot with the wand (0.5s stand-still now; kills runners, totems, finish low mobs; drifts off at range).
+#showtooltip Shoot
+/cast Shoot
+
+--- Bomb   [63/255]  (shared)
+    Use an Engineering bomb at the cursor: Rough Copper Bomb (Eng 30: 22-28 Fire + 1s stun in 3 yds, 1 min cd). Once Eng 55: SAF-T Copper Bomb; Eng 85: Satchel of Copper Bombs (thrown).
+#showtooltip Rough Copper Bomb
+/use [@cursor] Rough Copper Bomb
+
+--- StopCast   [38/255]  (shared)
+    Stop casting: cancel a Searing Pain to bait a kick, break your own channel or abort a cast.
+#showtooltip Stop Casting
+/stopcasting
+
+==============================================================================
+PVP  (1 macros)
+==============================================================================
+
+--- Perception   [40/255]  (pvp)
+    Human racial Perception (stealth detection, 20s): pop it when a Rogue is about to open or after he Vanishs.
+#showtooltip Perception
+/cast Perception
+

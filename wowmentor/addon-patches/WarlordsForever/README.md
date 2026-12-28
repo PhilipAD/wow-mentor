@@ -21,3 +21,9 @@ changes.diff is against the copy that was installed before this change.
   nameplateTargetBehindMaxDistance raised from 0.1 to 60 (your target's plate stays while they are behind the camera).
 
 Test: tests/test_wf_radar.lua.
+
+## 28 Dec 2026: combat-log file feed removed
+The far-sightings feed (WLRadarFeed, written by the radarwatch helper) and the switching of combat logging off and on every
+6 s are gone. The game reads an addon's TOC metadata only at login and /reload, so the feed never updated during play, and
+feeding combat-log data back into the game was the highest Blizzard-rules risk we ran. The radarwatch job is stopped on both
+Macs (its plist and the WLRadarFeed folder are in ~/.wowmentor/backup).

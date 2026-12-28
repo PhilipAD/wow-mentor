@@ -76,7 +76,79 @@
  					seenNow[e.key] = true
  					UpdateTarget(e, unit)
  				end
-@@ -1199,7 +1254,7 @@
+@@ -544,68 +599,9 @@
+ ns.On("LOADING_SCREEN_ENABLED", function() loadingAt = GetTime(); wipe(plates) end)
+ ns.On("PLAYER_LEAVING_WORLD", function() loadingAt = GetTime(); wipe(plates) end)
+ 
+--- Far sightings from the combat log FILE (added 12 Dec 2026). The game writes every player it has loaded into its combat log file,
+--- far past the 60-yard nameplate cap, but addons may not read the combat log. radarwatch (a small helper on this Mac) reads the
+--- file and puts what it finds into the TOC of the data-only addon WLRadarFeed; the game re-reads TOC metadata while it runs.
+--- Rows read "via combat log", with the distance when the log carried both positions.
+-local feedStamp, feedLoaded
+-local function ReadFeed()
+-	if not active then return end
+-	if not feedLoaded then             -- load the file-less feed addon once, so its metadata is readable however the client treats unloaded addons
+-		feedLoaded = true
+-		pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "WLRadarFeed")
+-	end
+-	local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+-	local ok, v = pcall(get, "WLRadarFeed", "X-Radar")
+-	if not ok or type(v) ~= "string" then return end
+-	local stamp, lag, flags, body = v:match("^(%d+)|([^|]*)|([^|]*)|(.*)$")
+-	stamp = tonumber(stamp)
+-	if not stamp or stamp == feedStamp or math.abs(time() - stamp) > 30 then return end
+-	feedStamp = stamp
+-	Radar.feedLag = tonumber(lag)
+-	Radar.feedNoPump = flags:find("nopump") ~= nil
+-	for rec in body:gmatch("[^;]+") do
+-		local guid, name, dist, age = strsplit(",", rec)
+-		age, dist = tonumber(age) or 99, tonumber(dist)
+-		if guid and guid:find("^Player%-") and guid ~= ns.playerGUID and age <= 20 and not ns.Enemies:UnitFor(guid) then
+-			local entry = ns.Enemies:Learn(guid)
+-			if not (entry and entry.name) then
+-				local short = name and name:match("^([^%-]+)")
+-				entry = short and { name = short } or nil
+-			end
+-			if entry and not (entry.faction and entry.faction == ns.playerFaction) then
+-				local e = Upsert(guid, entry, false)
+-				if e and not e.visible then
+-					e.remote = "combat log"
+-					e.remoteDist = (dist and dist >= 0) and dist or nil
+-					e.last = GetTime() - age
+-				end
+-			end
+-		end
+-	end
+-end
+-C_Timer.NewTicker(1, function() pcall(ReadFeed) end)
+-
+--- Outside raids the game holds combat log lines back and writes them in batches, sometimes minutes late. Turning logging off and
+--- on again makes it write what it holds. Only while logging is already on and outside instances, at most every 6 seconds (the
+--- game allows 5 switches per 10 seconds); if the game refuses the switch back on, it is retried until logging is on again.
+--- Off with: /run WarlordsForeverDB.settings.radarLogPump = false. radarwatch also stops it ("nopump") if switching ever starts
+--- a new log file each time.
+-local pumpAt, pumpRestore = 0, false
+-local function Pump()
+-	if pumpRestore then
+-		if LoggingCombat() then pumpRestore = false else pcall(LoggingCombat, true) end
+-		return
+-	end
+-	if not active or S().radarLogPump == false or Radar.feedNoPump or not LoggingCombat or not LoggingCombat() then return end
+-	if IsInInstance() then return end
+-	if GetTime() - pumpAt < 6 then return end
+-	pumpAt = GetTime()
+-	pcall(LoggingCombat, false)
+-	pcall(LoggingCombat, true)
+-	if not LoggingCombat() then pumpRestore = true end
+-end
+-C_Timer.NewTicker(1, function() pcall(Pump) end)
++-- WoWMentor (28 Dec 2026): the combat-log FILE feed (WLRadarFeed, written by radarwatch) and the switching of combat logging
++-- off/on every 6 s are removed. The game reads an addon's TOC metadata only at login//reload (probe: changed=false), so the
++-- feed never updated during play, and feeding combat-log data back into the game carries the most Blizzard-rules risk.
+ 
+ -- Heard, not seen (added 12 Dec 2026): an enemy player who says, yells or emotes near you. A yell carries far beyond nameplate
+ -- range, and the chat line carries the speaker's id, so he can be named and listed before he is in sight. Enemy = the other faction
+@@ -1199,7 +1195,7 @@
  	row.name:SetWordWrap(false)
  	row.sub = UI.Text(face, F.small)
  	row.sub:SetPoint("BOTTOMLEFT", 16, 4)
@@ -85,7 +157,7 @@
  	row.sub:SetWordWrap(false)
  	row.age = UI.Text(face, F.small, "RIGHT")
  	row.age:SetPoint("BOTTOMRIGHT", -10, 4)
-@@ -1281,15 +1336,18 @@
+@@ -1281,15 +1277,18 @@
  		if anchor then row.heal:SetPoint("RIGHT", anchor, "LEFT", -4, 0) else row.heal:SetPoint("TOPRIGHT", -10, -5) end
  	end
  

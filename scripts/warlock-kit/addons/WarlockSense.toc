@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: Warlock Sense
+## Notes: Read-only collectors for WoW Mentor: Blizzard's own C_DamageMeter (per-enemy spell breakdown after combat, live order/class in combat) and inspect (opponent spec/talent/ilvl cache). Pushes feed sections dmg_meter, dmg_order, inspect_player through WoWFeed_API. /wsense
+## Author: WoW Mentor kit
+## Version: 1.0
+## SavedVariables: WarlockSenseDB
+## OptionalDeps: WoWFeed
+
+WarlockSense.lua
