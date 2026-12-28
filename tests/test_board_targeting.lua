@@ -37,6 +37,8 @@ UI.comboThreats = function()
 	end
 	return t
 end
+C_Spell = { GetSpellInfo = function(n) return { name = n } end }
+IsInInstance = function() return false end
 local okB, errB = pcall(UI.boardTick); assert(okB, tostring(errB))
 local rows = {}
 for _, b in ipairs(secure) do if b.slot then rows[b.slot] = b end end
@@ -53,4 +55,12 @@ end
 assert(bandits == 2 and kobold == 1, "duplicate names get name buttons too: " .. all)
 assert(tab == 1, "the nameless row steps like Tab, the empty row does nothing: " .. all)
 for r = 1, 5 do local b = rows[r]; if b then assert(b.attrs.useOnKeyDown == false, "row " .. r .. " acts on release only") end end
-io.stdout:write("board targeting ok: " .. all .. "\n")
+-- spell icons on named rows: target that enemy and cast; nameless rows keep plain icons
+C_Spell = C_Spell or {}
+local casts = {}
+for _, b in ipairs(secure) do if b.attrs.type == "macro" and (b.attrs.macrotext or ""):find("/cast ", 1, true) and b.shown then casts[#casts + 1] = b.attrs.macrotext end end
+local ct = table.concat(casts, " || ")
+assert(ct:find("/targetexact Kobold Miner\n/targetlasttarget [dead]\n/cast [harm,nodead] ", 1, true), "Kobold row icons target and cast: " .. ct)
+assert(not ct:find("nameplate"), "no nameplate unit in cast macros")
+for _, b in ipairs(secure) do if b.attrs.macrotext and b.attrs.macrotext:find("/cast ", 1, true) then assert(b.attrs.useOnKeyDown == false, "cast icon acts on release") end end
+io.stdout:write("board targeting ok: " .. all .. " | " .. #casts .. " cast icons\n")

@@ -4757,6 +4757,31 @@ function UI.boardBuild()
 			end)
 			f.btn[r] = b
 		end
+		-- Click a spell icon on a row: target that enemy and cast the spell, one click (28 Dec 2026). One secure button per icon,
+		-- made once on top of the row's own button; aimed between fights at the row's enemy (by name) and the icon's spell.
+		f.cast = {}
+		for r = 1, BOARD_ROWS do
+			f.cast[r] = {}
+			for k = 1, 4 do
+				local c = CreateFrame("Button", nil, f, "SecureActionButtonTemplate")
+				c:SetSize(22, 22); c:SetPoint("TOPLEFT", f, "TOPLEFT", 32 + (k - 1) * 26, -(r - 1) * BOARD_H - 2)
+				c:RegisterForClicks("AnyUp", "AnyDown"); c:SetAttribute("useOnKeyDown", false)
+				pcall(c.SetFrameLevel, c, (draw:GetFrameLevel() or 1) + 8)
+				c.hl = c:CreateTexture(nil, "HIGHLIGHT"); c.hl:SetAllPoints(); c.hl:SetColorTexture(1, 1, 1, 0.25)
+				c:HookScript("OnEnter", function(self)
+					pcall(function()
+						GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+						GameTooltip:AddLine((self.spell or "?") .. " on " .. (self.who or "?"), 1, 1, 1)
+						GameTooltip:AddLine("Click: target him and cast it.", 0.6, 0.9, 0.6, true)
+						if self.dup then GameTooltip:AddLine("Several enemies share this name: the game picks one of them (the white frame shows which).", 1, 0.8, 0.3, true) end
+						GameTooltip:Show()
+					end)
+				end)
+				c:HookScript("OnLeave", function() pcall(GameTooltip.Hide, GameTooltip) end)
+				c:Hide()
+				f.cast[r][k] = c
+			end
+		end
 		for r = 1, BOARD_ROWS do
 			local row = { icons = {} }
 			local y = -(r - 1) * BOARD_H
@@ -5092,6 +5117,29 @@ function UI.boardTick()
 				pcall(b.EnableMouse, b, nm ~= nil)
 				if b.SetMouseClickEnabled then pcall(b.SetMouseClickEnabled, b, nm ~= nil) end
 				if b.SetMouseMotionEnabled then pcall(b.SetMouseMotionEnabled, b, nm ~= nil) end
+			end
+			-- its spell icons: target this enemy by name and cast. A corpse found by the name gives the old target back and casts
+			-- nothing. Rows without a usable name (dungeons hide them) keep plain icons.
+			local seqA = onlyKnown(inst and { "Bane of Agony", "Corruption", "Immolate" } or { "Fear", "Bane of Agony", "Corruption", "Immolate" })
+			for k = 1, 4 do
+				local c = f.cast and f.cast[r] and f.cast[r][k]
+				if c then
+					local sp = seqA[k]
+					local key = (want and sp) and (want .. "|" .. sp) or false
+					if c.wfKey ~= key then
+						c.wfKey = key
+						if key then
+							pcall(c.SetAttribute, c, "type", "macro")
+							pcall(c.SetAttribute, c, "macrotext", "/targetexact " .. want .. "\n/targetlasttarget [dead]\n/cast [harm,nodead] " .. sp)
+							c.spell, c.who = sp, want
+							c:Show()
+						else
+							pcall(c.SetAttribute, c, "type", nil); c.spell, c.who = nil, nil
+							c:Hide()
+						end
+					end
+					c.dup = want ~= nil and (nameCount[want] or 0) > 1
+				end
 			end
 		end
 		local P = S.panels["sys-combo"]
