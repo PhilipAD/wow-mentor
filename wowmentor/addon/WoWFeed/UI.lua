@@ -3924,9 +3924,53 @@ function UI.dotTrace(name, guid, e, found, hidden, fighting)
 	S.dotTraceLast = text
 	pcall(function() WoWFeedCoach.event("dot_trace", { text = text }) end)
 end
+-- For each DoT he casts: what the combo row showed for it at +0.5, 3, 10 and 20 sec (one feed event, dot_watch). The live check
+-- for 29 Dec 2026's "Bane of Agony is on the mob, the row does not show it": state, record, keys, what the game showed.
+UI.WATCH_AT = { 0.5, 3, 10, 20 }
+function UI.dotWatchStep(combo)
+	if not S.dotWatch or #S.dotWatch == 0 then return end
+	local t = now()
+	local mainKey = combo and combo.main and combo.main.guid
+	for wi = #S.dotWatch, 1, -1 do
+		local w = S.dotWatch[wi]
+		for mi, m in ipairs(UI.WATCH_AT) do
+			if not w.done[mi] and t - w.at >= m then
+				w.done[mi] = true
+				local idx
+				for i, nm in ipairs((combo and combo.seq) or {}) do if nm == w.spell and i <= 6 then idx = i end end
+				local st = idx and combo.states and combo.states[idx]
+				local rec = (S.myDots[w.key] and S.myDots[w.key][w.spell]) or (S.keyAlias[w.key] and S.myDots[S.keyAlias[w.key]] and S.myDots[S.keyAlias[w.key]][w.spell])
+				local game
+				pcall(function()
+					if not (AuraUtil and AuraUtil.FindAuraByName) then game = "no api"; return end
+					local r = AuraUtil.FindAuraByName(w.spell, "target", "HARMFUL|PLAYER")
+					if r == nil then game = "no" elseif issecretvalue and issecretvalue(r) then game = "hidden" else game = "yes" end
+				end)
+				w.marks[#w.marks + 1] = ("+%gs: %s, state %s%s, record %s, row key %s (%s), game %s, combat %s"):format(m,
+					idx and ("slot " .. idx) or "not in row", st and st.state or "-", st and st.left and (" " .. floor(st.left)) or "",
+					rec and ((rec.seen and "seen" or "kept") .. (rec.bounced and " bounced" or "")) or "none",
+					UI.keyForm(mainKey), mainKey == w.key and "same" or (S.keyAlias[w.key] == mainKey and "linked" or "other"),
+					tostring(game), truthy(call(UnitAffectingCombat, "player")) and "yes" or "no")
+			end
+		end
+		if w.done[#UI.WATCH_AT] then
+			local text = w.spell .. " cast on " .. UI.keyForm(w.key) .. ": " .. table.concat(w.marks, " | ") .. (" | cleared as ended %d, missed %d"):format(S.dotStats.seenGone, S.dotStats.missed)
+			S.dotWatchLast = text
+			pcall(function() WoWFeedCoach.event("dot_watch", { text = text }) end)
+			table.remove(S.dotWatch, wi)
+		end
+	end
+end
 function UI.comboCast(name, guid, t)                         -- he finished casting `name` (on `guid`, when it is a lasting spell)
 	t = t or now()
-	if guid ~= nil and DUR[name] then S.lastCastAny = { spell = name, key = guid, at = t } end
+	if guid ~= nil and DUR[name] then
+		S.lastCastAny = { spell = name, key = guid, at = t }
+		if name ~= "Fear" and name ~= "Seduction" then
+			S.dotWatch = S.dotWatch or {}
+			S.dotWatch[#S.dotWatch + 1] = { spell = name, key = guid, at = t, marks = {}, done = {} }
+			while #S.dotWatch > 6 do table.remove(S.dotWatch, 1) end
+		end
+	end
 	if guid ~= nil then S.lastCast = { spell = name, key = guid, at = t }; S.pendingHit = { spell = name, key = guid, at = t } end
 	if S.lastMiss and S.lastMiss.spell == name then S.lastMiss = nil end      -- recast: the red "missed" cell clears
 	if COOLDOWN[name] or (DB.cdLen and DB.cdLen[name] and DB.cdLen[name] >= 8) then S.myCds[name] = t end
@@ -4591,6 +4635,7 @@ local function buildCombo()
 	end
 	local deathNote = S.deathNote and now() - S.deathNote.at < 120 and S.deathNote.text or nil
 	local between = (not combo) and ((S.lastRank and now() - (S.lastRank.at or 0) < 900 and truthy(call(UnitExists, "party1"))) or deathNote)
+	if not combo then pcall(UI.dotWatchStep, nil) end
 	if not combo and #rem == 0 and not idle and not between then return nil end
 	local kids = {}
 	local function add(c) kids[#kids + 1] = c end
@@ -4656,6 +4701,7 @@ local function buildCombo()
 			end
 			if #seq2 < #combo.seq then S.rowDupes = (S.rowDupes or 0) + 1; combo.seq = seq2; if st2 then combo.states = st2 end end
 		end
+		pcall(UI.dotWatchStep, combo)
 		S.castSeq = {}
 		local live = combo.states ~= nil
 		for i, name in ipairs(combo.seq) do
@@ -6124,7 +6170,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "29 Dec e: DoTs linked id and nameplate"
+UI.BUILD = "29 Dec f: DoT watch"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)
