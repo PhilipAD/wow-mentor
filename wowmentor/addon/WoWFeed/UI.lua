@@ -3638,6 +3638,7 @@ local function unitInfo(u)
 	if isPlayer and GetUnitName then local okF, fn = pcall(GetUnitName, u, true); tname = okF and plainStr(fn) or nil end
 	return { unit = u, name = (okN and plainStr(nm)) or "Enemy", tname = tname, player = isPlayer, class = (isPlayer and okC and plainStr(classFile)) or nil, npcClass = npcClass,
 		elite = okK and (kind == "elite" or kind == "rareelite" or kind == "worldboss") or false, humanoid = okT and plainStr(ctype) == "Humanoid" or false,
+		demon = okT and plainStr(ctype) == "Demon" or nil, race = isPlayer and plainStr((select(2, pcall(function() return select(2, UnitRace(u)) end)))) or nil,
 		realGuid = okG and plainStr(guid) or nil, guid = (UI.unitKey(u)), level = plainNum(call(UnitLevel, u)), playerPet = isPet or nil,
 		casting = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u))), onParty = UI.partyTargetOf(u),
 		onMe = truthy(call(UnitIsUnit, u .. "target", "player")), onPet = truthy(call(UnitIsUnit, u .. "target", "pet")) }
@@ -3850,6 +3851,16 @@ function UI.comboCombatText(unit, action, school)
 	S.missDiag.matched = S.missDiag.matched + 1
 	return true
 end
+-- The same enemy can be keyed by its id before the pull and by its nameplate once the game hides ids: remember both forms of the
+-- target's key when a cast lands, so a DoT filed under one is found under the other.
+S.keyAlias = S.keyAlias or {}
+function UI.keyAlias(key)
+	if key == nil then return end
+	pcall(function()
+		local p = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit("target")
+		if p ~= nil and not (issecretvalue and issecretvalue(p)) and p ~= key then S.keyAlias[p] = key; S.keyAlias[key] = p end
+	end)
+end
 function UI.comboCast(name, guid, t)                         -- he finished casting `name` (on `guid`, when it is a lasting spell)
 	t = t or now()
 	if guid ~= nil then S.lastCast = { spell = name, key = guid, at = t }; S.pendingHit = { spell = name, key = guid, at = t } end
@@ -3875,7 +3886,7 @@ function UI.comboLeft(name, guid, unit)
 	-- What the game says: found (with its real time left), or nothing. "Nothing" is ambiguous here, because in combat the game hides
 	-- enemies' auras and the question then answers "not there" for a DoT that is ticking. So a found aura is always believed, and
 	-- "not there" only counts once the game HAS shown that very aura (then it really ended, or was dispelled).
-	local found, left = false, nil
+	local found, left, hidden = false, nil, false
 	-- only ask the game about THIS enemy: a row without its own unit used to read the main target's auras, so its timer jumped
 	-- between two enemies and cleared itself. Not sure it is him: keep the timer from the cast.
 	local u = unit or "target"
@@ -3885,18 +3896,23 @@ function UI.comboLeft(name, guid, unit)
 	if same then pcall(function()
 		if not (AuraUtil and AuraUtil.FindAuraByName) then return end
 		local r = { AuraUtil.FindAuraByName(name, u, "HARMFUL|PLAYER") }
-		if r[1] == nil or (issecretvalue and issecretvalue(r[1])) then return end
+		if r[1] == nil then return end
+		if issecretvalue and issecretvalue(r[1]) then hidden = true; return end
 		found = true
 		if not (issecretvalue and issecretvalue(r[6])) and type(r[6]) == "number" and r[6] > 0 then left = max(0, r[6] - now()) end
 	end) end
 	local e = guid and S.myDots[guid] and S.myDots[guid][name]
+	if not e and guid and S.keyAlias[guid] then local a = S.myDots[S.keyAlias[guid]]; e = a and a[name] end
 	local est = e and max(0, DUR[name] - (now() - e.at)) or 0
+	-- seen counts only in the same combat state: at the pull the game shows the aura, then combat hides enemy auras and answers
+	-- "not there" (29 Dec 2026: Bane of Agony on the mob, icon not greyed). Only a disappearance seen under the same rules is real.
+	local fighting = truthy(call(UnitAffectingCombat, "player"))
 	if found then
-		if e then e.seen = true end
+		if e then e.seen = true; e.seenFighting = fighting end
 		if left then return left, false end
 		return (est > 0) and est or DUR[name], true
 	end
-	if same and e and e.seen and now() - e.at > 1.5 then S.myDots[guid][name] = nil; return 0, false end   -- it was visible and is gone: ended early
+	if same and not hidden and e and e.seen and e.seenFighting == fighting and now() - e.at > 1.5 then S.myDots[guid][name] = nil; return 0, false end   -- it was visible and is gone: ended early
 	return est, true
 end
 -- Cooldowns survive from one fight to the next: whenever the game shows a cooldown, its end time is kept (S.cdEnd) and its length
@@ -4078,6 +4094,41 @@ function UI.comboTrim(seq, keep)
 	while #seq > keep do table.remove(seq) end
 	return seq
 end
+-- Before a fight with a player he can see (out of combat): what to put up first, and whether he is ready at all. Measured on
+-- 29 Dec 2026: at 61% health with no armor, demon or shard he died to a level 33 Warlock who was left on 13% (dead 15 sec later to
+-- his DoTs). Full health (about +600), the Imp's Blood Pact (rank 4 from level 38: +39 Stamina = +585 health at 15 per point) or
+-- Banish on the Warlock's demon (20 sec without its 52-damage hits and Demonic Brand) each would have turned it.
+UI.CASTER_CLASS = { MAGE = true, PRIEST = true, WARLOCK = true, SHAMAN = true, DRUID = true, PALADIN = true }
+function UI.pvpPrep(me, t, pets)
+	local prep, why, ready = {}, {}, true
+	if me.armor == false then
+		local a = (knows("Demon Armor") and "Demon Armor") or (knows("Demon Skin") and "Demon Skin") or nil
+		if a then prep[#prep + 1] = a; why[#why + 1] = a .. " is off"; ready = false end
+	end
+	if me.pet == false then
+		local pick
+		if (me.shards or 0) > 0 then
+			if UI.CASTER_CLASS[t.class or ""] and knows("Summon Felhunter") then pick = "Summon Felhunter"
+			elseif knows("Summon Voidwalker") then pick = "Summon Voidwalker" end
+		end
+		pick = pick or (knows("Summon Imp") and "Summon Imp") or nil
+		if pick then
+			prep[#prep + 1] = pick
+			why[#why + 1] = (pick == "Summon Imp") and "no demon: the Imp needs no shard and its Blood Pact adds about 585 health" or ("no demon: " .. pick:gsub("^Summon ", ""))
+			ready = false
+		end
+	end
+	if me.hp and me.hp < 0.8 then
+		why[#why + 1] = "health " .. math.floor(me.hp * 100 + 0.5) .. "%: eat or bandage to full first"
+		ready = false
+	end
+	if knows("Banish") then
+		for _, p in ipairs(pets or {}) do
+			if p.demon then why[#why + 1] = "Banish his " .. (p.name or "demon") .. " first (20 sec)"; break end
+		end
+	end
+	return prep, (#why > 0) and (table.concat(why, "; "):gsub("^%l", string.upper) .. ".") or "", ready
+end
 local function rowFor(key, seq, note)
 	local o = S.combos and S.combos[key]
 	if type(o) == "table" and type(o.seq) == "table" and #o.seq > 0 then
@@ -4253,6 +4304,16 @@ function UI.comboFor(threats, pet, me)
 		end
 	end
 	if quiet and #watching >= 2 and not stronger then res.title = #watching .. " players nearby"; res.note = "Row is for the first one. Click a face to target. " .. res.note end
+	if t.player and t.race == "Scourge" and (function() for _, x in ipairs(res.seq) do if x == "Fear" then return true end end end)() then
+		res.note = res.note .. " Undead: Will of the Forsaken breaks your first Fear (2 min cooldown). Fear again once he has used it."
+	end
+	if quiet and t.player and not stronger then                   -- out of combat: get ready before anyone starts
+		local prep, why, ready = UI.pvpPrep(me, t, pets)
+		for i = #prep, 1, -1 do table.insert(res.seq, 1, prep[i]) end
+		UI.comboTrim(res.seq)
+		if why ~= "" then res.note = why .. " " .. res.note end
+		if not ready then res.title = "Not ready! " .. res.title; res.notReady = true end
+	end
 	res.now = (not quiet) and UI.comboNow(t) or nil
 	if res.now and res.now.immune then                         -- he cannot be Feared right now: take Fear out of the row
 		local kept = {}
@@ -4339,14 +4400,15 @@ function UI.comboFor(threats, pet, me)
 	for i = 2, #threats do
 		local o = threats[i]
 		local act
-		if not ccUsed and not o.player and (cc ~= "Seduction" or o.humanoid) then act, ccUsed = cc, true
+		if o.playerPet and o.demon and knows("Banish") then act = "Banish"; res.banish = o.name        -- his demon out of the fight for 20 sec
+		elseif not ccUsed and not o.player and (cc ~= "Seduction" or o.humanoid) then act, ccUsed = cc, true
 		elseif not ccUsed and o.player and knows("Fear") then act, ccUsed = "Fear", true
 		else act = (knows("Bane of Agony") and "Bane of Agony") or (knows("Corruption") and "Corruption") or nil end
 		-- his own small row: the control first, then the DoTs (nothing after Seduction: damage breaks it)
 		local oseq = { act }
-		if act ~= "Seduction" then for _, x in ipairs(onlyKnown({ "Bane of Agony", "Corruption", "Immolate" })) do if x ~= act and #oseq < 4 then oseq[#oseq + 1] = x end end end
+		if act ~= "Seduction" and act ~= "Banish" then for _, x in ipairs(onlyKnown({ "Bane of Agony", "Corruption", "Immolate" })) do if x ~= act and #oseq < 4 then oseq[#oseq + 1] = x end end end
 		-- its own curse, when its kind calls for one (a caster: Tongues; something hitting him: Weakness); never over a Fear
-		if act ~= "Seduction" and act ~= "Fear" and not o.player then
+		if act ~= "Seduction" and act ~= "Fear" and act ~= "Banish" and not o.player then
 			local oc = UI.pickCurse(o, { grouped = grouped, long = (res.predict and res.predict.len == "long") or false, n = n, short = (res.predict and res.predict.sure and (res.predict.len == "short" or res.predict.len == "burst")) or false, known = knows, fear = false })
 			if oc and (o.casting or o.onMe or o.onPet or (DB.mobKinds and DB.mobKinds[o.name or ""])) and oc ~= "Curse of the Elements" and oc ~= "Curse of Recklessness" then
 				table.insert(oseq, math.min(3, #oseq + 1), oc)
@@ -4424,7 +4486,21 @@ local function buildCombo()
 		local r = AuraUtil and AuraUtil.FindAuraByName and AuraUtil.FindAuraByName("Shadow Trance", "player", "HELPFUL")
 		trance = r ~= nil and not (issecretvalue and issecretvalue(r))
 	end)
-	local combo = UI.comboFor(threats, petFamily(), { level = plainNum(call(UnitLevel, "player")), shards = shards, group = group, instance = inst, trance = trance })
+	-- his readiness before a player fight (29 Dec 2026: he started a fight with a level 33 Warlock at 61% health, no Demon Armor, no
+	-- demon and no shard, and died with the Warlock on 13%): health share, his armor buff, his demon. nil where the game hides it.
+	local hpPct, armorUp
+	pcall(function()
+		local h, m = plainNum(UnitHealth("player")), plainNum(UnitHealthMax("player"))
+		if h and m and m > 0 then hpPct = h / m end
+	end)
+	pcall(function()
+		if AuraUtil and AuraUtil.FindAuraByName then
+			local a = AuraUtil.FindAuraByName("Demon Armor", "player", "HELPFUL") or AuraUtil.FindAuraByName("Demon Skin", "player", "HELPFUL")
+			if not (issecretvalue and issecretvalue(a)) then armorUp = a ~= nil end
+		end
+	end)
+	local combo = UI.comboFor(threats, petFamily(), { level = plainNum(call(UnitLevel, "player")), shards = shards, group = group, instance = inst, trance = trance,
+		hp = hpPct, armor = armorUp, pet = truthy(call(UnitExists, "pet")) })
 	local rem = (not combo) and UI.comboReminders() or {}
 	if combo and combo.players and #combo.players > 0 and not inst and now() - (S.pvpWarnAt or 0) > 90 then      -- an enemy player in view, out in the world
 		local pl = combo.players[1]
@@ -5470,6 +5546,7 @@ comboEv:SetScript("OnEvent", function(_, e, unit, a2, spellID, a4, a5)
 				if S.myCastName == nm and S.myCastKey and now() - (S.myCastAt or 0) < 12 then key = S.myCastKey      -- a cast with a cast time: where it was aimed when it started
 				elseif truthy(call(UnitExists, "target")) then key = (UI.unitKey("target")) end                       -- an instant: the target right now
 				S.myCastName, S.myCastKey = nil, nil
+				UI.keyAlias(key)
 				UI.comboCast(nm, key)
 			end
 		end)
