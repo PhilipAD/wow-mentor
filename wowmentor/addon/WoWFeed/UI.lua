@@ -3883,8 +3883,31 @@ function UI.keyAlias(key)
 		if p ~= nil and not (issecretvalue and issecretvalue(p)) and p ~= key then S.keyAlias[p] = key; S.keyAlias[key] = p end
 	end)
 end
+-- A DoT he cast in the last 20 sec on the main target that the row shows as not on: say why, once per cast (feed event dot_trace)
+function UI.keyForm(k)
+	if k == nil then return "none" end
+	if type(k) == "string" then return (k:sub(1, 2) == "n:") and "name" or (k:sub(1, 9) == "nameplate" and k or (k:match("^(%a+)%-") or "id")) end
+	return "frame"
+end
+function UI.dotTrace(name, guid, e, found, hidden, fighting)
+	local lc, lm = S.lastCastAny, S.lastMiss
+	if not (guid ~= nil and guid == S.comboMainKey and lc and lc.spell == name and now() - lc.at < 20) then return end
+	if S.dotTraced == lc then return end
+	S.dotTraced = lc
+	local stored = S.myDots[lc.key] and S.myDots[lc.key][name]
+	local why
+	if lm and lm.spell == name and now() - lm.at < 20 then why = "miss detector: " .. tostring(lm.kind)
+	elseif lc.key ~= guid and stored then why = "filed under another key"
+	elseif not stored then why = "record gone (cleared as ended " .. S.dotStats.seenGone .. ", missed " .. S.dotStats.missed .. ")"
+	else why = "record there but timed out" end
+	local text = ("%s cast %.1fs ago: row shows not on. %s. cast key %s, row key %s, same %s, alias %s, game shows it %s%s, in combat %s"):format(name, now() - lc.at, why,
+		UI.keyForm(lc.key), UI.keyForm(guid), tostring(lc.key == guid), tostring(S.keyAlias[guid] ~= nil), tostring(found), hidden and " (hidden)" or "", tostring(fighting))
+	S.dotTraceLast = text
+	pcall(function() WoWFeedCoach.event("dot_trace", { text = text }) end)
+end
 function UI.comboCast(name, guid, t)                         -- he finished casting `name` (on `guid`, when it is a lasting spell)
 	t = t or now()
+	if guid ~= nil and DUR[name] then S.lastCastAny = { spell = name, key = guid, at = t } end
 	if guid ~= nil then S.lastCast = { spell = name, key = guid, at = t }; S.pendingHit = { spell = name, key = guid, at = t } end
 	if S.lastMiss and S.lastMiss.spell == name then S.lastMiss = nil end      -- recast: the red "missed" cell clears
 	if COOLDOWN[name] or (DB.cdLen and DB.cdLen[name] and DB.cdLen[name] >= 8) then S.myCds[name] = t end
@@ -3934,6 +3957,7 @@ function UI.comboLeft(name, guid, unit)
 		if left then return left, false end
 		return (est > 0) and est or DUR[name], true
 	end
+	if est <= 0 then pcall(UI.dotTrace, name, guid, e, found, hidden, fighting) end
 	if same and not hidden and e and e.seen and e.seenFighting == fighting and now() - e.at > 1.5 then
 		if S.myDots[guid] then S.myDots[guid][name] = nil end
 		S.dotStats.seenGone = S.dotStats.seenGone + 1
@@ -5455,7 +5479,7 @@ function UI.boardTick()
 	end
 	local aims = {}
 	for r = 1, BOARD_ROWS do if rows[r] then aims[#aims + 1] = ("row%d:%s"):format(r, (f.btn[r].wfAim == "next enemy") and "next" or (f.btn[r].wfAim == "hidden name") and "hidden" or "name") end end
-	S.boardDiag = ("rows %d, in combat %s, clicks %d, landed on the clicked row %d times, last click: %s | %s%s"):format(n, inCombat and "yes" or "no", S.boardClicks or 0, S.boardHits or 0, S.boardLast or "none",
+	S.boardDiag = ("build " .. UI.BUILD .. (S.dotTraceLast and (" | last DoT trace: " .. S.dotTraceLast) or "") .. " | rows %d, in combat %s, clicks %d, landed on the clicked row %d times, last click: %s | %s%s"):format(n, inCombat and "yes" or "no", S.boardClicks or 0, S.boardHits or 0, S.boardLast or "none",
 		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
 	do
 		local D = S.hitDiag
@@ -6072,4 +6096,12 @@ ticker:SetScript("OnEvent", function()
 			end
 		end)
 	end)
+end)
+
+-- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
+UI.BUILD = "29 Dec d: DoTs follow the target"
+pcall(function()
+	if C_Timer and C_Timer.After then
+		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)
+	end
 end)
