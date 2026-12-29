@@ -3668,9 +3668,30 @@ function UI.comboDiag()
 end
 -- enemies fighting him or his demon, the current target first; then every enemy player in view (nameplate, focus, mouseover) even
 -- when nobody is fighting yet (idle = true), so the matchup is on screen before the first spell
+-- The target's key can change form while it stays the same target: inside dungeons it is the name ("n:...") while its nameplate is
+-- not shown (a pull from range), then the nameplate frame once it comes close. 29 Dec 2026: Bane of Agony cast at range on the
+-- pull was filed under the name and the row, keyed by the frame a moment later, showed it as not on. Until the target changes,
+-- whatever was filed under its old key moves to the new one.
+S.dotStats = S.dotStats or { moved = 0, keptOnPlateLoss = 0, seenGone = 0, missed = 0 }
+function UI.trackTargetKey(k)
+	if k == nil then S.tgtKey = nil; return end
+	local prev = S.tgtKey
+	if prev ~= nil and prev ~= k then
+		local from = S.myDots[prev]
+		if from then
+			local to = S.myDots[k] or {}
+			for sp, e in pairs(from) do if not to[sp] or (to[sp].at or 0) < (e.at or 0) then to[sp] = e end end
+			S.myDots[k], S.myDots[prev] = to, nil
+			S.dotStats.moved = S.dotStats.moved + 1
+		end
+		if S.fightMembers and S.fightMembers[prev] then S.fightMembers[k] = S.fightMembers[prev]; S.fightMembers[prev] = nil end
+	end
+	S.tgtKey = k
+end
 function UI.comboThreats()
 	local out, seen = {}, {}
 	local t = unitInfo("target")
+	pcall(UI.trackTargetKey, t and t.guid or nil)
 	if t then t.isTarget = true; out[1] = t; if t.realGuid then seen[t.realGuid] = true end end
 	local idle = {}
 	-- The same enemy is reachable through several units (his nameplate, a party member's target, the target's target). Inside
@@ -3845,6 +3866,7 @@ function UI.comboCombatText(unit, action, school)
 	local ok, k = pcall(UI.unitKey, unit)
 	if not ok or k == nil or k ~= p.key then return false end
 	if S.myDots[p.key] then S.myDots[p.key][p.spell] = nil end
+	S.dotStats.missed = S.dotStats.missed + 1
 	if S.lastCast and S.lastCast.spell == p.spell and S.lastCast.key == p.key then S.lastCast = nil end
 	S.lastMiss = { spell = p.spell, key = p.key, at = now(), kind = action }
 	S.pendingHit = nil
@@ -3912,7 +3934,11 @@ function UI.comboLeft(name, guid, unit)
 		if left then return left, false end
 		return (est > 0) and est or DUR[name], true
 	end
-	if same and not hidden and e and e.seen and e.seenFighting == fighting and now() - e.at > 1.5 then S.myDots[guid][name] = nil; return 0, false end   -- it was visible and is gone: ended early
+	if same and not hidden and e and e.seen and e.seenFighting == fighting and now() - e.at > 1.5 then
+		if S.myDots[guid] then S.myDots[guid][name] = nil end
+		S.dotStats.seenGone = S.dotStats.seenGone + 1
+		return 0, false
+	end   -- it was visible and is gone: ended early
 	return est, true
 end
 -- Cooldowns survive from one fight to the next: whenever the game shows a cooldown, its end time is kept (S.cdEnd) and its length
@@ -5433,7 +5459,7 @@ function UI.boardTick()
 		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
 	do
 		local D = S.hitDiag
-		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | cast row at pull: " .. (S.castPullFallback == nil and "-" or S.castPullFallback and "from last drawn" or "drawn") .. ", window moved back " .. (S.castPinMoves or 0) .. ", repeated spells removed " .. (S.rowDupes or 0) .. ", DoTs found on by a refused cast " .. (S.bounceFixes or 0)) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
+		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | cast row at pull: " .. (S.castPullFallback == nil and "-" or S.castPullFallback and "from last drawn" or "drawn") .. ", window moved back " .. (S.castPinMoves or 0) .. ", repeated spells removed " .. (S.rowDupes or 0) .. ", DoTs found on by a refused cast " .. (S.bounceFixes or 0)) .. (" | DoTs: moved with the target %d, kept when its nameplate hid %d, cleared as ended %d, cleared as missed %d"):format(S.dotStats.moved, S.dotStats.keptOnPlateLoss, S.dotStats.seenGone, S.dotStats.missed) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
 			D.api == nil and "untested" or (D.api and "yes" or "NO"), D.bound, D.intactRows, D.rowsNow, D.lost, D.resets, D.rebound, D.resetRefused, D.refused, D.hooks, D.hoverYes, D.hoverNo, D.err and (", " .. D.err) or "")
 	end
 	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
@@ -5508,8 +5534,10 @@ comboEv:SetScript("OnEvent", function(_, e, unit, a2, spellID, a4, a5)
 		S.boardLast = ("native hit-test: pointer on row %d when the target changed, mouseover unit %s"):format(S.hitHover, truthy(call(UnitExists, "mouseover")) and "yes" or "no")
 		S.boardSendAt = 0
 	end
+	if e == "PLAYER_TARGET_CHANGED" then S.tgtKey = nil end            -- a new target: nothing carries over
 	if e == "NAME_PLATE_UNIT_REMOVED" and type(unit) == "string" then
-		pcall(function() local k = UI.unitKey(unit); if type(k) ~= "string" then S.myDots[k] = nil; if S.fightMembers then S.fightMembers[k] = nil end end end)     -- the frame will be reused for another enemy
+		pcall(function() local k = UI.unitKey(unit); if k ~= nil and k == S.tgtKey then S.dotStats.keptOnPlateLoss = S.dotStats.keptOnPlateLoss + 1; return end    -- his target: its key moves on the next draw
+			if type(k) ~= "string" then S.myDots[k] = nil; if S.fightMembers then S.fightMembers[k] = nil end end end)     -- the frame will be reused for another enemy
 	end
 	if unit == "player" and (e == "UNIT_SPELLCAST_CHANNEL_STOP" or e == "UNIT_SPELLCAST_FAILED" or e == "UNIT_SPELLCAST_INTERRUPTED") then S.myCasting = nil; S.myChannel = nil end
 	if e == "PLAYER_REGEN_DISABLED" or e == "PLAYER_REGEN_ENABLED" then S.fightMembers = {} end    -- membership is per fight

@@ -34,5 +34,18 @@ local plate = {}
 C_NamePlate = { GetNamePlateForUnit = function() return plate end }
 UI.comboCast("Corruption", "Creature-1"); UI.keyAlias("Creature-1")
 check(UI.comboLeft("Corruption", plate, nil) > 15, "id key found through the nameplate alias")
+-- dungeon pull from range: no nameplate yet, so the target is keyed by name; then its nameplate shows and the key is the frame
+C_NamePlate = nil
+UI.trackTargetKey(nil)                                  -- a new target
+UI.trackTargetKey("n:Razorfen Battleguard")
+UI.comboCast("Bane of Agony", "n:Razorfen Battleguard")
+local frame = {}
+UI.trackTargetKey(frame)                                -- same target, its nameplate is up now
+check(UI.comboLeft("Bane of Agony", frame, nil) > 20, "Bane moved with the target to its nameplate key")
+check(S.myDots["n:Razorfen Battleguard"] == nil and S.dotStats.moved >= 1, "old key emptied, move counted")
+-- after a target change nothing carries over
+UI.trackTargetKey(nil); UI.trackTargetKey("n:Other"); UI.comboCast("Corruption", "n:Other")
+UI.trackTargetKey(nil); UI.trackTargetKey({})
+check(S.myDots["n:Other"] and S.myDots["n:Other"].Corruption, "a different target keeps its own DoT")
 if fails > 0 then os.exit(1) end
 io.stdout:write("dot visibility ok\n")
