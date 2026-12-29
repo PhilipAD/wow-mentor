@@ -4051,6 +4051,33 @@ function UI.pveFiller(seq, key)        -- not a file-level local: the main chunk
 	end
 	return out
 end
+-- Wrack (Affliction 31st point, level 40, Forever only; reworked 10 Nov 2026): a 6 sec channel, 200 mana; while it channels, his
+-- Corruption, Bane of Agony and Siphon Life on that target tick twice as often (durations unchanged), and Soul Siphon adds up to 36%
+-- to it with all three on. So it goes after those three, in place of Drain Life while his health is fine (it does not heal).
+-- A Blizzard forum report (22 Dec 2026) found partial channels can miss the extra ticks: channel it in full.
+-- Never into an interrupt (Kick, Pummel, Counterspell, Earth Shock, Spell Lock, Silence) or a fight too short for its 6 sec.
+function UI.addWrack(seq)
+	if not knows("Wrack") then return seq end
+	local function at(nm) for i, x in ipairs(seq) do if x == nm then return i end end end
+	if knows("Siphon Life") and not at("Siphon Life") then
+		local i = math.max(at("Corruption") or 0, at("Bane of Agony") or 0)
+		table.insert(seq, i + 1, "Siphon Life")
+	end
+	if not at("Wrack") then table.insert(seq, at("Drain Life") or (#seq + 1), "Wrack") end
+	return seq
+end
+-- a row longer than the 6 clickable slots loses its least useful spells first, not whatever is last (Drain Life, Wrack)
+UI.WRACK_SAFE = { HUNTER = true, PALADIN = true, DRUID = true }
+UI.ROW_DROP = { "Immolate", "Amplify Curse", "Searing Pain", "Shadow Bolt", "Hellfire", "Rain of Fire" }
+function UI.comboTrim(seq, keep)
+	keep = keep or 6
+	for _, d in ipairs(UI.ROW_DROP) do
+		if #seq <= keep then break end
+		for i = #seq, 1, -1 do if seq[i] == d then table.remove(seq, i); break end end
+	end
+	while #seq > keep do table.remove(seq) end
+	return seq
+end
 local function rowFor(key, seq, note)
 	local o = S.combos and S.combos[key]
 	if type(o) == "table" and type(o.seq) == "table" and #o.seq > 0 then
@@ -4160,7 +4187,7 @@ function UI.comboFor(threats, pet, me)
 		res.seq, res.note = onlyKnown({ "Fear", "Bane of Agony", "Corruption" }), "Fear and leave. Do not trade with him."
 	elseif players >= 2 then
 		res.title = players .. " players"
-		res.seq, res.note = onlyKnown({ "Fear", "Bane of Agony", "Corruption", "Drain Life" }), "Fear the nearest, Corruption on each, move toward guards or leave."
+		res.seq, res.note = onlyKnown({ "Howl of Terror", "Fear", "Bane of Agony", "Corruption", "Drain Life" }), (knows("Howl of Terror") and "Two or more inside 10 yd: Howl them, then " or "") .. "Fear the nearest, Corruption on each, move toward guards or leave."
 	elseif t.player then
 		local c = PVP_COMBO[t.class or ""] or { { "Bane of Agony", "Corruption", "Fear", "Drain Life" }, "DoT, Fear, drain." }
 		do   -- the researched matchup row (PvPCoach.lua), when that file loaded
@@ -4169,6 +4196,11 @@ function UI.comboFor(threats, pet, me)
 		end
 		res.title = (quiet and "Player nearby" or "Player") .. (t.class and CLASS_NAME[t.class] and (": " .. CLASS_NAME[t.class]) or "") .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
 		res.seq, res.note, res.tuned = rowFor("pvp:" .. (t.class or "?"), c[1], c[2])
+		-- Wrack only against classes without an interrupt or silence (Hunter, Paladin, Druid in this ruleset)
+		if UI.WRACK_SAFE[t.class or ""] and knows("Wrack") then
+			UI.addWrack(res.seq); UI.comboTrim(res.seq)
+			res.note = (res.note or "") .. " He cannot interrupt: Wrack after your DoTs (full 6 sec)."
+		end
 		do   -- his spec, from WarlockSense's out-of-combat inspect (added 28 Dec 2026): shown in the title, and a healer or tank changes the plan
 			local okS, sp, role = pcall(function()
 				local db = rawget(_G, "WarlockSenseDB")
@@ -4185,10 +4217,10 @@ function UI.comboFor(threats, pet, me)
 		end
 	elseif n >= 4 then
 		res.title = n .. " on you: too many"
-		res.seq, res.note = onlyKnown({ "Fear", "Corruption", "Rain of Fire", "Drain Life" }), "Fear one, DoT the rest, back away. Leave if it turns."
+		res.seq, res.note = onlyKnown({ "Howl of Terror", "Fear", "Corruption", "Rain of Fire", "Drain Life" }), (knows("Howl of Terror") and "Howl when 3 are on you inside 10 yd (40 sec cooldown). " or "") .. "Fear one, DoT the rest, back away. Leave if it turns."
 	elseif n == 3 then
 		res.title = "3 enemies"
-		res.seq, res.note, res.tuned = rowFor("three", { "Fear", "Bane of Agony", "Corruption", "Rain of Fire" }, "Fear one. Corruption on each. Rain of Fire if they stand together.")
+		res.seq, res.note, res.tuned = rowFor("three", { "Howl of Terror", "Fear", "Bane of Agony", "Corruption", "Rain of Fire" }, (knows("Howl of Terror") and "All three on you inside 10 yd: Howl. " or "") .. "Fear one. Corruption on each. Rain of Fire if they stand together.")
 	elseif n == 2 then
 		res.title = "2 enemies"
 		res.seq, res.note, res.tuned = rowFor("two", { "Corruption", "Bane of Agony", "Drain Life" }, "DoT this one, " .. cc .. " the other, demon on this one. Drain Life fills and heals.")
@@ -4224,12 +4256,12 @@ function UI.comboFor(threats, pet, me)
 	res.now = (not quiet) and UI.comboNow(t) or nil
 	if res.now and res.now.immune then                         -- he cannot be Feared right now: take Fear out of the row
 		local kept = {}
-		for _, nm in ipairs(res.seq) do if nm ~= "Fear" and nm ~= "Seduction" then kept[#kept + 1] = nm end end
+		for _, nm in ipairs(res.seq) do if nm ~= "Fear" and nm ~= "Seduction" and nm ~= "Howl of Terror" then kept[#kept + 1] = nm end end
 		res.seq = kept
 	end
 	if me.instance then
 		local kept = {}
-		for _, nm in ipairs(res.seq) do if nm ~= "Fear" then kept[#kept + 1] = nm end end
+		for _, nm in ipairs(res.seq) do if nm ~= "Fear" and nm ~= "Howl of Terror" then kept[#kept + 1] = nm end end
 		res.seq = kept
 		if n >= 2 then res.note = "Something is on you: stop casting on it and run to the tank. No Fear in a dungeon." end
 	end
@@ -4263,6 +4295,11 @@ function UI.comboFor(threats, pet, me)
 		end
 		-- Siphon Life: his talent, a DoT that heals him; only where its 30 seconds can run
 		if long and knows("Siphon Life") and not has("Siphon Life") then table.insert(res.seq, math.min(#res.seq + 1, after({ "Corruption" })), "Siphon Life") end
+		-- Wrack after the three DoTs, on one or two enemies, in a fight long enough for its 6 sec (not short, not a burst)
+		if n <= 2 and not short and knows("Wrack") then
+			UI.addWrack(res.seq)
+			res.note = res.note .. " Wrack after Corruption, Agony and Siphon Life: channel all 6 sec; Drain Life instead when you need health."
+		end
 		-- Rain of Fire on 3 or more standing together: on him alone, or held by the tank in a group. The icon fades under 25% mana.
 		if pack >= 3 and not short and knows("Rain of Fire") then
 			if not has("Rain of Fire") then table.insert(res.seq, math.min(#res.seq + 1, after({ "Bane of Agony", "Corruption" })), "Rain of Fire") end
@@ -4275,14 +4312,14 @@ function UI.comboFor(threats, pet, me)
 			res.seq[#res.seq + 1] = "Hellfire"
 			if me.instance then res.note = res.note .. " Hellfire on the tank once the pack is grouped up." end
 		end
-		while #res.seq > 6 do table.remove(res.seq) end
+		UI.comboTrim(res.seq)
 	end
 	-- Shadow Trance (Nightfall) up: Shadow Bolt is instant and free of the cast time, so it goes first, before anything else
 	if not quiet and len ~= "burst" and knows("Shadow Bolt") and me.trance then
 		local kept = { "Shadow Bolt" }
 		for _, nm in ipairs(res.seq) do if nm ~= "Shadow Bolt" then kept[#kept + 1] = nm end end
 		res.seq = kept
-		while #res.seq > 6 do table.remove(res.seq) end
+		table.remove(UI.ROW_DROP, 4); UI.comboTrim(res.seq); table.insert(UI.ROW_DROP, 4, "Shadow Bolt")   -- keep the proc's Shadow Bolt
 		res.note = "Shadow Trance: instant Shadow Bolt now. " .. res.note
 	end
 	if not quiet then                                          -- the row keeps its order; each icon shows whether it is up, cooling down or next
@@ -4481,6 +4518,8 @@ local function buildCombo()
 			local cell, state = cellFor(name, combo.states and combo.states[i], 30)
 			cell.castSlot = i; S.castSeq[i] = name
 			if live and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and (state == "next" or state == "ready") then cell.hp = { unit = "target", mode = "above", thr = thr, fallback = 1 } end
+			if name == "Wrack" then cell.hp = { unit = "player", mode = "above", thr = 0.5, fallback = 1 }; cell.tip = "Wrack: after Corruption, Agony and Siphon Life are on, they tick twice as fast while you channel. Channel the full 6 sec. Fades under 50% health: Drain Life then (Wrack does not heal)." end
+			if name == "Howl of Terror" then cell.tip = "Howl of Terror: fears up to 5 enemies within 10 yd, 40 sec cooldown. Shares its diminishing returns with Fear and Seduction." end
 			if name == "Rain of Fire" or name == "Hellfire" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.25, fallback = 1 }; cell.tip = name .. ": on 3 or more together; it fades when your mana is under 25%" end
 			-- Siphon Life and Drain Soul give the least damage per mana: they fade under 40% mana, when mana is better spent elsewhere
 			if name == "Siphon Life" or name == "Drain Soul" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.40, fallback = 1 }; cell.tip = name .. ": low damage per mana, only while mana is above 40%" end
