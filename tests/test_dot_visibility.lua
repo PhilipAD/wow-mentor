@@ -47,5 +47,17 @@ check(S.myDots["n:Razorfen Battleguard"] == nil and S.dotStats.moved >= 1, "old 
 UI.trackTargetKey(nil); UI.trackTargetKey("n:Other"); UI.comboCast("Corruption", "n:Other")
 UI.trackTargetKey(nil); UI.trackTargetKey({})
 check(S.myDots["n:Other"] and S.myDots["n:Other"].Corruption, "a different target keeps its own DoT")
+-- dungeon: Bane on the target (keyed by its id), then Tab away: its row is now keyed by its nameplate frame
+local plateA = {}
+C_NamePlate = { GetNamePlateForUnit = function(u) if u == "target" then return plateA end end }
+UI.trackTargetKey(nil); UI.trackTargetKey("Creature-A")
+UI.keyAlias("Creature-A")                                -- drawn while it is the target
+UI.comboCast("Bane of Agony", "Creature-A")
+C_NamePlate = { GetNamePlateForUnit = function() return nil end }
+check(UI.comboLeft("Bane of Agony", plateA, "nameplate3") > 20, "after Tab: its enemy row (plate key) shows Bane up")
+-- a recycled nameplate forgets the link
+C_NamePlate = { GetNamePlateForUnit = function(u) if u == "nameplate3" then return plateA end end }
+for _, f in ipairs(W.frames) do if f.events.NAME_PLATE_UNIT_REMOVED and f.scripts.OnEvent then f.scripts.OnEvent(f, "NAME_PLATE_UNIT_REMOVED", "nameplate3") end end
+check(S.keyAlias[plateA] == nil, "recycled plate: link removed")
 if fails > 0 then os.exit(1) end
 io.stdout:write("dot visibility ok\n")

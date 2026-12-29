@@ -3692,6 +3692,7 @@ function UI.comboThreats()
 	local out, seen = {}, {}
 	local t = unitInfo("target")
 	pcall(UI.trackTargetKey, t and t.guid or nil)
+	if t then pcall(UI.keyAlias, t.guid) end                   -- its id and its nameplate name the same enemy (rows away from the target use the plate)
 	if t then t.isTarget = true; out[1] = t; if t.realGuid then seen[t.realGuid] = true end end
 	local idle = {}
 	-- The same enemy is reachable through several units (his nameplate, a party member's target, the target's target). Inside
@@ -3715,8 +3716,9 @@ function UI.comboThreats()
 			return
 		end
 		if member then resolved = resolved + 1 end
-		local known = byKey[k]
-		if not known and t and not t.key and truthy(call(UnitIsUnit, u, "target")) then known = t end
+		local known = byKey[k] or (S.keyAlias[k] ~= nil and byKey[S.keyAlias[k]]) or nil
+		-- his target reached through its nameplate under another key (id vs plate): the same enemy, not a second row
+		if not known and t and truthy(call(UnitIsUnit, u, "target")) then known = t; S.targetDupes = (S.targetDupes or 0) + 1 end
 		if known then
 			if by and not known.partyOn then known.partyOn = by end
 			if member then known.focus = (known.focus or 0) + 1 end          -- how many party members are hitting this one
@@ -3876,12 +3878,28 @@ end
 -- The same enemy can be keyed by its id before the pull and by its nameplate once the game hides ids: remember both forms of the
 -- target's key when a cast lands, so a DoT filed under one is found under the other.
 S.keyAlias = S.keyAlias or {}
+function UI.targetFrame()
+	local p
+	pcall(function() p = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit("target") end)
+	if p ~= nil and not (issecretvalue and issecretvalue(p)) then return p end
+	for i = 1, 40 do                                           -- the nameplate that is the target
+		local np = "nameplate" .. i
+		if truthy(call(UnitExists, np)) and truthy(call(UnitIsUnit, np, "target")) then
+			local p2
+			pcall(function() p2 = C_NamePlate.GetNamePlateForUnit(np) end)
+			if p2 ~= nil and not (issecretvalue and issecretvalue(p2)) then return p2 end
+			return np
+		end
+	end
+	return nil
+end
 function UI.keyAlias(key)
 	if key == nil then return end
-	pcall(function()
-		local p = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit("target")
-		if p ~= nil and not (issecretvalue and issecretvalue(p)) and p ~= key then S.keyAlias[p] = key; S.keyAlias[key] = p end
-	end)
+	local p = UI.targetFrame()
+	if p ~= nil and p ~= key then
+		if S.keyAlias[p] ~= key then S.aliasN = (S.aliasN or 0) + 1 end
+		S.keyAlias[p] = key; S.keyAlias[key] = p
+	end
 end
 -- A DoT he cast in the last 20 sec on the main target that the row shows as not on: say why, once per cast (feed event dot_trace)
 function UI.keyForm(k)
@@ -3891,7 +3909,8 @@ function UI.keyForm(k)
 end
 function UI.dotTrace(name, guid, e, found, hidden, fighting)
 	local lc, lm = S.lastCastAny, S.lastMiss
-	if not (guid ~= nil and guid == S.comboMainKey and lc and lc.spell == name and now() - lc.at < 20) then return end
+	if not (guid ~= nil and lc and lc.spell == name and now() - lc.at < 20) then return end
+	if not (guid == S.comboMainKey or guid == lc.key or S.keyAlias[guid] == lc.key or S.keyAlias[lc.key] == guid) then return end
 	if S.dotTraced == lc then return end
 	S.dotTraced = lc
 	local stored = S.myDots[lc.key] and S.myDots[lc.key][name]
@@ -5483,7 +5502,7 @@ function UI.boardTick()
 		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
 	do
 		local D = S.hitDiag
-		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | cast row at pull: " .. (S.castPullFallback == nil and "-" or S.castPullFallback and "from last drawn" or "drawn") .. ", window moved back " .. (S.castPinMoves or 0) .. ", repeated spells removed " .. (S.rowDupes or 0) .. ", DoTs found on by a refused cast " .. (S.bounceFixes or 0)) .. (" | DoTs: moved with the target %d, kept when its nameplate hid %d, cleared as ended %d, cleared as missed %d"):format(S.dotStats.moved, S.dotStats.keptOnPlateLoss, S.dotStats.seenGone, S.dotStats.missed) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
+		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | cast row at pull: " .. (S.castPullFallback == nil and "-" or S.castPullFallback and "from last drawn" or "drawn") .. ", window moved back " .. (S.castPinMoves or 0) .. ", repeated spells removed " .. (S.rowDupes or 0) .. ", DoTs found on by a refused cast " .. (S.bounceFixes or 0)) .. (" | DoTs: id-plate links %d, target rows merged %d, moved with the target %d, kept when its nameplate hid %d, cleared as ended %d, cleared as missed %d"):format(S.aliasN or 0, S.targetDupes or 0, S.dotStats.moved, S.dotStats.keptOnPlateLoss, S.dotStats.seenGone, S.dotStats.missed) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
 			D.api == nil and "untested" or (D.api and "yes" or "NO"), D.bound, D.intactRows, D.rowsNow, D.lost, D.resets, D.rebound, D.resetRefused, D.refused, D.hooks, D.hoverYes, D.hoverNo, D.err and (", " .. D.err) or "")
 	end
 	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
@@ -5560,6 +5579,12 @@ comboEv:SetScript("OnEvent", function(_, e, unit, a2, spellID, a4, a5)
 	end
 	if e == "PLAYER_TARGET_CHANGED" then S.tgtKey = nil end            -- a new target: nothing carries over
 	if e == "NAME_PLATE_UNIT_REMOVED" and type(unit) == "string" then
+		pcall(function()
+			local fr = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit)
+			for _, a in ipairs({ fr, unit }) do
+				if a ~= nil and S.keyAlias[a] ~= nil and not (issecretvalue and issecretvalue(a)) then local o = S.keyAlias[a]; S.keyAlias[a] = nil; if S.keyAlias[o] == a then S.keyAlias[o] = nil end end
+			end
+		end)
 		pcall(function() local k = UI.unitKey(unit); if k ~= nil and k == S.tgtKey then S.dotStats.keptOnPlateLoss = S.dotStats.keptOnPlateLoss + 1; return end    -- his target: its key moves on the next draw
 			if type(k) ~= "string" then S.myDots[k] = nil; if S.fightMembers then S.fightMembers[k] = nil end end end)     -- the frame will be reused for another enemy
 	end
@@ -6099,7 +6124,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "29 Dec d: DoTs follow the target"
+UI.BUILD = "29 Dec e: DoTs linked id and nameplate"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)
