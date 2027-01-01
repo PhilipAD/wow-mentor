@@ -3864,11 +3864,16 @@ function UI.comboCombatText(unit, action, school)
 	if want and sch and sch > 0 and sch ~= want then return false end   -- someone else's spell of another school
 	-- school not reported: a MISS, IMMUNE or EVADE may be his demon's swing (28 Dec 2026: a Bane of Agony that was on the mob showed
 	-- as missed), so only a resist or reflect undoes the DoT then
-	if not (sch and sch > 0) and not UI.SPELL_ONLY[action] then S.missDiag.unsure = (S.missDiag.unsure or 0) + 1; return false end
+	if not (sch and sch > 0) and not UI.SPELL_ONLY[action] then 
+		S.missDiag.unsure = (S.missDiag.unsure or 0) + 1
+		UI.dotLog("miss ignored", ("%s on %s, %.1fs after %s: no school given, may be the demon's swing"):format(action, unit, now() - p.at, p.spell))
+		return false
+	end
 	local ok, k = pcall(UI.unitKey, unit)
 	if not ok or k == nil or k ~= p.key then return false end
 	if S.myDots[p.key] then S.myDots[p.key][p.spell] = nil end
 	S.dotStats.missed = S.dotStats.missed + 1
+	UI.dotLog("miss", ("%s: %s on %s (%s), school %s, %.1fs after the cast"):format(p.spell, action, UI.keyTail(p.key), unit, tostring(sch), now() - p.at))
 	if S.lastCast and S.lastCast.spell == p.spell and S.lastCast.key == p.key then S.lastCast = nil end
 	S.lastMiss = { spell = p.spell, key = p.key, at = now(), kind = action }
 	S.pendingHit = nil
@@ -3934,6 +3939,41 @@ end
 -- For each DoT he casts: what the combo row showed for it at +0.5, 3, 10 and 20 sec (one feed event, dot_watch). The live check
 -- for 29 Dec 2026's "Bane of Agony is on the mob, the row does not show it": state, record, keys, what the game showed.
 UI.WATCH_AT = { 0.5, 3, 10, 20 }
+-- The DoT log (1 Jan 2027): the same checks, every miss, and whatever stands ahead of Bane of Agony, kept in the addon's own saved file
+-- (WoWFeedDB.ui.dotLog). Two thirds of the events of one session never reached the bridge; the game writes this one itself at /reload or logout.
+UI.DOTLOG_MAX = 250
+function UI.dotLog(kind, text)
+	pcall(function()
+		if type(DB.dotLog) ~= "table" then DB.dotLog = {} end
+		local L = DB.dotLog
+		L[#L + 1] = ("%s | %s | %s"):format(date and date("%m-%d %H:%M:%S") or tostring(floor(now())), kind, text)
+		while #L > UI.DOTLOG_MAX do table.remove(L, 1) end
+	end)
+end
+function UI.keyTail(key)                                     -- tells two enemies of one kind apart
+	if type(key) ~= "string" or (issecretvalue and issecretvalue(key)) then return UI.keyForm(key) end
+	return UI.keyForm(key) .. " " .. key:sub(-6)
+end
+function UI.dotOrderStep(combo)                              -- one line each time the spells ahead of Agony change, none while it is first
+	local ahead = {}
+	local found = false
+	for i, nm in ipairs((combo and combo.states and combo.seq) or {}) do
+		if nm == "Bane of Agony" then found = true; break end
+		if i > 6 then break end
+		ahead[#ahead + 1] = nm
+	end
+	local sig = found and table.concat(ahead, " > ") or ""
+	if sig == (S.dotAhead or "") then return end
+	S.dotAhead = sig
+	if sig ~= "" then
+		UI.dotLog("ahead of Agony", ("%s | row: %s | row held for the fight %s | title %s"):format(sig, table.concat(combo.seq, " > "),
+			(S.castLock and combo.seq == S.castLock) and "yes" or "no", tostring(combo.title)))
+	end
+end
+function UI.dotLogFlush()                                    -- /reload or logout: casts still being followed
+	for _, w in ipairs(S.dotWatch or {}) do UI.dotLog("cast, unfinished", w.spell .. " on " .. UI.keyTail(w.key) .. ": " .. table.concat(w.marks, " | ")) end
+	S.dotWatch = {}
+end
 function UI.dotWatchStep(combo)
 	if not S.dotWatch or #S.dotWatch == 0 then return end
 	local t = now()
@@ -3953,6 +3993,7 @@ function UI.dotWatchStep(combo)
 					local r = AuraUtil.FindAuraByName(w.spell, "target", "HARMFUL|PLAYER")
 					if r == nil then game = "no" elseif issecretvalue and issecretvalue(r) then game = "hidden" else game = "yes" end
 				end)
+				if not w.row and combo and combo.seq then w.row = table.concat(combo.seq, " > ") end
 				w.marks[#w.marks + 1] = ("+%gs: %s, state %s%s, record %s, row key %s (%s), game %s, combat %s"):format(m,
 					idx and ("slot " .. idx) or "not in row", st and st.state or "-", st and st.left and (" " .. floor(st.left)) or "",
 					rec and ((rec.seen and "seen" or "kept") .. (rec.bounced and " bounced" or "")) or "none",
@@ -3963,6 +4004,7 @@ function UI.dotWatchStep(combo)
 		if w.done[#UI.WATCH_AT] then
 			local text = w.spell .. " cast on " .. UI.keyForm(w.key) .. ": " .. table.concat(w.marks, " | ") .. (" | cleared as ended %d, missed %d"):format(S.dotStats.seenGone, S.dotStats.missed)
 			S.dotWatchLast = text
+			UI.dotLog("cast", text .. " | enemy " .. UI.keyTail(w.key) .. " | row " .. tostring(w.row))
 			pcall(function() WoWFeedCoach.event("dot_watch", { text = text }) end)
 			table.remove(S.dotWatch, wi)
 		end
@@ -3975,7 +4017,10 @@ function UI.comboCast(name, guid, t)                         -- he finished cast
 		if name ~= "Fear" and name ~= "Seduction" then
 			S.dotWatch = S.dotWatch or {}
 			S.dotWatch[#S.dotWatch + 1] = { spell = name, key = guid, at = t, marks = {}, done = {} }
-			while #S.dotWatch > 6 do table.remove(S.dotWatch, 1) end
+			while #S.dotWatch > 12 do
+				local w = table.remove(S.dotWatch, 1)
+				UI.dotLog("cast, unfinished", w.spell .. " on " .. UI.keyTail(w.key) .. ": " .. table.concat(w.marks, " | "))
+			end
 		end
 	end
 	if guid ~= nil then S.lastCast = { spell = name, key = guid, at = t }; S.pendingHit = { spell = name, key = guid, at = t } end
@@ -4741,6 +4786,7 @@ local function buildCombo()
 			if #seq2 < #combo.seq then S.rowDupes = (S.rowDupes or 0) + 1; combo.seq = seq2; if st2 then combo.states = st2 end end
 		end
 		pcall(UI.dotWatchStep, combo)
+		pcall(UI.dotOrderStep, combo)
 		S.castSeq = {}
 		local live = combo.states ~= nil
 		for i, name in ipairs(combo.seq) do
@@ -5617,7 +5663,7 @@ function UI.assistTick()
 end
 -- redraw when the target changes at once, and a few times a second while anything is engaged (the driver calls comboTick)
 local comboEv = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
+for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "PLAYER_LOGOUT", "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
 	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE", "UNIT_COMBAT", "UI_ERROR_MESSAGE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
 -- The game refused a DoT because it is already on the target ("A more powerful spell is already active"): it IS on him, so the
 -- row shows it as up. The window lost track of it (the game hides enemy auras in combat; a DoT cast before the window saw the
@@ -5661,6 +5707,7 @@ function UI.castSent(target, castID)
 	S.sent[castID] = { key = truthy(call(UnitExists, u)) and (UI.unitKey(u)) or nil, at = now() }
 end
 comboEv:SetScript("OnEvent", function(_, e, unit, a2, spellID, a4, a5)
+	if e == "PLAYER_LOGOUT" then pcall(UI.dotLogFlush) return end
 	if e == "UNIT_SPELLCAST_SENT" then if unit == "player" then pcall(UI.castSent, a2, spellID) end return end
 	if e == "UI_ERROR_MESSAGE" or e == "UNIT_SPELLCAST_FAILED" then pcall(UI.comboBounce, e, unit, a2, spellID) end
 	if e == "UI_ERROR_MESSAGE" then return end
@@ -6233,7 +6280,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "1 Jan a: steady DoTs, Agony first"
+UI.BUILD = "1 Jan b: DoT log"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)
