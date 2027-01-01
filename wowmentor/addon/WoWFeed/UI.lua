@@ -4920,6 +4920,7 @@ local function buildCombo()
 		local r = AuraUtil and AuraUtil.FindAuraByName and AuraUtil.FindAuraByName("Shadow Trance", "player", "HELPFUL")
 		trance = r ~= nil and not (issecretvalue and issecretvalue(r))
 	end)
+	if not trance and UI.tranceUp then trance = UI.tranceUp() end    -- in a fight the game hides his buffs; ComboCast.lua reads the proc signal instead
 	-- his readiness before a player fight (29 Dec 2026: he started a fight with a level 33 Warlock at 61% health, no Demon Armor, no
 	-- demon and no shard, and died with the Warlock on 13%): health share, his armor buff, his demon. nil where the game hides it.
 	local hpPct, armorUp
@@ -5013,7 +5014,7 @@ local function buildCombo()
 			if combo.states then
 				local missing
 				combo.states, missing = UI.lockedStates(S.castLock, combo.seq, combo.states, combo.main and combo.main.guid)
-				if missing and not combo.now then combo.now = { spell = missing, text = missing .. " now: from your own bars, this row was set at the pull" } end
+				if missing and not combo.now and not (missing == "Shadow Bolt" and S.tranceBtn) then combo.now = { spell = missing, text = missing .. " now: from your own bars, this row was set at the pull" } end
 			end
 			combo.seq = S.castLock
 		end
@@ -5062,7 +5063,18 @@ local function buildCombo()
 				if #strip < 2 then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS[name], iconSize = 22, glow = "#f5c518", tip = name .. ": he is nearly dead, finish with this, no new DoTs", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 }, castAs = name } end
 			end
 			if knows("Shoot") then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Shoot"], iconSize = 22, tip = "Wand: free damage to finish", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 }, castAs = "Shoot" } end
-			while #strip < 4 do strip[#strip + 1] = { type = "spacer", height = 1 } end
+			while #strip < 3 do strip[#strip + 1] = { type = "spacer", height = 1 } end
+			-- Shadow Bolt, always the fourth (slot 10), so its button is aimed before the fight: dim until Shadow Trance makes it instant, then it flashes
+			if knows("Shadow Bolt") then
+				S.tranceBtn = true
+				local cell = { type = "icon", spell = SPELL_IDS["Shadow Bolt"], iconSize = 28, castAs = "Shadow Bolt", dim = true, tip = "Shadow Bolt: lights up when Shadow Trance makes it instant (10 sec). Dim: it would be a normal slow cast." }
+				if UI.tranceUp and UI.tranceUp() then
+					cell.dim = nil
+					if combo.main and (UI.comboLeft("Fear", combo.main.guid) or 0) > 0.5 then cell.glow = "#ff3b30"; cell.badge = "!"; cell.badgeColor = "#ff3b30"; cell.tip = "Shadow Trance: hold it, the hit can break his Fear"
+					else cell.glow = blink and "#ffffff" or "#b36bff"; cell.badge = tostring(UI.tranceLeft() or ""); cell.tip = "Shadow Trance: instant Shadow Bolt now (missing instant DoTs first)" end
+				end
+				strip[#strip + 1] = cell
+			else S.tranceBtn = nil; strip[#strip + 1] = { type = "spacer", height = 1 } end
 			-- Life Tap, only when it is the right moment: mana at or under 30% (the game shows the icon), health over 55% (a red cover
 			-- hides it below that: mana is low but he cannot afford it), in a fight that will last, with at most one enemy on him.
 			local lastsLong = not (combo.predict and (combo.predict.len == "burst" or combo.predict.len == "short") and combo.predict.sure)
@@ -6594,7 +6606,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "1 Jan e: lower rows cast"
+UI.BUILD = "1 Jan f: Shadow Trance button"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)

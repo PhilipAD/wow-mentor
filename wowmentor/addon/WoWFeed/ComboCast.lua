@@ -72,6 +72,7 @@ local function rowShown()
 	for i = 1, 6 do local t = S.castTex and S.castTex[i]; if S.castSeq and S.castSeq[i] and t and t.IsVisible and t:IsVisible() then return true end end
 	return false
 end
+local PROC = 10        -- the Shadow Bolt for a Shadow Trance proc: kept clickable even when its line was not on screen at the pull
 local function sync(atPull)
 	if locked() or not build() then return end
 	local off = db().noCastClicks
@@ -80,7 +81,7 @@ local function sync(atPull)
 	S.castPullFallback = fallback and true or false
 	-- the last drawn row is kept whole: a shorter row must not leave an older row's spells behind in the slots after it
 	-- (28 Dec 2026: a curse showed twice after a pull built from such a mix)
-	if shownNow and not off then S.castLast, S.castPos = {}, {} end
+	if shownNow and not off then S.castLast, S.castPos = { [PROC] = S.castLast and S.castLast[PROC] }, { [PROC] = S.castPos and S.castPos[PROC] } end
 	for i = 1, SLOTS do
 		local b = btn[i]
 		local name = (not off) and S.castSeq and S.castSeq[i] or nil
@@ -92,8 +93,10 @@ local function sync(atPull)
 			local k = (tex:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
 			local w, h = tex:GetSize()
 			pos = { cx * k, cy * k, (w or 30) * k, (h or 30) * k }
-			if i <= 6 then S.castPos = S.castPos or {}; S.castLast = S.castLast or {}; S.castPos[i] = pos; S.castLast[i] = name end
+			if i <= 6 or i == PROC then S.castPos = S.castPos or {}; S.castLast = S.castLast or {}; S.castPos[i] = pos; S.castLast[i] = name end
 		elseif fallback and i <= 6 and S.castLast[i] and S.castPos[i] then
+			name, pos = S.castLast[i], S.castPos[i]
+		elseif atPull and not off and i == PROC and S.castLast and S.castPos and S.castLast[i] == "Shadow Bolt" and S.castPos[i] then
 			name, pos = S.castLast[i], S.castPos[i]
 		end
 		if pos then
@@ -135,7 +138,7 @@ local function combatLook()
 		if b:IsShown() then
 			local tex = S.castTex and S.castTex[i]
 			local same = S.castSeq and S.castSeq[i] == b.spell and tex and tex:IsVisible()
-			b.icon:SetAlpha(same and 0 or (i <= 6 and 0.9 or 0.45))
+			b.icon:SetAlpha(same and 0 or (i <= 6 and 0.9 or (i == PROC and UI.tranceUp and UI.tranceUp() and 1) or 0.45))
 		end
 	end
 end
@@ -261,4 +264,87 @@ SlashCmdList.WFCAST = function(msg)
 		return
 	end
 	return oldSlash(msg)
+end
+
+-- Shadow Trance (Nightfall), 1 Jan 2027: 9 of 85 procs used in his logs, 1 of 37 on the last day. In a fight the game hides his own buffs
+-- from addons, so the proc is read from what it does show: its spell alert events, the glow state of Shadow Bolt, and Shadow Bolt's
+-- cast time (0 while it is instant). The button in the combo window flashes and one ping plays per proc. /wfcast ping off | on.
+-- Kept: the last 40 procs in WoWFeedDB.tranceLog, with the signal that showed each one and whether it was used.
+local LEN = 10
+local P = { at = nil, flag = nil, sawCast = false }
+local function num(v) v = plain(v); return type(v) == "number" and v or nil end
+local function clock() return GetTime and GetTime() or 0 end
+local function boltInfo()
+	local id, ms
+	pcall(function() local i = C_Spell.GetSpellInfo("Shadow Bolt"); if type(i) == "table" then id, ms = num(i.spellID), num(i.castTime) end end)
+	return id, ms
+end
+local function isProc(id)
+	id = num(id)
+	if not id then return false end
+	if id == 17941 then return true end
+	local nm
+	pcall(function() local i = C_Spell.GetSpellInfo(id); nm = plain(i and i.name) end)
+	return nm == "Shadow Bolt" or nm == "Shadow Trance"
+end
+-- which signal says it is up right now: a name, or nil
+local function signal()
+	local id, ms = boltInfo()
+	if ms and ms > 0 then P.sawCast = true end
+	if ms == 0 and P.sawCast then return "cast time" end
+	local lit = false
+	if id then pcall(function() lit = plain(C_SpellActivationOverlay.IsSpellOverlayed(id)) == true end) end
+	if lit then return "glow" end
+	if P.flag and clock() - P.flag < LEN + 0.3 then return "alert" end
+	local aura
+	pcall(function() aura = plain(AuraUtil.FindAuraByName("Shadow Trance", "player", "HELPFUL")) end)
+	return aura and "buff" or nil
+end
+local function tranceStep()
+	local sig = signal()
+	local t = clock()
+	if sig and not P.at then
+		P.at, P.sig, P.used = (sig == "alert" and P.flag) or t, sig, false
+		S.comboDue = 0
+		if not db().noTrancePing and UI.playSound then pcall(UI.playSound, "ping") end
+	elseif not sig and P.at then
+		local d = db(); d.tranceLog = d.tranceLog or {}
+		table.insert(d.tranceLog, { at = date and date("%m-%d %H:%M:%S") or "", signal = P.sig, fight = locked(), secs = math.floor((t - P.at) * 10 + 0.5) / 10, used = P.used })
+		while #d.tranceLog > 40 do table.remove(d.tranceLog, 1) end
+		P.at, P.flag = nil, nil
+		S.comboDue = 0
+	end
+end
+UI.tranceStep = tranceStep
+function UI.tranceUp() return P.at ~= nil end
+function UI.tranceLeft() return P.at and math.max(0, math.ceil(P.at + LEN - clock())) or nil end
+local tv = CreateFrame("Frame")
+for _, e in ipairs({ "SPELL_ACTIVATION_OVERLAY_SHOW", "SPELL_ACTIVATION_OVERLAY_HIDE", "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE" }) do pcall(tv.RegisterEvent, tv, e) end
+for _, e in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED" }) do if not pcall(tv.RegisterUnitEvent, tv, e, "player") then pcall(tv.RegisterEvent, tv, e) end end
+tv:SetScript("OnEvent", function(_, e, a1, _, a3)
+	if e == "UNIT_SPELLCAST_START" or e == "UNIT_SPELLCAST_SUCCEEDED" then
+		if a1 ~= "player" or num(a3) == 17941 or not isProc(a3) then return end
+		if e == "UNIT_SPELLCAST_START" then P.slow = true; return end        -- a normal cast: it began before the proc and does not use it
+		if not P.slow and P.at then P.used = true; P.flag = nil end
+		P.slow = nil
+	elseif e:find("SHOW", 1, true) then
+		if isProc(a1) then P.flag = clock(); if P.at then P.at = P.flag end end
+	elseif a1 == nil or isProc(a1) then P.flag = nil end
+	tranceStep()
+end)
+local tacc = 0
+tv:SetScript("OnUpdate", function(_, dt)
+	tacc = tacc + dt
+	if tacc < 0.1 then return end
+	tacc = 0
+	pcall(tranceStep)
+end)
+local slash2 = SlashCmdList.WFCAST
+SlashCmdList.WFCAST = function(msg)
+	local m = (msg or ""):lower()
+	if m == "ping off" or m == "ping on" then
+		db().noTrancePing = (m == "ping off") or nil
+		print("|cff00ff00WoWFeed|r Shadow Trance ping: " .. (db().noTrancePing and "off" or "on")); return
+	end
+	return slash2(msg)
 end
