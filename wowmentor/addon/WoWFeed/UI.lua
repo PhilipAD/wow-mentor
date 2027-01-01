@@ -3893,6 +3893,13 @@ function UI.targetFrame()
 	end
 	return nil
 end
+function UI.dropAlias(a)
+	if a == nil or (issecretvalue and issecretvalue(a)) then return end
+	local o = S.keyAlias[a]
+	if o == nil then return end
+	S.keyAlias[a] = nil
+	if S.keyAlias[o] == a then S.keyAlias[o] = nil end
+end
 function UI.keyAlias(key)
 	if key == nil then return end
 	local p = UI.targetFrame()
@@ -3988,6 +3995,30 @@ function UI.comboCast(name, guid, t)                         -- he finished cast
 		if not live and gid ~= guid then S.myDots[gid] = nil end
 	end
 end
+-- the record of his own `name` on this enemy, under either form of its key; the newest when both have one
+function UI.dotRecord(name, guid)
+	if guid == nil then return nil end
+	local a, k = S.myDots[guid] and S.myDots[guid][name], S.keyAlias[guid]
+	local b = k ~= nil and S.myDots[k] and S.myDots[k][name] or nil
+	if a and b then return (b.at > a.at) and b or a end
+	return a or b
+end
+-- Bane of Agony goes before every other DoT (his rule, 1 Jan 2027), with Amplify Curse right before it since it strengthens it.
+-- Crowd control and a curse that open a row stay where they are.
+UI.DOT_ORDER = { ["Corruption"] = true, ["Siphon Life"] = true, ["Immolate"] = true }
+function UI.agonyFirst(seq)
+	local out, first, bane, amp = {}, nil, false, false
+	for _, nm in ipairs(seq) do
+		if nm == "Bane of Agony" then bane = true; first = first or (#out + 1)
+		elseif nm == "Amplify Curse" then amp = true
+		else if UI.DOT_ORDER[nm] then first = first or (#out + 1) end; out[#out + 1] = nm end
+	end
+	if not bane then return seq end
+	table.insert(out, first, "Bane of Agony")
+	if amp then table.insert(out, first, "Amplify Curse") end
+	for i = 1, max(#seq, #out) do seq[i] = out[i] end
+	return seq
+end
 -- seconds left of his own `name` on the target: number, 0 when not up, nil when unknown. Second value true when it is an estimate.
 function UI.comboLeft(name, guid, unit)
 	if not DUR[name] then return 0 end
@@ -4009,23 +4040,30 @@ function UI.comboLeft(name, guid, unit)
 		found = true
 		if not (issecretvalue and issecretvalue(r[6])) and type(r[6]) == "number" and r[6] > 0 then left = max(0, r[6] - now()) end
 	end) end
-	local e = guid and S.myDots[guid] and S.myDots[guid][name]
-	if not e and guid and S.keyAlias[guid] then local a = S.myDots[S.keyAlias[guid]]; e = a and a[name] end
+	local e = UI.dotRecord(name, guid)
 	local est = e and max(0, DUR[name] - (now() - e.at)) or 0
-	-- seen counts only in the same combat state: at the pull the game shows the aura, then combat hides enemy auras and answers
-	-- "not there" (29 Dec 2026: Bane of Agony on the mob, icon not greyed). Only a disappearance seen under the same rules is real.
+	-- In combat "not there" is never proof. 1 Jan 2027, 30 recorded casts: the 3 records the game had shown once in combat were all
+	-- wiped within 3 sec while the DoT ticked on; the other 27 were right. So only out of combat, where the game answers truthfully,
+	-- and only after a full second of "not there", does a DoT end before its time.
 	local fighting = truthy(call(UnitAffectingCombat, "player"))
 	if found then
-		if e then e.seen = true; e.seenFighting = fighting end
+		if left and guid ~= nil and DUR[name] >= left then        -- the game's own time left: kept for when combat hides it (also a DoT from before a /reload)
+			if not e then local g = S.myDots[guid]; if not g then g = {}; S.myDots[guid] = g end; e = {}; g[name] = e end
+			e.at = now() - (DUR[name] - left)
+		end
+		if e then e.seen = true; e.goneAt = nil end
 		if left then return left, false end
 		return (est > 0) and est or DUR[name], true
 	end
 	if est <= 0 then pcall(UI.dotTrace, name, guid, e, found, hidden, fighting) end
-	if same and not hidden and e and e.seen and e.seenFighting == fighting and now() - e.at > 1.5 then
-		if S.myDots[guid] then S.myDots[guid][name] = nil end
-		S.dotStats.seenGone = S.dotStats.seenGone + 1
-		return 0, false
-	end   -- it was visible and is gone: ended early
+	if same and not hidden and not fighting and not truthy(call(UnitAffectingCombat, u)) and e and e.seen and now() - e.at > 1.5 then
+		e.goneAt = e.goneAt or now()
+		if now() - e.goneAt >= 1 then
+			for _, k in ipairs({ guid, S.keyAlias[guid] }) do if S.myDots[k] then S.myDots[k][name] = nil end end
+			S.dotStats.seenGone = S.dotStats.seenGone + 1
+			return 0, false
+		end
+	elseif e then e.goneAt = nil end
 	return est, true
 end
 -- Cooldowns survive from one fight to the next: whenever the game shows a cooldown, its end time is kept (S.cdEnd) and its length
@@ -4496,6 +4534,7 @@ function UI.comboFor(threats, pet, me)
 		table.remove(UI.ROW_DROP, 4); UI.comboTrim(res.seq); table.insert(UI.ROW_DROP, 4, "Shadow Bolt")   -- keep the proc's Shadow Bolt
 		res.note = "Shadow Trance: instant Shadow Bolt now. " .. res.note
 	end
+	UI.agonyFirst(res.seq)
 	if not quiet then                                          -- the row keeps its order; each icon shows whether it is up, cooling down or next
 		local st = UI.comboStates(res.seq, t.guid)
 		local open = false
@@ -5578,7 +5617,7 @@ function UI.assistTick()
 end
 -- redraw when the target changes at once, and a few times a second while anything is engaged (the driver calls comboTick)
 local comboEv = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
+for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_PET", "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
 	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_AURA", "UNIT_TARGET", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "LOSS_OF_CONTROL_ADDED", "GROUP_ROSTER_UPDATE", "UNIT_COMBAT", "UI_ERROR_MESSAGE" }) do pcall(comboEv.RegisterEvent, comboEv, e) end
 -- The game refused a DoT because it is already on the target ("A more powerful spell is already active"): it IS on him, so the
 -- row shows it as up. The window lost track of it (the game hides enemy auras in combat; a DoT cast before the window saw the
@@ -5608,7 +5647,21 @@ function UI.comboBounce(e, a1, a2, spellID)
 		S.failCast, S.bounceAt = nil, nil
 	end
 end
+-- Who a cast was sent at, kept under the game's own id for that cast. An instant is confirmed a moment after the key press; with a
+-- fast Tab the target has changed by then, and the DoT used to be filed on the new one. Shift-click casts on the focus.
+function UI.castSent(target, castID)
+	if castID == nil or (issecretvalue and issecretvalue(castID)) then return end
+	local to, u = plainStr(target), "target"
+	local function named(x) return truthy(call(UnitExists, x)) and plainStr((call(UnitName, x))) or nil end
+	if to and named("target") ~= to then
+		if named("focus") == to then u = "focus" elseif named("mouseover") == to then u = "mouseover" end
+	end
+	S.sent = S.sent or {}                                      -- by cast id: one macro can send two spells at once
+	for id, r in pairs(S.sent) do if now() - r.at > 12 then S.sent[id] = nil end end
+	S.sent[castID] = { key = truthy(call(UnitExists, u)) and (UI.unitKey(u)) or nil, at = now() }
+end
 comboEv:SetScript("OnEvent", function(_, e, unit, a2, spellID, a4, a5)
+	if e == "UNIT_SPELLCAST_SENT" then if unit == "player" then pcall(UI.castSent, a2, spellID) end return end
 	if e == "UI_ERROR_MESSAGE" or e == "UNIT_SPELLCAST_FAILED" then pcall(UI.comboBounce, e, unit, a2, spellID) end
 	if e == "UI_ERROR_MESSAGE" then return end
 	if e == "UNIT_COMBAT" then                                 -- many a second: only a miss on the enemy he just cast at redraws
@@ -5624,12 +5677,19 @@ comboEv:SetScript("OnEvent", function(_, e, unit, a2, spellID, a4, a5)
 		S.boardSendAt = 0
 	end
 	if e == "PLAYER_TARGET_CHANGED" then S.tgtKey = nil end            -- a new target: nothing carries over
-	if e == "NAME_PLATE_UNIT_REMOVED" and type(unit) == "string" then
+	-- a frame handed to a new enemy: nothing of the one it showed before (at removal the game may no longer say which frame it was)
+	if e == "NAME_PLATE_UNIT_ADDED" and type(unit) == "string" then
 		pcall(function()
 			local fr = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit)
-			for _, a in ipairs({ fr, unit }) do
-				if a ~= nil and S.keyAlias[a] ~= nil and not (issecretvalue and issecretvalue(a)) then local o = S.keyAlias[a]; S.keyAlias[a] = nil; if S.keyAlias[o] == a then S.keyAlias[o] = nil end end
-			end
+			if fr == nil or (issecretvalue and issecretvalue(fr)) or fr == S.tgtKey then return end
+			UI.dropAlias(fr); UI.dropAlias(unit)
+			S.myDots[fr] = nil
+		end)
+	end
+	if e == "NAME_PLATE_UNIT_REMOVED" and type(unit) == "string" then
+		pcall(function()
+			UI.dropAlias(C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit))
+			UI.dropAlias(unit)
 		end)
 		pcall(function() local k = UI.unitKey(unit); if k ~= nil and k == S.tgtKey then S.dotStats.keptOnPlateLoss = S.dotStats.keptOnPlateLoss + 1; return end    -- his target: its key moves on the next draw
 			if type(k) ~= "string" then S.myDots[k] = nil; if S.fightMembers then S.fightMembers[k] = nil end end end)     -- the frame will be reused for another enemy
@@ -5666,10 +5726,13 @@ comboEv:SetScript("OnEvent", function(_, e, unit, a2, spellID, a4, a5)
 			elseif nm then
 				if not S.myChannel then S.myCasting = nil end        -- a channel keeps "casting" until it stops
 				local key
-				if S.myCastName == nm and S.myCastKey and now() - (S.myCastAt or 0) < 12 then key = S.myCastKey      -- a cast with a cast time: where it was aimed when it started
+				local sent = S.sent and a2 ~= nil and not (issecretvalue and issecretvalue(a2)) and S.sent[a2]
+				if sent and sent.key ~= nil and now() - sent.at < 12 then
+					key = sent.key; S.sent[a2] = nil
+				elseif S.myCastName == nm and S.myCastKey and now() - (S.myCastAt or 0) < 12 then key = S.myCastKey      -- a cast with a cast time: where it was aimed when it started
 				elseif truthy(call(UnitExists, "target")) then key = (UI.unitKey("target")) end                       -- an instant: the target right now
 				S.myCastName, S.myCastKey = nil, nil
-				UI.keyAlias(key)
+				if key ~= nil and truthy(call(UnitExists, "target")) and (UI.unitKey("target")) == key then UI.keyAlias(key) end   -- links the TARGET's plate: only when it is this enemy
 				UI.comboCast(nm, key)
 			end
 		end)
@@ -6170,7 +6233,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "29 Dec f: DoT watch"
+UI.BUILD = "1 Jan a: steady DoTs, Agony first"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)

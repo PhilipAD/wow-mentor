@@ -22,12 +22,12 @@ issecretvalue = function(v) return v == "SECRET" end
 AuraUtil = { FindAuraByName = function() return "SECRET" end }
 check(UI.comboLeft("Bane of Agony", "g1", "target") > 18, "a hidden (secret) answer keeps it")
 issecretvalue = nil
--- seen IN combat and then gone in combat: really ended (dispelled)
+-- seen IN combat and then gone in combat: no proof either (1 Jan 2027: 3 of 3 recorded cases were still ticking)
 AuraUtil = { FindAuraByName = function(name) return name, nil, nil, nil, 24, GetTime() + 18 end }
 UI.comboLeft("Bane of Agony", "g1", "target")
 AuraUtil = { FindAuraByName = function() return nil end }
 W.clock = W.clock + 2
-check(UI.comboLeft("Bane of Agony", "g1", "target") == 0, "seen in combat, gone in combat: it ended")
+check(UI.comboLeft("Bane of Agony", "g1", "target") > 14, "seen in combat, gone in combat: stays up")
 -- filed under the id before the pull, looked up by the nameplate frame in combat: the alias finds it
 W.combat = false; AuraUtil = nil
 local plate = {}

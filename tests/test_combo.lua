@@ -19,7 +19,7 @@ C_Spell.GetSpellInfo = function(name) return KNOWN[name] and { name = name } or 
 local function seq(r) return table.concat(r.seq, ">") end
 local mob = { name = "Gnoll", guid = "a" }
 local r = UI.comboFor({ mob }, "Imp")
-check(r.title == "One enemy" and seq(r) == "Corruption>Bane of Agony>Drain Life", "one mob: Corruption, Bane, Drain Life as the filler (no hard-cast Shadow Bolt, no Immolate): " .. seq(r))
+check(r.title == "One enemy" and seq(r) == "Bane of Agony>Corruption>Drain Life", "one mob: Bane, Corruption, Drain Life as the filler (no hard-cast Shadow Bolt, no Immolate): " .. seq(r))
 r = UI.comboFor({ { name = "Ogre", elite = true, guid = "e" } }, "Imp")
 check(r.title == "Elite" and seq(r):find("^Amplify Curse>Bane of Agony>Curse of Weakness"), "elite opens with Amplify Curse, Bane, a curse: " .. seq(r))
 r = UI.comboFor({ mob, { name = "Gnoll Two", guid = "b", onMe = true } }, "Imp")
@@ -78,7 +78,7 @@ check(r.seq[#r.seq] == "Drain Soul", "no shard: finish with Drain Soul")
 -- the row keeps its order; each icon says whether it is up, cooling down, being cast or the one to press next
 AuraUtil = { FindAuraByName = function(name) if name == "Bane of Agony" or name == "Corruption" then return name, nil, nil, nil, 24, GetTime() + 12 end end }
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
-check(seq(r) == "Corruption>Bane of Agony>Drain Life", "the row keeps its order: " .. seq(r))
+check(seq(r) == "Bane of Agony>Corruption>Drain Life", "the row keeps its order: " .. seq(r))
 check(r.states[1].state == "up" and math.abs(r.states[1].left - 12) < 0.5 and r.states[2].state == "up" and r.states[3].state == "next", "applied DoTs are marked up with seconds left, the next one is marked: " .. r.states[1].state .. "," .. r.states[3].state)
 AuraUtil = { FindAuraByName = function(name) return name, nil, nil, nil, 24, GetTime() + 2 end }
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
@@ -94,7 +94,7 @@ UI.comboCast("Corruption", "a")
 UI.comboCast("Curse of Weakness", "a"); UI.comboCast("Curse of Tongues", "a")
 UI.comboCast("Amplify Curse", "a")
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
-check(r.states[1].state == "up" and r.states[1].est == true and r.states[2].state == "next", "remembered cast marks Corruption up (estimate), Bane is next")
+check(r.states[2].state == "up" and r.states[2].est == true and r.states[1].state == "next", "remembered cast marks Corruption up (estimate), Bane is next")
 check(UI.comboLeft("Curse of Weakness", "a") == 0 and UI.comboLeft("Curse of Tongues", "a") > 25, "a new curse replaces the old one")
 check(UI.comboLeft("Corruption", "other") == 0, "another enemy has nothing on him")
 check(UI.comboCooldown("Amplify Curse") > 170 and UI.comboCooldown("Corruption") == 0, "cooldown remembered from his cast")
@@ -102,19 +102,20 @@ r = UI.comboFor({ { name = "Ogre", elite = true, guid = "a" } }, "Imp", { level 
 check(r.states[1].state == "cd" and r.states[2].state == "next", "Amplify Curse on cooldown is skipped: " .. r.states[1].state)
 S.myCasting = "Drain Life"
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
-check(r.states[3].state == "casting" and r.states[2].state == "ready", "while casting, that icon is lit and nothing else says press")
+check(r.states[3].state == "casting" and r.states[1].state == "ready" and r.states[2].state == "up", "while casting, that icon is lit and nothing else says press")
 -- a spell already on him is ticked and shows its seconds; the state reaches the drawn cell
 UI.comboCast("Corruption", "n:target")
 r = UI.comboFor({ { name = "Enemy", guid = "n:target", isTarget = true, unit = "target" } }, "Imp", { level = 28, shards = 3 })
-check(r.states[1].state == "up", "id and name hidden (dungeon): the cast is still remembered for the target")
+check(r.states[2].state == "up", "id and name hidden (dungeon): the cast is still remembered for the target")
 -- the game answers "not there" for a ticking DoT when it hides auras: the tick must stay
 AuraUtil = { FindAuraByName = function() return nil end }
 S.myDots["n:target"].Corruption.at = GetTime() - 5
 check(UI.comboLeft("Corruption", "n:target", "target") > 10, "a hidden aura does not remove the tick")
--- once the game has shown the aura, its disappearance is real (dispelled or ended)
+-- once the game has shown the aura, its disappearance is real out of combat, after a full second (1 Jan 2027)
 AuraUtil = { FindAuraByName = function(name) return name, nil, nil, nil, 18, GetTime() + 9 end }
 check(math.abs(UI.comboLeft("Corruption", "n:target", "target") - 9) < 0.5 and S.myDots["n:target"].Corruption.seen, "a visible aura gives its real time")
 AuraUtil = { FindAuraByName = function() return nil end }
+UI.comboLeft("Corruption", "n:target", "target"); W.clock = W.clock + 1.1
 check(UI.comboLeft("Corruption", "n:target", "target") == 0, "seen before, gone now: it ended")
 AuraUtil = nil
 -- a DoT put on a mob stays on that mob's row after he targets something else
@@ -147,7 +148,7 @@ check(r.others[1].onParty == "Healer", "enemy on a party member is shown")
 -- a row sent by the mentor replaces the built-in one, and unknown spells in it are still dropped
 S.combos = { one = { seq = { "Corruption", "Bane of Agony", "Wrack", "Shadow Bolt" }, note = "From your fights: 14% faster over 22 fights." } }
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
-check(seq(r) == "Corruption>Bane of Agony>Drain Life" and r.tuned and r.note:find("14%% faster"), "tuned row, its hard-cast Shadow Bolt becomes Drain Life: " .. seq(r))
+check(seq(r) == "Bane of Agony>Corruption>Drain Life" and r.tuned and r.note:find("14%% faster"), "tuned row, its hard-cast Shadow Bolt becomes Drain Life: " .. seq(r))
 S.combos = { ["pvp:MAGE"] = { seq = { "Corruption", "Shadow Bolt" }, note = "n" } }
 check(table.concat(UI.pveFiller({ "Corruption", "Shadow Bolt" }, "pvp:MAGE"), ">") == "Corruption>Shadow Bolt", "player rows keep their own filler")
 -- Shadow Trance (Nightfall) up: an instant Shadow Bolt goes first
@@ -306,10 +307,10 @@ check(seq(r) == "Corruption" and r.note:find("Short fight", 1, true), "short fig
 r = UI.comboFor({ { name = "Stone Giant", guid = "sg" } }, "Imp", { level = 28 })
 check(r.seq[1] == "Amplify Curse" and r.predict.len == "long", "a mob that takes him 40 sec gets the long-fight row: " .. seq(r))
 r = UI.comboFor({ { name = "Unknown Boar", guid = "ub" } }, "Imp", { level = 28 })
-check(r.predict.secs == 15 and r.predict.from == "your average" and seq(r):find("^Corruption>Bane of Agony"), "an unknown mob uses his average: normal row")
+check(r.predict.secs == 15 and r.predict.from == "your average" and seq(r):find("^Bane of Agony>Corruption"), "an unknown mob uses his average: normal row")
 S.combos.ttk.default = 40
 r = UI.comboFor({ { name = "Unknown Boar", guid = "ub" } }, "Imp", { level = 28 })
-check(seq(r):find("^Corruption>Bane of Agony") and not r.predict.sure, "his average alone never changes the row, even when it is long: " .. seq(r))
+check(seq(r):find("^Bane of Agony>Corruption") and not r.predict.sure, "his average alone never changes the row, even when it is long: " .. seq(r))
 S.combos.ttk.default = 15
 secs, len = UI.comboPredict({ name = "Unknown Ogre", elite = true }, 1, { level = 28 })
 check(secs == 45 and len == "long", "an elite he never fought: three times his average")
@@ -329,7 +330,7 @@ nowr = UI.comboNow({ unit = "target", casting = "Some Unknown Spell" })
 check(nowr and nowr.spell == "Fear", "an unknown cast still gets Fear")
 S.combos = { one = { seq = { "Corruption", "Bane of Agony", "Immolate" }, note = "Trial 1 of 6: open this way so it can be measured." } }
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
-check(r.tuned == "trial" and r.seq[1] == "Corruption", "a trial row is marked as a trial")
+check(r.tuned == "trial" and r.seq[1] == "Bane of Agony" and r.seq[2] == "Corruption", "a trial row is marked as a trial")
 S.combos = {}
 -- reminders out of combat
 GetItemCount = function() return 0 end
