@@ -31,7 +31,7 @@ check(r.title:find("too many", 1, true), "four: says too many")
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
 KNOWN["Searing Pain"] = 1
 r = UI.comboFor({ { name = "Xakras", player = true, class = "MAGE", guid = "p" } }, "Imp")
-check(r.title == "Player: Mage" and seq(r) == "Bane of Agony>Corruption>Curse of Tongues>Searing Pain>Fear" and r.note:find("Counterspell", 1, true), "mage: instants, bait, then Fear: " .. seq(r))
+check(r.title == "Player: Mage" and seq(r) == "Amplify Curse>Bane of Agony>Corruption>Curse of Tongues>Searing Pain>Fear" and r.note:find("Counterspell", 1, true), "mage: instants, bait, then Fear: " .. seq(r))
 check(not seq(r):find("Shadow Bolt", 1, true), "never Shadow Bolt into a class with an interrupt")
 KNOWN["Will to Survive"] = 1
 r = UI.comboFor({ { name = "Tax", player = true, class = "ROGUE", guid = "q" } }, "Imp")
@@ -99,7 +99,7 @@ check(UI.comboLeft("Curse of Weakness", "a") == 0 and UI.comboLeft("Curse of Ton
 check(UI.comboLeft("Corruption", "other") == 0, "another enemy has nothing on him")
 check(UI.comboCooldown("Amplify Curse") > 170 and UI.comboCooldown("Corruption") == 0, "cooldown remembered from his cast")
 r = UI.comboFor({ { name = "Ogre", elite = true, guid = "a" } }, "Imp", { level = 28 })
-check(r.states[1].state == "cd" and r.states[2].state == "next", "Amplify Curse on cooldown is skipped: " .. r.states[1].state)
+check(r.seq[1] == "Bane of Agony" and r.states[1].state == "next" and not seq(r):find("Amplify", 1, true), "Amplify Curse on cooldown gives its place back: " .. seq(r))
 S.myCasting = "Drain Life"
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3 })
 check(r.states[3].state == "casting" and r.states[1].state == "ready" and r.states[2].state == "up", "while casting, that icon is lit and nothing else says press")
@@ -154,7 +154,7 @@ check(table.concat(UI.pveFiller({ "Corruption", "Shadow Bolt" }, "pvp:MAGE"), ">
 -- Shadow Trance (Nightfall) up: an instant Shadow Bolt goes first
 S.combos = {}
 r = UI.comboFor({ mob }, "Imp", { level = 28, shards = 3, trance = true })
-check(r.seq[1] == "Shadow Bolt" and r.note:find("Shadow Trance", 1, true), "Shadow Trance: Shadow Bolt first: " .. seq(r))
+check(seq(r):find("^Bane of Agony>Corruption>Shadow Bolt") and r.note:find("Shadow Trance", 1, true), "Shadow Trance: Shadow Bolt right after the instant DoTs: " .. seq(r))
 S.combos = {}
 KNOWN.Seduction = 1
 r = UI.comboFor({ mob, { name = "Bandit", guid = "h", humanoid = true }, { name = "Wolf", guid = "w" } }, "Succubus")

@@ -26,9 +26,9 @@ local r = UI.comboFor({ { name = "Gnoll", guid = "a", level = 39 } }, "Voidwalke
 check(has(r, "Wrack") and has(r, "Siphon Life") and has(r, "Drain Life"), "one mob: Wrack, Siphon Life, Drain Life: " .. seq(r))
 check(idx(r, "Wrack") > idx(r, "Corruption") and idx(r, "Wrack") > idx(r, "Bane of Agony") and idx(r, "Wrack") > idx(r, "Siphon Life"), "Wrack after the three DoTs: " .. seq(r))
 check(#r.seq <= 7, "row fits")
--- elite: long row trimmed by priority, Wrack and Drain Life kept
+-- elite: long row trimmed by priority, Wrack kept; Amplify Curse, when ready, has the place of Drain Life (which lights up below the row at low health)
 r = UI.comboFor({ { name = "Ogre", elite = true, guid = "e", level = 41 } }, "Voidwalker", me)
-check(has(r, "Wrack") and has(r, "Drain Life") and #r.seq <= 7, "elite keeps Wrack and Drain Life within the row: " .. seq(r))
+check(has(r, "Wrack") and has(r, "Amplify Curse") and #r.seq <= 7, "elite keeps Wrack and Amplify Curse within the row: " .. seq(r))
 -- three on him: Howl first; no Wrack (several enemies)
 r = UI.comboFor({ { name = "A", guid = "a" }, { name = "B", guid = "b", onMe = true }, { name = "C", guid = "c", onMe = true } }, "Voidwalker", me)
 check(r.seq[1] == "Howl of Terror" and not has(r, "Wrack"), "three: Howl first, no Wrack: " .. seq(r))

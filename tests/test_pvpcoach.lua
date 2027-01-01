@@ -38,7 +38,7 @@ local function joined(h) local t = { h and h.text or "" }; for _, a in ipairs(h 
 
 -- rows: Exhaustion is known, so it stands in the Rogue row; Forever facts in the notes
 local row = UI.pvpRow("ROGUE")
-check(table.concat(row[1], ">") == "Death Coil>Fear>Bane of Agony>Corruption>Curse of Exhaustion>Drain Life", "rogue row: " .. table.concat(row[1], ">"))
+check(table.concat(row[1], ">") == "Death Coil>Fear>Bane of Agony>Corruption>Curse of Exhaustion>Siphon Life>Drain Life", "rogue row: " .. table.concat(row[1], ">"))
 check(row[2]:find("His Sap keeps him stealthed here.", 1, true), "rogue: Sap does not break stealth on Forever: " .. row[2])
 check(UI.pvpRow("PALADIN")[2]:find("He cannot remove your bane or curse.", 1, true), "paladin cannot cleanse curses")
 check(UI.pvpRow("SHAMAN")[2]:find("He cannot remove curses: Tongues stays.", 1, true), "shaman cannot remove curses")

@@ -3954,7 +3954,7 @@ local function onlyKnown(list)
 end
 -- is my own debuff already on the target? true / false, or nil when the game hides auras (then the icon simply stays)
 local LASTING = { ["Bane of Agony"] = true, ["Corruption"] = true, ["Immolate"] = true, ["Fear"] = true, ["Curse of Weakness"] = true, ["Curse of Tongues"] = true,
-	["Curse of Recklessness"] = true, ["Curse of the Elements"] = true, ["Siphon Life"] = true, ["Seduction"] = true }
+	["Curse of Recklessness"] = true, ["Curse of the Elements"] = true, ["Siphon Life"] = true, ["Seduction"] = true, ["Curse of Exhaustion"] = true }
 function UI.comboUp(name)
 	if not LASTING[name] then return false end
 	local ok, res = pcall(function()
@@ -3968,9 +3968,9 @@ end
 -- His own casts, remembered per enemy, because the game hides auras and cooldowns from addons in combat. When the game does show
 -- them they win; otherwise the time of his last cast and the spell's length are used (so a resisted cast looks applied: marked "~").
 local DUR = { ["Bane of Agony"] = 24, ["Corruption"] = 18, ["Immolate"] = 15, ["Fear"] = 10, ["Curse of Weakness"] = 120, ["Curse of Tongues"] = 30, ["Curse of Recklessness"] = 120,
-	["Curse of the Elements"] = 300, ["Siphon Life"] = 30, ["Seduction"] = 15 }
+	["Curse of the Elements"] = 300, ["Siphon Life"] = 30, ["Seduction"] = 15, ["Curse of Exhaustion"] = 12 }
 local COOLDOWN = { ["Amplify Curse"] = 180, ["Death Coil"] = 120, ["Howl of Terror"] = 40, ["Shadowburn"] = 15, ["Curse of Doom"] = 60 }
-local CURSES = { ["Curse of Weakness"] = true, ["Curse of Tongues"] = true, ["Curse of Recklessness"] = true, ["Curse of the Elements"] = true, ["Curse of Doom"] = true }
+local CURSES = { ["Curse of Weakness"] = true, ["Curse of Tongues"] = true, ["Curse of Recklessness"] = true, ["Curse of the Elements"] = true, ["Curse of Doom"] = true, ["Curse of Exhaustion"] = true }
 S.myDots, S.myCds = {}, {}
 -- Who is he casting on? casting: the spell in progress and the enemy it was aimed at when it started (he may switch target mid-cast and it
 -- still lands there). landed: the same for 1.2 seconds after it went off, so an instant spell is seen too.
@@ -4196,8 +4196,10 @@ function UI.dotRecord(name, guid)
 	return a or b
 end
 -- Bane of Agony goes before every other DoT (his rule, 1 Jan 2027), with Amplify Curse right before it since it strengthens it.
--- Crowd control and a curse that open a row stay where they are.
+-- And before the curse: it ramps up, so it gains most from going on early, and Priests and Paladins cannot dispel it (wowcamp 18 Dec,
+-- Wowhead 22 Dec 2026). Crowd control that opens a row stays where it is.
 UI.DOT_ORDER = { ["Corruption"] = true, ["Siphon Life"] = true, ["Immolate"] = true }
+for c in pairs(CURSES) do UI.DOT_ORDER[c] = true end
 function UI.agonyFirst(seq)
 	local out, first, bane, amp = {}, nil, false, false
 	for _, nm in ipairs(seq) do
@@ -4210,6 +4212,38 @@ function UI.agonyFirst(seq)
 	if amp then table.insert(out, first, "Amplify Curse") end
 	for i = 1, max(#seq, #out) do seq[i] = out[i] end
 	return seq
+end
+-- Shadow Trance: the free instant Shadow Bolt goes after the instant DoTs and the curse that are missing (the proc lasts 10 sec, they
+-- take 6 at most) and before every channel, cast or Fear (Wowhead Forever priority list, 22 Dec 2026).
+function UI.tranceRow(seq)
+	local kept, at = {}, nil
+	for _, nm in ipairs(seq) do if nm ~= "Shadow Bolt" then kept[#kept + 1] = nm end end
+	local function instant(nm) return nm == "Bane of Agony" or (UI.DOT_ORDER[nm] and nm ~= "Immolate") or false end
+	for i, nm in ipairs(kept) do
+		if instant(nm) then at = i elseif at then break end
+	end
+	table.insert(kept, (at or 0) + 1, "Shadow Bolt")
+	table.remove(UI.ROW_DROP, 4); UI.comboTrim(kept); table.insert(UI.ROW_DROP, 4, "Shadow Bolt")   -- keep the proc's Shadow Bolt
+	return kept
+end
+-- In a fight the clickable row is frozen (the game forbids re-aiming its buttons), but the fight changes: a second mob, a player, a
+-- proc. The spells keep their places; which one is gold follows the order that is right NOW. lock = the frozen spells, seq/states =
+-- the row for this moment. Second value: the spell to press when the frozen row does not have it.
+function UI.lockedStates(lock, seq, states, guid)
+	local out = UI.comboStates(lock, guid)
+	local slot, want, missing = {}, nil, nil
+	for i, nm in ipairs(lock) do slot[nm] = slot[nm] or i end
+	for _, x in ipairs(out) do if x.state == "next" then x.state = "ready" end end
+	for i, nm in ipairs(seq) do
+		local st = states[i] and states[i].state
+		if st == "casting" then return out, nil end
+		if st == "next" or st == "ready" then
+			if slot[nm] then want = slot[nm]; break end
+			missing = missing or nm
+		end
+	end
+	if want and out[want].state == "ready" and S.myCasting == nil then out[want].state = "next" end
+	return out, missing
 end
 -- seconds left of his own `name` on the target: number, 0 when not up, nil when unknown. Second value true when it is an estimate.
 function UI.comboLeft(name, guid, unit)
@@ -4437,6 +4471,25 @@ function UI.comboTrim(seq, keep)
 	while #seq > keep do table.remove(seq) end
 	return seq
 end
+-- Amplify Curse right before Bane of Agony whenever it is ready and the fight is long enough: no global cooldown, 50% more bane. In a
+-- full row it takes the place of Drain Life when Wrack is there to fill (Drain Life still lights up below the row at low health),
+-- else of Siphon Life. Used up (3 min), it leaves the row to the spell it replaced.
+function UI.addAmplify(seq)
+	local bane
+	for i = #seq, 1, -1 do if seq[i] == "Amplify Curse" then table.remove(seq, i) end end
+	for i, nm in ipairs(seq) do if nm == "Bane of Agony" then bane = i end end
+	if not bane or not knows("Amplify Curse") or UI.comboCooldown("Amplify Curse") > 0.5 then return seq end
+	if #seq >= 6 then
+		local at = {}
+		for i, nm in ipairs(seq) do at[nm] = i end
+		local cut = (at["Wrack"] and at["Drain Life"]) or at["Immolate"] or at["Siphon Life"] or at["Drain Life"]
+		if not cut then return seq end
+		table.remove(seq, cut)
+		if cut < bane then bane = bane - 1 end
+	end
+	table.insert(seq, bane, "Amplify Curse")
+	return seq
+end
 -- Before a fight with a player he can see (out of combat): what to put up first, and whether he is ready at all. Measured on
 -- 29 Dec 2026: at 61% health with no armor, demon or shard he died to a level 33 Warlock who was left on 13% (dead 15 sec later to
 -- his DoTs). Full health (about +600), the Imp's Blood Pact (rank 4 from level 38: +39 Stamina = +585 health at 15 per point) or
@@ -4578,10 +4631,13 @@ function UI.comboFor(threats, pet, me)
 	local filler = { "Drain Life", "Shadow Bolt", "Shoot" }
 	if stronger then
 		res.title = "Stronger player: get away"
-		res.seq, res.note = onlyKnown({ "Fear", "Bane of Agony", "Corruption" }), "Fear and leave. Do not trade with him."
+		-- No DoTs here: in his own logs (28 Nov 2026 - 1 Jan 2027) 6 to 9% of DoT ticks on a Feared player ended the Fear, so three DoTs
+		-- bring him back in a few seconds. Curse of Exhaustion (30% slow, 12 sec) does no damage.
+		res.seq = onlyKnown((players >= 2) and { "Howl of Terror", "Death Coil", "Fear", "Curse of Exhaustion" } or { "Death Coil", "Fear", "Curse of Exhaustion" })
+		res.note = "Fear" .. (knows("Curse of Exhaustion") and ", slow him" or "") .. " and run out of sight. No DoTs: a tick can break the Fear. Do not trade with him."
 	elseif players >= 2 then
 		res.title = players .. " players"
-		res.seq, res.note = onlyKnown({ "Howl of Terror", "Fear", "Bane of Agony", "Corruption", "Drain Life" }), (knows("Howl of Terror") and "Two or more inside 10 yd: Howl them, then " or "") .. "Fear the nearest, Corruption on each, move toward guards or leave."
+		res.seq, res.note = onlyKnown({ "Howl of Terror", "Fear", "Bane of Agony", "Corruption", "Curse of Exhaustion", "Drain Life" }), (knows("Howl of Terror") and "Two or more inside 10 yd: Howl them. " or "") .. "DoT this one, Fear the other (a DoT tick can break a Fear), move toward guards or leave."
 	elseif t.player then
 		local c = PVP_COMBO[t.class or ""] or { { "Bane of Agony", "Corruption", "Fear", "Drain Life" }, "DoT, Fear, drain." }
 		do   -- the researched matchup row (PvPCoach.lua), when that file loaded
@@ -4590,6 +4646,14 @@ function UI.comboFor(threats, pet, me)
 		end
 		res.title = (quiet and "Player nearby" or "Player") .. (t.class and CLASS_NAME[t.class] and (": " .. CLASS_NAME[t.class]) or "") .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
 		res.seq, res.note, res.tuned = rowFor("pvp:" .. (t.class or "?"), c[1], c[2])
+		while #res.seq > 6 do                                    -- six slots: the cast-time and low-damage DoTs go before control or the drain
+			local cut
+			for _, d in ipairs({ "Immolate", "Searing Pain", "Siphon Life" }) do
+				for i, nm in ipairs(res.seq) do if nm == d then cut = i end end
+				if cut then break end
+			end
+			table.remove(res.seq, cut or #res.seq)
+		end
 		-- Wrack only against classes without an interrupt or silence (Hunter, Paladin, Druid in this ruleset)
 		if UI.WRACK_SAFE[t.class or ""] and knows("Wrack") then
 			UI.addWrack(res.seq); UI.comboTrim(res.seq)
@@ -4605,13 +4669,19 @@ function UI.comboFor(threats, pet, me)
 			end)
 			if okS and type(sp) == "string" and not (issecretvalue and issecretvalue(sp)) then
 				res.title = res.title .. " (" .. sp .. ")"
-				if role == "HEALER" then res.note = "Healer: Curse of Tongues on him, Spell Lock his big heal, keep every DoT up so he heals instead of casting. " .. (res.note or "")
+				if role == "HEALER" then
+					if knows("Curse of Tongues") then                -- a healer stands and casts: slow the heals, not the feet
+						local tongues = false
+						for _, nm in ipairs(res.seq) do if nm == "Curse of Tongues" then tongues = true end end
+						for i, nm in ipairs(res.seq) do if not tongues and (nm == "Curse of Exhaustion" or nm == "Curse of Weakness") then res.seq[i] = "Curse of Tongues"; tongues = true end end
+					end
+					res.note = "Healer: Curse of Tongues on him, Spell Lock his big heal, keep every DoT up so he heals instead of casting. " .. (res.note or "")
 				elseif role == "TANK" then res.note = "Tank spec: low damage, long fight. Full DoTs and drain; do not waste Death Coil early. " .. (res.note or "") end
 			end
 		end
 	elseif n >= 4 then
 		res.title = n .. " on you: too many"
-		res.seq, res.note = onlyKnown({ "Howl of Terror", "Fear", "Corruption", "Rain of Fire", "Drain Life" }), (knows("Howl of Terror") and "Howl when 3 are on you inside 10 yd (40 sec cooldown). " or "") .. "Fear one, DoT the rest, back away. Leave if it turns."
+		res.seq, res.note = onlyKnown({ "Howl of Terror", "Fear", "Bane of Agony", "Corruption", "Rain of Fire", "Drain Life" }), (knows("Howl of Terror") and "Howl when 3 are on you inside 10 yd (40 sec cooldown). " or "") .. "Fear one, DoT the rest, back away. Leave if it turns."
 	elseif n == 3 then
 		res.title = "3 enemies"
 		res.seq, res.note, res.tuned = rowFor("three", { "Howl of Terror", "Fear", "Bane of Agony", "Corruption", "Rain of Fire" }, (knows("Howl of Terror") and "All three on you inside 10 yd: Howl. " or "") .. "Fear one. Corruption on each. Rain of Fire if they stand together.")
@@ -4700,7 +4770,9 @@ function UI.comboFor(threats, pet, me)
 		-- Siphon Life: his talent, a DoT that heals him; only where its 30 seconds can run
 		if long and knows("Siphon Life") and not has("Siphon Life") then table.insert(res.seq, math.min(#res.seq + 1, after({ "Corruption" })), "Siphon Life") end
 		-- Wrack after the three DoTs, on one or two enemies, in a fight long enough for its 6 sec (not short, not a burst)
-		if n <= 2 and not short and knows("Wrack") then
+		-- Not in a pack of 3 or more (the tank's too): there Rain of Fire did 609 damage a second of casting against Wrack's 285 in his
+		-- own fights, and Wrack and Siphon Life pushed its icon off the row.
+		if n <= 2 and pack < 3 and not short and knows("Wrack") then
 			UI.addWrack(res.seq)
 			res.note = res.note .. " Wrack after Corruption, Agony and Siphon Life: channel all 6 sec; Drain Life instead when you need health."
 		end
@@ -4714,24 +4786,43 @@ function UI.comboFor(threats, pet, me)
 		-- dungeon logs on Archon do 20-40% of their damage with it); never in an open-world group without a healer: it burns him
 		if pack >= 3 and (not grouped or me.instance) and not short and knows("Hellfire") and not has("Hellfire") then
 			res.seq[#res.seq + 1] = "Hellfire"
-			if me.instance then res.note = res.note .. " Hellfire on the tank once the pack is grouped up." end
+			if me.instance then
+				res.note = res.note .. " Hellfire on the tank once the pack is grouped up."
+				for i = #res.seq, 1, -1 do if #res.seq > 6 and (res.seq[i] == "Drain Life" or res.seq[i] == "Siphon Life") then table.remove(res.seq, i) end end   -- single-target fillers give way to it
+			end
 		end
 		UI.comboTrim(res.seq)
 	end
-	-- Shadow Trance (Nightfall) up: Shadow Bolt is instant and free of the cast time, so it goes first, before anything else
-	if not quiet and len ~= "burst" and knows("Shadow Bolt") and me.trance then
-		local kept = { "Shadow Bolt" }
-		for _, nm in ipairs(res.seq) do if nm ~= "Shadow Bolt" then kept[#kept + 1] = nm end end
-		res.seq = kept
-		table.remove(UI.ROW_DROP, 4); UI.comboTrim(res.seq); table.insert(UI.ROW_DROP, 4, "Shadow Bolt")   -- keep the proc's Shadow Bolt
-		res.note = "Shadow Trance: instant Shadow Bolt now. " .. res.note
+	if t.player and not stronger then UI.addAmplify(res.seq)
+	elseif not t.player and not quiet and not (sure and (len == "short" or len == "burst")) and ((sure and len == "long") or t.elite or (me.level and t.level and (t.level < 0 or t.level >= me.level + 3))) then UI.addAmplify(res.seq) end
+	-- One Fear at a time: a second one frees the first. Against mobs or two players the other enemy gets it and this one the DoTs
+	-- (their ticks can break a Fear); a lone player, or one to run from, keeps it.
+	local function takesCC(o)
+		if o.playerPet and o.demon and knows("Banish") then return false end
+		if o.player then return knows("Fear") and true or false end
+		return players < 2 and (cc ~= "Seduction" or o.humanoid) and true or false
+	end
+	local mainFear = false
+	if t.player and (stronger or players < 2) then
+		for _, nm in ipairs(res.seq) do if nm == "Fear" then mainFear = true end end
+	elseif not me.instance then
+		local other = false
+		for i = 2, #threats do if takesCC(threats[i]) then other = true end end
+		if other then for i = #res.seq, 1, -1 do if res.seq[i] == "Fear" then table.remove(res.seq, i) end end end
 	end
 	UI.agonyFirst(res.seq)
+	if not quiet and not stronger and len ~= "burst" and knows("Shadow Bolt") and me.trance then
+		if (UI.comboLeft("Fear", t.guid) or 0) > 0.5 then res.note = "Shadow Trance: hold the Shadow Bolt, it would break his Fear. " .. res.note
+		else
+			res.seq = UI.tranceRow(res.seq)
+			res.note = "Shadow Trance: instant Shadow Bolt once the DoTs are on. " .. res.note
+		end
+	end
 	if not quiet then                                          -- the row keeps its order; each icon shows whether it is up, cooling down or next
 		local st = UI.comboStates(res.seq, t.guid)
 		local open = false
 		for _, x in ipairs(st) do if x.state == "next" or x.state == "ready" or x.state == "casting" then open = true end end
-		if not open then                                         -- everything is up: add what to press meanwhile
+		if not open and not stronger then                        -- everything is up: add what to press meanwhile
 			local f = onlyKnown(filler)[1]
 			if f then res.seq[#res.seq + 1] = f; st = UI.comboStates(res.seq, t.guid) end
 		end
@@ -4740,13 +4831,12 @@ function UI.comboFor(threats, pet, me)
 	res.wantShard = (not t.player) and me.shards == 0
 	if not t.player and me.shards == 0 and knows("Drain Soul") then res.seq[#res.seq + 1] = "Drain Soul"; res.note = res.note .. " Last hit with Drain Soul: you have no shard." end
 	-- what each other enemy gets: the first one is crowd controlled, the rest get the Bane of Agony first
-	local ccUsed = me.instance and true or false                -- no Fear in a dungeon: a feared mob runs into the next pack
+	local ccUsed = (me.instance or mainFear) and true or false                -- no Fear in a dungeon: a feared mob runs into the next pack
 	for i = 2, #threats do
 		local o = threats[i]
 		local act
 		if o.playerPet and o.demon and knows("Banish") then act = "Banish"; res.banish = o.name        -- his demon out of the fight for 20 sec
-		elseif not ccUsed and not o.player and (cc ~= "Seduction" or o.humanoid) then act, ccUsed = cc, true
-		elseif not ccUsed and o.player and knows("Fear") then act, ccUsed = "Fear", true
+		elseif not ccUsed and takesCC(o) then act, ccUsed = o.player and "Fear" or cc, true
 		else act = (knows("Bane of Agony") and "Bane of Agony") or (knows("Corruption") and "Corruption") or nil end
 		-- his own small row: the control first, then the DoTs (nothing after Seduction: damage breaks it)
 		local oseq = { act }
@@ -4920,8 +5010,12 @@ local function buildCombo()
 		-- click-to-cast (ComboCast.lua, 28 Dec 2026): the game forbids re-aiming a cast button in a fight, so from the pull the row keeps
 		-- the spells its buttons were aimed at; their states (next, on him, cooldown) still update. What he sees is what a click casts.
 		if S.castLock and #S.castLock > 0 and truthy(call(InCombatLockdown)) then
+			if combo.states then
+				local missing
+				combo.states, missing = UI.lockedStates(S.castLock, combo.seq, combo.states, combo.main and combo.main.guid)
+				if missing and not combo.now then combo.now = { spell = missing, text = missing .. " now: from your own bars, this row was set at the pull" } end
+			end
 			combo.seq = S.castLock
-			if combo.states then combo.states = UI.comboStates(S.castLock, combo.main and combo.main.guid) end
 		end
 		-- the same spell never twice in the row (whatever built it: a tuned row from the mentor, a curse added for this enemy, the
 		-- row frozen at the pull); its timer state goes with it
@@ -4940,7 +5034,7 @@ local function buildCombo()
 			if i > 6 then break end
 			local cell, state = cellFor(name, combo.states and combo.states[i], 30)
 			cell.castSlot = i; S.castSeq[i] = name
-			if live and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and (state == "next" or state == "ready") then cell.hp = { unit = "target", mode = "above", thr = thr, fallback = 1 } end
+			if live and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and name ~= "Curse of Exhaustion" and (state == "next" or state == "ready") then cell.hp = { unit = "target", mode = "above", thr = thr, fallback = 1 } end
 			if name == "Wrack" then cell.hp = { unit = "player", mode = "above", thr = 0.5, fallback = 1 }; cell.tip = "Wrack: after Corruption, Agony and Siphon Life are on, they tick twice as fast while you channel. Channel the full 6 sec. Fades under 50% health: Drain Life then (Wrack does not heal)." end
 			if name == "Howl of Terror" then cell.tip = "Howl of Terror: fears up to 5 enemies within 10 yd, 40 sec cooldown. Shares its diminishing returns with Fear and Seduction." end
 			if name == "Rain of Fire" or name == "Hellfire" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.25, fallback = 1 }; cell.tip = name .. ": on 3 or more together; it fades when your mana is under 25%" end
@@ -6427,7 +6521,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "1 Jan c: fresh scan"
+UI.BUILD = "1 Jan d: order by matchup"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)
