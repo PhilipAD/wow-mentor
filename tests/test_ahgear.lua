@@ -3,6 +3,7 @@ package.path = "tests/?.lua;" .. package.path
 debugprofilestop = function() return os.clock() * 1000 end
 local W = require("wowstub")
 W.install()
+time = time or function() return math.floor(W.epoch) end   -- the game has it
 dofile("wowmentor/addon/WoWFeed/JSON.lua")
 WoWFeed_API = { push = function() end, coords = function() return 50, 50 end }
 dofile("wowmentor/addon/WoWFeed/UI.lua")
@@ -133,6 +134,7 @@ do
 		ForeverLevelingBiS_API.GetGain = g
 		for i = #rep, #rep - 2, -1 do rep[i] = nil end
 	end
+	S.gearCapture, WoWFeedDB.ui.gearVar = nil, nil          -- another list: the game only has one after a new scan
 	W.fire("AUCTION_HOUSE_SHOW")
 	UI.gearInvalidate("test")
 	for i = 1, 80 do W.advance(0.1); W.runDriver(0.1); W.runTickers() end
@@ -147,6 +149,7 @@ do
 	do
 		local keepRep = {}
 		for i = 1, #rep do keepRep[i] = rep[i]; rep[i] = nil end            -- the game dropped its list (a /reload)
+		S.gearCapture = nil                                                       -- and the addon's memory with it
 		S.gearForce = true; UI.gearInvalidate("manual")
 		for i = 1, 80 do W.advance(0.1); W.runDriver(0.1); W.runTickers() end
 		check(S.gear.state == "done" and S.gear.best.Weapon and S.gear.best.Weapon.link == LINK and S.gear.timing and S.gear.timing.saved, "with the list gone the saved step 2 is used")

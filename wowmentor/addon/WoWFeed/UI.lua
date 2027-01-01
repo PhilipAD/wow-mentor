@@ -1882,7 +1882,7 @@ driver:SetScript("OnUpdate", function(_, dt)
 			if show ~= P.shown then P.shown = show; if show then P.frame:Show() else P.frame:Hide() end; autoStack() end
 		end
 	end
-	if S.gear and (S.gear.state == "scanning" or S.gear.state == "variants") and S.winOpen and S.winOpen.auction then
+	if S.gear and S.gear.state == "scanning" and ((S.winOpen and S.winOpen.auction) or not truthy(call(InCombatLockdown))) then   -- goes on after he closes it
 		local before = S.gear.state
 		pcall(UI.gearScanStep, 60)
 		S.gearTick = (S.gearTick or 0) + 1
@@ -2715,16 +2715,30 @@ local function coin(c)
 	if c >= 100 then return strfmt("%ds %dc", floor(c / 100), c % 100) end
 	return strfmt("%dc", c)
 end
+-- The scan to rate: the newest one Crafter's Journal keeps for HIS auction house (realm group and faction), never another one's.
+function UI.gearScan()
+	local cj, ES = rawget(_G, "CraftersJournalDB"), rawget(_G, "CraftersJournal")
+	if not (type(cj) == "table" and type(cj.scans) == "table") then return nil end
+	local key
+	pcall(function() key = plainStr(ES:RealmKey()) end)
+	local function good(sc) return type(sc) == "table" and type(sc.items) == "table" and (plainNum(sc.time) or 0) > 0 end
+	if key then return good(cj.scans[key]) and cj.scans[key] or nil, key end
+	local best
+	for _, sc in pairs(cj.scans) do if good(sc) and (not best or sc.time > best.time) then best = sc end end
+	return best
+end
+-- is Crafter's Journal scanning, reading or saving right now? (the game's auction list is being replaced then)
+function UI.gearBusy()
+	local ES, b = rawget(_G, "CraftersJournal"), nil
+	pcall(function() b = ES.Scanner:IsBusy() end)
+	return b == true
+end
 function UI.gearScanStart()
-	local FLB, cj = rawget(_G, "ForeverLevelingBiS_API"), rawget(_G, "CraftersJournalDB")
+	local FLB = rawget(_G, "ForeverLevelingBiS_API")
 	if not (type(FLB) == "table" and FLB.GetGain) then S.gear = { state = "noflb", best = {} }; return false end
-	local items, newest = nil, 0
-	if type(cj) == "table" and type(cj.scans) == "table" then
-		for _, sc in pairs(cj.scans) do
-			if type(sc) == "table" and type(sc.items) == "table" and (plainNum(sc.time) or 0) > newest then newest = plainNum(sc.time); items = sc.items end
-		end
-	end
-	if not items then S.gear = { state = "noscan", best = {} }; return false end
+	local scan = UI.gearScan()
+	if not scan then S.gear = { state = "noscan", best = {} }; return false end
+	local items, newest = scan.items, plainNum(scan.time)
 	if not S.gearForce and S.gear.state == "done" and S.gear.scanT == newest and S.gear.doneAt and now() - S.gear.doneAt < 600 then return true end
 	S.gearForce = nil
 	if not S.gearHooked then                                   -- once: the other addons tell us when their answers change
@@ -2735,9 +2749,24 @@ function UI.gearScanStart()
 			if v1 and v1.RegisterForDBUpdate then v1.RegisterForDBUpdate("WoWFeed", function() UI.gearInvalidate("prices") end) end
 		end)
 	end
+	-- what he browsed before this scan is older than it; what was "no better" may be better with the gear worn now
+	for link, v in pairs(S.gearSeen) do if not v or (v.at or 0) < newest then S.gearSeen[link] = nil end end
 	local ids = {}
 	for id, r in pairs(items) do if type(id) == "number" and type(r) == "table" and plainNum(r.minUnit) then ids[#ids + 1] = id end end
-	S.gear = { state = "scanning", ids = ids, i = 0, total = #ids, prices = items, best = {}, pending = {}, scanT = newest, rated = 0, startAt = now(), baseN = #ids }
+	local G = { state = "scanning", ids = ids, i = 0, total = #ids, prices = items, best = {}, cands = {}, pending = {}, scanT = newest, rated = 0, startAt = now(), baseN = #ids }
+	S.gear = G
+	-- The exact auctions are read first and kept in memory: the game drops its list when the auction house closes or at a /reload.
+	local cap = S.gearCapture
+	if cap and cap.scanT ~= newest then cap, S.gearCapture = nil, nil end
+	local nrep = 0
+	pcall(function() nrep = plainNum(C_AuctionHouse.GetNumReplicateItems()) or 0 end)
+	G.nrep = nrep
+	if not cap or cap.partial then
+		local want = plainNum(scan.total)
+		if UI.gearBusy() then S.gearAfterBusy = true; G.noList = "busy"
+		elseif nrep > 0 and want and abs(nrep - want) > max(5, want * 0.01) then G.noList = "other"     -- not the list this scan was made from
+		elseif nrep > 0 then UI.gearReadStart(G, nrep) end
+	end
 	return true
 end
 -- Random-stat items ("of the Channeler", "of the Owl"). Crafter's Journal stores prices by base item only, so the suffix, and with it
@@ -2752,14 +2781,31 @@ function UI.gearLevelOk(item)
 end
 -- An exact item seen while he browses or searches (not only after a full scan): rated once per link, kept for this visit, and merged
 -- into the list. Links come from the search results; a browse row has no link, so its link is built from the item and its suffix.
-S.gearSeen = {}
+S.gearSeen = S.gearSeen or {}
+-- What an exact link is, apart from who looks at it: item, random suffix and bonus numbers. nil for a plain item without either.
+function UI.gearIdent(link)
+	local body = link:match("item:([^|]+)") or ""
+	local f, n = {}, 0
+	for v in (body .. ":"):gmatch("([^:]*):") do n = n + 1; f[n] = v end
+	local suf, nb = tonumber(f[7] or "") or 0, tonumber(f[13] or "") or 0
+	if suf == 0 and nb <= 0 then return nil end
+	local out = { f[1], tostring(suf) }
+	for i = 1, min(nb, 10) do out[#out + 1] = f[13 + i] or "" end
+	return tconcat(out, ":")
+end
+-- the best of one slot: the biggest gain, and the cheapest of equals
+function UI.gearPick(G, slot)
+	local best
+	for _, c in ipairs(G.cands[slot] or {}) do if not best or c.gain > best.gain or (c.gain == best.gain and c.price < best.price) then best = c end end
+	G.best[slot] = best
+end
 function UI.gearConsider(link, id, price, usable)
 	if not (link and id and price and price > 0) or usable == false then return false end
 	local FLB = rawget(_G, "ForeverLevelingBiS_API")
 	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
 	if not (FLB and FLB.GetGain and instant) then return false end
 	local seen = S.gearSeen[link]
-	if seen then if price < seen.price then seen.price = price; S.gearSeenDirty = true end; return true end
+	if seen then seen.at = time(); if price ~= seen.price then seen.price = price; S.gearSeenDirty = true end; return true end   -- the newest look wins, up or down
 	if seen == false then return false end
 	local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
 	local slot = ok and GEAR_SLOT[equipLoc or ""]
@@ -2768,7 +2814,7 @@ function UI.gearConsider(link, id, price, usable)
 	if okg and loading then return false end                    -- asked again the next time it is seen
 	gain = okg and plainNum(gain) or nil
 	if not (gain and gain > 0) then S.gearSeen[link] = false; return false end
-	S.gearSeen[link] = { id = id, slot = slot, gain = gain, price = price }
+	S.gearSeen[link] = { id = id, slot = slot, gain = gain, price = price, at = time() }
 	S.gearSeenDirty = true
 	return true
 end
@@ -2777,22 +2823,25 @@ function UI.gearMergeSeen()
 	if G.state ~= "done" then return end
 	G.cands = G.cands or {}
 	G.fromSeen = G.fromSeen or {}
+	local FLB = rawget(_G, "ForeverLevelingBiS_API")
 	for link, v in pairs(S.gearSeen) do
 		if v then
-			local e = G.fromSeen[link]
-			if e then e.price = v.price
-			else
-				e = { id = v.id, link = link, gain = v.gain, price = v.price }
-				G.fromSeen[link] = e
-				local dup = false
-				for _, c in ipairs(G.cands[v.slot] or {}) do if c.link == link then dup = true; if v.price < c.price then c.price = v.price end end end
-				if not dup then
-					local list = G.cands[v.slot]; if not list then list = {}; G.cands[v.slot] = list end
-					list[#list + 1] = e
+			if not G.fromSeen[link] then                          -- seen before this rating: its gain again, with the gear worn now
+				G.fromSeen[link] = true
+				local ok, gain, loading = pcall(FLB.GetGain, link)
+				if ok and not loading then v.gain = plainNum(gain) or 0 end
+			end
+			if v.gain > 0 then
+				local ident, list, found = UI.gearIdent(link), G.cands[v.slot], false
+				if not list then list = {}; G.cands[v.slot] = list end
+				for _, c in ipairs(list) do
+					if c.id == v.id and (c.link == link or (c.link and UI.gearIdent(c.link)) == ident) then c.price, c.seen, found = v.price, true, true end
+				end
+				if not found then
+					list[#list + 1] = { id = v.id, link = link, gain = v.gain, price = v.price, seen = true }
 					G.browsed = (G.browsed or 0) + 1
 				end
-				local cur = G.best[v.slot]
-				if not cur or v.gain > cur.gain then G.best[v.slot] = e end
+				UI.gearPick(G, v.slot)
 			end
 		end
 	end
@@ -2804,11 +2853,15 @@ do
 	af:SetScript("OnEvent", function(_, ev, itemKey)
 		pcall(function()
 			local AH = C_AuctionHouse
+			local low = {}                                         -- one price per item in this answer: its cheapest row
+			local function see(link, id, price)
+				if link and id and price and price > 0 and (not low[link] or price < low[link].price) then low[link] = { id = id, price = price } end
+			end
 			if ev == "ITEM_SEARCH_RESULTS_UPDATED" and type(itemKey) == "table" then
 				local n = plainNum(AH.GetNumItemSearchResults(itemKey)) or 0
 				for i = 1, min(n, 60) do
 					local r = AH.GetItemSearchResultInfo(itemKey, i)
-					if type(r) == "table" then UI.gearConsider(plainStr(r.itemLink), plainNum(itemKey.itemID), plainNum(r.buyoutAmount) or plainNum(r.bidAmount), nil) end
+					if type(r) == "table" then see(plainStr(r.itemLink), plainNum(itemKey.itemID), plainNum(r.buyoutAmount)) end   -- a bid is not a price he can buy at
 				end
 			else
 				local rows = AH.GetBrowseResults()
@@ -2817,10 +2870,11 @@ do
 					local id, suf = k and plainNum(k.itemID), k and plainNum(k.itemSuffix) or 0
 					if id then
 						local link = (suf and suf > 0) and strfmt("item:%d::::::::::::1:%d", id, suf) or strfmt("item:%d::::::::::::", id)
-						UI.gearConsider(link, id, plainNum(rows[i].minPrice), nil)
+						see(link, id, plainNum(rows[i].minPrice))
 					end
 				end
 			end
+			for link, v in pairs(low) do UI.gearConsider(link, v.id, v.price, nil) end
 		end)
 		if S.gearSeenDirty then pcall(UI.gearMergeSeen); pcall(UI.refreshBuiltin) end
 	end)
@@ -2834,43 +2888,126 @@ function UI.gearKey(link)
 	if n >= 9 then parts[9] = ""; return tconcat(parts, ":") end
 	return body
 end
--- Work is spent by time, not by count: about 7 ms of each frame, so a fast stretch costs nothing and a slow one never freezes the game.
+-- Work is spent by time, not by count: a few ms of each frame, so a fast stretch costs nothing and a slow one never freezes the game.
 -- Without a clock (tests) it falls back to n auctions per call.
-UI.VARIANT_BUDGET_MS, UI.VARIANT_MAX = 7, 6000
+UI.VARIANT_BUDGET_MS, UI.VARIANT_MAX = 6, 6000
+function UI.gearReadStart(G, nrep)
+	G.state, G.repI, G.repN = "reading", 0, nrep
+	G.cap = { scanT = G.scanT, items = {}, rows = 0, total = nrep, cached = 0, filtered = 0, later = {}, t0 = now(), partial = true,
+		cap = max((plainNum(call(GetMoney)) or 0) * 10, 50000) }   -- a price he will not pay for a long time is not rated at all
+end
+-- one auction into the capture. false = the game has not loaded it yet (asked for, tried again); last = take it as it is
+function UI.gearReadRow(C, i, last)
+	local AH = C_AuctionHouse
+	local r = { pcall(AH.GetReplicateItemInfo, i) }
+	local id = r[1] and plainNum(r[18])
+	if not id or id == 0 then return last or false end
+	local slot = C.slots and C.slots[id]
+	C.slots = C.slots or {}
+	if slot == nil then                                         -- gear or not is known from the item number alone, without its link
+		local ok, _, _, _, equipLoc, _, classID = pcall((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant, id)
+		slot = ok and (classID == 4 or classID == 2) and GEAR_SLOT[equipLoc or ""] or false
+		C.slots[id] = slot
+	end
+	if not slot then return true end
+	local buyout, count, usable, full = plainNum(r[11]), plainNum(r[4]) or 1, r[6], r[19]
+	if issecretvalue and issecretvalue(usable) then usable = nil end
+	if issecretvalue and issecretvalue(full) then full = nil end
+	if full == false then                                       -- its "you can use this" is not to be trusted before the item has loaded
+		if not last then if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end; return false end
+		usable = nil
+	end
+	if not (buyout and buyout > 0) or usable == false then return true end
+	local unit = buyout / max(1, count)
+	if unit > C.cap then C.filtered = C.filtered + 1; return true end
+	local okL, link = pcall(AH.GetReplicateItemLink, i)
+	link = okL and plainStr(link) or nil
+	if not link then return last or false end
+	if not UI.gearIdent(link) then return true end              -- a plain item: step 1 has it at its cheapest auction
+	local key = UI.gearKey(link)
+	local seen = C.items[key]
+	if seen then C.cached = C.cached + 1; if unit < seen.price then seen.price = unit end
+	else C.items[key] = { id = id, slot = slot, link = link, price = unit } end
+	return true
+end
+function UI.gearReadStep(n)
+	local G = S.gear
+	local C = G.cap
+	local clockMs = rawget(_G, "debugprofilestop")
+	local started, done = clockMs and clockMs(), 0
+	local have = 0
+	pcall(function() have = plainNum(C_AuctionHouse.GetNumReplicateItems()) or 0 end)
+	local lost = have < G.repN or UI.gearBusy()                 -- closed, or a new scan is replacing the list: keep what was read
+	if lost and UI.gearBusy() then S.gearAfterBusy = true end
+	while not lost do
+		if C.wait then if now() < C.wait then return end; C.wait = nil end
+		if (clockMs and done % 32 == 0 and clockMs() - started > UI.VARIANT_BUDGET_MS) or done >= (clockMs and UI.VARIANT_MAX or n) then return end
+		done = done + 1
+		if G.repI < G.repN then
+			local i = G.repI
+			G.repI = i + 1
+			C.rows = C.rows + 1
+			if not UI.gearReadRow(C, i) then C.later[#C.later + 1] = i end
+		elseif C.again and #C.again > 0 then
+			local i = table.remove(C.again)
+			if not UI.gearReadRow(C, i, (C.rounds or 0) >= 10) then C.later[#C.later + 1] = i end
+		elseif #C.later > 0 then
+			C.again, C.later, C.rounds, C.wait = C.later, {}, (C.rounds or 0) + 1, now() + 1
+		else break end
+	end
+	C.partial = lost or nil
+	C.again, C.later, C.slots = nil, nil, nil
+	C.secs = now() - C.t0
+	local old = S.gearCapture
+	if not (old and old.scanT == C.scanT and C.partial and old.rows > C.rows) then S.gearCapture = C end
+	G.cap = nil
+	G.state = "scanning"
+end
+-- step 2: rate the exact auctions that were read (or saved from this same scan before a /reload)
+function UI.gearVariantStart(G)
+	local C, sv = S.gearCapture, DB.gearVar
+	if not (C and C.scanT == G.scanT) then C = nil end
+	if type(sv) == "table" and sv.scanT == G.scanT and type(sv.list) == "table" and (not C or (C.partial and not sv.partial)) then
+		C = { scanT = sv.scanT, items = {}, rows = sv.rows or 0, secs = sv.secs, total = sv.total, cached = sv.cached or 0, filtered = sv.filtered or 0, saved = true, partial = sv.partial }
+		for i, v in ipairs(sv.list) do C.items[i] = { id = v.id, slot = v.slot, link = v.link, price = v.price } end
+	end
+	if not C then return false end
+	local q = {}
+	for _, v in pairs(C.items) do q[#q + 1] = v end
+	G.state, G.cap, G.queue, G.repI, G.repN, G.later, G.vround = "variants", C, q, 0, #q, {}, 0
+	G.timing = { rows = C.rows, total = C.total, cached = C.cached, filtered = C.filtered, saved = C.saved, partial = C.partial, rated = 0, keys = #q, frames = 0, ratedMs = 0, t0 = now() }
+	return true
+end
+function UI.gearFinish(G)
+	G.queue, G.later, G.cap = nil, nil, nil
+	G.state, G.doneAt = "done", now()
+	pcall(UI.gearMergeSeen)
+	pcall(UI.gearSnapshot)
+end
 function UI.gearVariantStep(n)
 	local G = S.gear
 	local FLB = rawget(_G, "ForeverLevelingBiS_API")
-	local AH = C_AuctionHouse
-	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
-	if not (FLB and AH and AH.GetReplicateItemInfo and AH.GetReplicateItemLink and instant) then G.state, G.doneAt = "done", now(); return end
+	if not FLB then return UI.gearFinish(G) end
+	if G.vwait then if now() < G.vwait then return end; G.vwait = nil end
 	local clockMs = rawget(_G, "debugprofilestop")
-	local T = G.timing
-	if not T then
-		T = { rows = 0, keys = 0, rated = 0, cached = 0, filtered = 0, frames = 0, ratedMs = 0, t0 = now() }
-		G.timing = T
-		G.priceCap = max((plainNum(call(GetMoney)) or 0) * 10, 50000)            -- a price he will not pay for a long time is not rated at all
-	end
+	local T, C = G.timing, G.cap
 	T.frames = T.frames + 1
-	local started = clockMs and clockMs()
-	local done = 0
-	local maxN = clockMs and UI.VARIANT_MAX or n
-	while done < maxN do
-		if started and (done % 32 == 0) and clockMs() - started > UI.VARIANT_BUDGET_MS then break end
+	local started, done = clockMs and clockMs(), 0
+	while done < (clockMs and UI.VARIANT_MAX or n) do
+		if started and done % 4 == 0 and clockMs() - started > UI.VARIANT_BUDGET_MS then break end
 		done = done + 1
-		if G.repI >= G.repN then
-			-- merge: one entry per exact link, at its cheapest buyout
-			for key, v in pairs(G.byLink) do if v then
-				G.rated = G.rated + 1
-				G.variants = (G.variants or 0) + 1
-				local list = G.cands[v.slot]; if not list then list = {}; G.cands[v.slot] = list end
-				list[#list + 1] = { id = v.id, link = v.link, gain = v.gain, price = v.price }
-				local cur = G.best[v.slot]
-				if not cur or v.gain > cur.gain then G.best[v.slot] = { id = v.id, link = v.link, gain = v.gain, price = v.price } end
-			end end
-			G.byLink = nil
-			T.secs = now() - T.t0
+		G.repI = G.repI + 1
+		local v = G.queue[G.repI]
+		if not v then
+			if #G.later > 0 and G.vround < 15 then                 -- "still loading" is not "no better": tried again
+				G.queue, G.later, G.repI, G.vround, G.vwait = G.later, {}, 0, G.vround + 1, now() + 1
+				G.repN = #G.queue
+				return
+			end
+			T.unloaded = #G.later
+			T.secs = (C.secs or 0) + (C.saved and 0 or now() - T.t0)
 			-- kept across /reload and the 15-minute scan cooldown: the game drops its auction list on reload, so without this the work is lost
-			pcall(function()
+			if not C.saved then pcall(function()
 				local keep = {}
 				for slot, list in pairs(G.cands) do
 					local sorted = {}
@@ -2878,60 +3015,37 @@ function UI.gearVariantStep(n)
 					table.sort(sorted, function(a, c) if a.gain ~= c.gain then return a.gain > c.gain end return a.price < c.price end)
 					for i = 1, min(80, #sorted) do local c = sorted[i]; keep[#keep + 1] = { slot = slot, id = c.id, link = c.link, gain = c.gain, price = c.price } end
 				end
-				DB.gearVar = { scanT = G.scanT, rows = T.rows, secs = T.secs, rated = T.rated, cached = T.cached, filtered = T.filtered, list = keep }
-			end)
-			G.state, G.doneAt = "done", now()
-			pcall(UI.gearMergeSeen)
-			pcall(UI.gearSnapshot)
-			pcall(function() WoWFeedCoach.event("ah_gear_timing", { rows = T.rows, keys = T.keys, rated = T.rated, cached = T.cached, filtered = T.filtered,
-				frames = T.frames, secs = floor(T.secs * 100 + 0.5) / 100, rate_ms = floor(T.ratedMs * 10 + 0.5) / 10 }) end)
+				DB.gearVar = { scanT = G.scanT, rows = T.rows, total = T.total, secs = T.secs, rated = T.rated, cached = T.cached, filtered = T.filtered, partial = T.partial, list = keep }
+			end) end
+			UI.gearFinish(G)
+			pcall(function() WoWFeedCoach.event("ah_gear_timing", { scan_t = G.scanT, rows = T.rows, total = T.total, partial = T.partial and true or false, saved = T.saved and true or false, keys = T.keys, rated = T.rated,
+				cached = T.cached, filtered = T.filtered, unloaded = T.unloaded, frames = T.frames, secs = floor(T.secs * 100 + 0.5) / 100, rate_ms = floor(T.ratedMs * 10 + 0.5) / 10 }) end)
 			return
 		end
-		local i = G.repI
-		G.repI = i + 1
-		T.rows = T.rows + 1
-		local okL, link = pcall(AH.GetReplicateItemLink, i)
-		link = okL and plainStr(link) or nil
-		if link then
-			local r = { pcall(AH.GetReplicateItemInfo, i) }
-			local buyout, count, id = plainNum(r[11]), plainNum(r[4]) or 1, plainNum(r[18])
-			local usable = r[6]                                    -- the auction house's own "you can use this" (class, proficiency, level)
-			if issecretvalue and issecretvalue(usable) then usable = nil end
-			if r[1] and id and buyout and buyout > 0 and usable ~= false then
-				local unit = buyout / max(1, count)
-				if unit > G.priceCap then T.filtered = T.filtered + 1
-				else
-					local key = UI.gearKey(link)
-					local seen = G.byLink[key]
-					if seen then
-						T.cached = T.cached + 1
-						if unit < seen.price then seen.price = unit end
-					elseif seen == nil then
-						if UI.gearLevelOk(link) then
-							local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
-							local slot = ok and GEAR_SLOT[equipLoc or ""]
-							if slot and (classID == 4 or classID == 2) then
-								T.keys = T.keys + 1
-								local t1 = clockMs and clockMs()
-								local okg, gain = pcall(FLB.GetGain, link)
-								if t1 then T.ratedMs = T.ratedMs + (clockMs() - t1) end
-								T.rated = T.rated + 1
-								gain = okg and plainNum(gain) or nil
-								if gain and gain > 0 then G.byLink[key] = { id = id, slot = slot, gain = gain, price = unit, link = link } else G.byLink[key] = false end
-							else
-								G.byLink[key] = false
-							end
-						else
-							G.byLink[key] = false
-						end
-					end
-				end
+		local t1 = clockMs and clockMs()
+		local ok, gain, loading = pcall(FLB.GetGain, v.link)
+		if t1 then T.ratedMs = T.ratedMs + (clockMs() - t1) end
+		if ok and loading then
+			G.later[#G.later + 1] = v
+			if G.vround == 0 and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, v.id) end
+		else
+			T.rated = T.rated + 1
+			gain = ok and plainNum(gain) or nil
+			if gain and gain > 0 and UI.gearLevelOk(v.link) then
+				G.rated = G.rated + 1
+				G.variants = (G.variants or 0) + 1
+				local list = G.cands[v.slot]; if not list then list = {}; G.cands[v.slot] = list end
+				local c = { id = v.id, link = v.link, gain = gain, price = v.price }
+				list[#list + 1] = c
+				local cur = G.best[v.slot]
+				if not cur or gain > cur.gain or (gain == cur.gain and c.price < cur.price) then G.best[v.slot] = c end
 			end
 		end
 	end
 end
 function UI.gearScanStep(n)
 	local G = S.gear
+	if G.state == "reading" then return UI.gearReadStep(n * 4) end
 	if G.state == "variants" then return UI.gearVariantStep(n * 4) end
 	if G.state ~= "scanning" then return end
 	if G.wait and now() < G.wait then return end
@@ -2960,25 +3074,8 @@ function UI.gearScanStep(n)
 			end
 			G.unloaded = left
 			if C_Item and C_Item.RequestLoadItemDataByID then for _, b in pairs(G.best) do pcall(C_Item.RequestLoadItemDataByID, b.id) end end
-			local nrep = 0
-			pcall(function() nrep = plainNum(C_AuctionHouse.GetNumReplicateItems()) or 0 end)
-			G.cands = G.cands or {}
-			G.nrep = nrep
-			if nrep > 0 then G.state, G.repI, G.repN, G.byLink = "variants", 0, nrep, {}; return end
-			local sv = DB.gearVar
-			if type(sv) == "table" and sv.scanT == G.scanT and type(sv.list) == "table" then
-				for _, v in ipairs(sv.list) do
-					local list = G.cands[v.slot]; if not list then list = {}; G.cands[v.slot] = list end
-					list[#list + 1] = { id = v.id, link = v.link, gain = v.gain, price = v.price }
-					G.rated = G.rated + 1; G.variants = (G.variants or 0) + 1
-					local cur = G.best[v.slot]
-					if not cur or v.gain > cur.gain then G.best[v.slot] = { id = v.id, link = v.link, gain = v.gain, price = v.price } end
-				end
-				G.timing = { rows = sv.rows, secs = sv.secs, rated = sv.rated, cached = sv.cached, filtered = sv.filtered, saved = true }
-			end
-			G.state, G.doneAt = "done", now()
-			pcall(UI.gearMergeSeen)
-			pcall(UI.gearSnapshot)
+			if UI.gearVariantStart(G) then return end
+			UI.gearFinish(G)
 			return
 		end
 		local ok, _, _, _, equipLoc, _, classID = pcall(instant, id)
@@ -2995,12 +3092,13 @@ function UI.gearScanStep(n)
 			if okg and not loading and plainNum(gain) and gain > 0 and UI.gearLevelOk(id) then
 				G.rated = G.rated + 1
 				local price = plainNum(G.prices[id] and G.prices[id].minUnit) or 0
-				local cur = G.best[slot]
-				if not cur or gain > cur.gain then G.best[slot] = { id = id, gain = gain, price = price } end
 				-- every upgrade is kept, not only the biggest: a cheaper, smaller one is often the one worth buying
 				G.cands = G.cands or {}
-				local list = G.cands[slot]; if not list then list = {}; G.cands[slot] = list end
-				list[#list + 1] = { id = id, gain = gain, price = price }
+				local c, list = { id = id, gain = gain, price = price }, G.cands[slot]
+				if not list then list = {}; G.cands[slot] = list end
+				list[#list + 1] = c
+				local cur = G.best[slot]
+				if not cur or gain > cur.gain then G.best[slot] = c end
 			end
 		end
 	end
@@ -3008,17 +3106,15 @@ end
 -- Something the ratings depend on changed (gear worn, spec or weights, a new scan, new prices): rate again, shortly, once.
 function UI.gearInvalidate(why)
 	-- Re-rating on every change of gear, gold or prices made the panel jump while he was reading it. The rating is made when he opens the
-	-- auction house and when a new scan arrives (at most every 90 s); anything else only marks it stale: /wfui gear rate to refresh.
-	local G = S.gear
+	-- auction house and at once when a new scan arrives (the game allows one every 15 minutes); anything else only marks it stale: /wfui gear rate to refresh.
 	if why ~= "scan" and why ~= "open" and why ~= "manual" then S.gearStale = why; return end
-	if why == "scan" and G and G.doneAt and now() - G.doneAt < 90 then return end
 	S.gearDirtyAt, S.gearWhy = now(), why
 end
 -- every finished rating is kept (the best and two alternatives per slot), also across /reload, so he can read the previous one later
 function UI.gearSnapshot()
 	local G = S.gear
 	if not (G and G.state == "done") then return end
-	local snap = { at = (rawget(_G, "time") and time() or 0), money = plainNum(call(GetMoney)) or 0, slots = {} }
+	local snap = { scanT = G.scanT, at = (rawget(_G, "time") and time() or 0), money = plainNum(call(GetMoney)) or 0, slots = {} }
 	for slot, b in pairs(G.best or {}) do
 		local e = { best = { id = b.id, link = b.link, gain = b.gain, price = b.price }, alts = {} }
 		local list = {}
@@ -3045,27 +3141,45 @@ function UI.gearView(arg)
 	UI.mentorSay(S.gearView and ("auction gear: showing the previous rating (" .. #h .. " kept). /wfui gear latest to go back.") or ("auction gear: showing the latest rating." .. (#h >= 2 and " /wfui gear previous for the one before." or "")))
 	pcall(UI.refreshBuiltin)
 end
-local function newestScanTime()
-	local cj, newest = rawget(_G, "CraftersJournalDB"), 0
-	if type(cj) == "table" and type(cj.scans) == "table" then
-		for _, sc in pairs(cj.scans) do if type(sc) == "table" and (plainNum(sc.time) or 0) > newest then newest = plainNum(sc.time) end end
-	end
-	return newest
-end
 function UI.gearTick()
 	if not (S.winOpen and S.winOpen.auction) then return end
 	local G = S.gear
-	if G.state == "done" and not S.gearDirtyAt and newestScanTime() ~= (G.scanT or 0) then UI.gearInvalidate("scan") end
-	if S.gearDirtyAt and now() - S.gearDirtyAt >= 1.5 and G.state ~= "scanning" and G.state ~= "variants" then
+	local scan = UI.gearScan()
+	local newest = scan and plainNum(scan.time)
+	-- a scan that is not the one on screen is rated at once: also the very first one, and one that lands while the old one is being rated
+	if newest and G.state ~= "noflb" and newest ~= G.scanT and not S.gearDirtyAt then UI.gearInvalidate("scan") end
+	if S.gearAfterBusy and not UI.gearBusy() then S.gearAfterBusy = nil; if not S.gearDirtyAt then UI.gearInvalidate("scan") end end
+	if S.gearDirtyAt and now() - S.gearDirtyAt >= 1.5 then
 		S.gearDirtyAt = nil
 		S.gearForce = true
-		pcall(UI.gearScanStart)
+		local ok, err = pcall(UI.gearScanStart)
+		if not ok then lerr("gear rating: " .. tostring(err)) end
 		pcall(UI.refreshBuiltin)
 	end
 end
-local function livePrice(id, fallback)
+-- reading and rating the exact auctions: a few ms at a time, up to 60 times a second, so the list is read before he can close the auction house
+do
+	local f, acc = CreateFrame("Frame"), 0
+	f:SetScript("OnUpdate", function(_, dt)
+		acc = acc + dt
+		if acc < 0.015 then return end                         -- at most about 60 times a second, whatever the frame rate
+		acc = 0
+		local st = S.gear.state
+		if st ~= "reading" and st ~= "variants" then return end
+		if not (S.winOpen and S.winOpen.auction) and truthy(call(InCombatLockdown)) then return end
+		local ok, err = pcall(UI.gearScanStep, 60)
+		if not ok then lerr("gear rating: " .. tostring(err)); UI.gearFinish(S.gear) end
+		if S.gear.state ~= st then pcall(UI.refreshBuiltin) end
+	end)
+end
+-- Auctionator's price replaces the scan's only when it is certainly newer. Auctionator knows the day of its price, not the hour, so a
+-- price from the day of the scan could be from hours before it.
+local function livePrice(id, fallback, scanT)
 	local v1 = Auctionator and Auctionator.API and Auctionator.API.v1
-	if v1 and v1.GetAuctionPriceByItemID then
+	if v1 and v1.GetAuctionPriceByItemID and v1.GetAuctionAgeByItemID and scanT then
+		local okA, age = pcall(v1.GetAuctionAgeByItemID, "WoWFeed", id)
+		age = okA and plainNum(age) or nil
+		if not age or time() - scanT <= (age + 1) * 86400 then return fallback end
 		local ok, p = pcall(v1.GetAuctionPriceByItemID, "WoWFeed", id)
 		p = ok and plainNum(p) or nil
 		if p and p > 0 then return p end
@@ -3096,7 +3210,12 @@ function UI.gearPctText(pct, points)
 	return strfmt(pct < 10 and "+%.1f%% (+%d)" or "+%d%% (+%d)", pct < 10 and pct or floor(pct + 0.5), floor((plainNum(points) or 0) + 0.5))
 end
 function UI.gearWindow(open)
-	if open then S.gearForce = true; S.gearView = nil; pcall(UI.gearScanStart) end
+	if open then
+		S.gearView = nil
+		local G, scan = S.gear, UI.gearScan()
+		local going = (G.state == "scanning" or G.state == "variants") and scan and scan.time == G.scanT
+		if not going then S.gearForce = true; pcall(UI.gearScanStart) end      -- one already being made from the newest scan just goes on
+	end
 	pcall(UI.refreshBuiltin)
 end
 -- The verdict for one upgrade, from two numbers: the gain as a percent of his whole gear's score (UI.gearPct) and the price as a
@@ -3143,7 +3262,27 @@ local function buildAhGear()
 	local function add(c) kids[#kids + 1] = c end
 	-- what is on screen: the live rating when it is finished; an earlier one when he asked for it, or while the new one is still being made
 	local showSnap, note
-	local busy = (state == "scanning" or state == "variants" or state == "idle")
+	local busy = (state == "scanning" or state == "variants" or state == "reading" or state == "idle")
+	-- which scan the prices come from, how old it is, and whether a newer one is running or did not finish
+	local scan, key = UI.gearScan()
+	local function ago(t)
+		local m = max(0, floor((time() - t) / 60))
+		return m < 1 and "just now" or m < 60 and strfmt("%d min ago", m) or m < 1440 and strfmt("%d h ago", floor(m / 60)) or strfmt("%d days ago", floor(m / 1440))
+	end
+	if UI.gearBusy() then
+		add({ type = "text", size = 11, text = "[c=#f5c518]Crafter's Journal is scanning now.[/c] Keep the auction house open: the new prices are rated by themselves when it finishes." })
+	elseif scan then
+		local cj = rawget(_G, "CraftersJournalDB")
+		local fail = key and type(cj.lastScanFail) == "table" and cj.lastScanFail[key]
+		if type(fail) == "table" and (plainNum(fail.time) or 0) > scan.time then
+			add({ type = "text", size = 11, text = strfmt("[c=#ff5a36]Your last scan (%s) did not finish[/c], so these are the prices of the one before it.", ago(fail.time)) })
+		end
+	end
+	if scan and not S.gearView then
+		local okD, at = pcall(function() return date("%H:%M", scan.time) end)
+		local old = time() - scan.time > 6 * 3600
+		add({ type = "text", size = 11, text = strfmt("[c=%s]Prices: your scan of %s (%s)[/c]%s", old and "#f5c518" or "#5bd37a", okD and at or "now", ago(scan.time), live.scanT == scan.time and "" or ", being loaded") })
+	end
 	if S.gearView and hist[S.gearView] then showSnap = hist[S.gearView]
 	elseif busy and hist[1] then showSnap = hist[1]; note = "The new rating is being made (above); this one is the previous." end
 	-- a working line that always says what the rating is doing right now, with a bar, how long it has run and a moving dot
@@ -3152,11 +3291,12 @@ local function buildAhGear()
 		local done, total, what
 		if state == "scanning" and (live.round or 0) > 0 then done, total, what = min(live.i or 0, live.total or 0), live.total or 0, "items the game is still loading (round " .. live.round .. ")"
 		elseif state == "scanning" then done, total, what = min(live.i or 0, live.total or 0), live.total or 0, "items of the scan"
-		elseif state == "variants" then done, total, what = min(live.repI or 0, live.repN or 0), live.repN or 0, "random-stat auctions"
+		elseif state == "reading" then done, total, what = min(live.repI or 0, live.repN or 0), live.repN or 0, "auctions read. Keep the auction house open"
+		elseif state == "variants" then done, total, what = min(live.repI or 0, live.repN or 0), live.repN or 0, "random-stat items"
 		end
 		local el = live.startAt and floor(now() - live.startAt) or nil
 		if what and total > 0 then
-			add({ type = "text", size = 11, text = strfmt("[c=#f5c518]STEP %d OF 2%s[/c] %d of %d %s (%d%%)%s", state == "variants" and 2 or 1, dots, done, total, what, floor(100 * done / total), el and (", " .. el .. " s") or "") })
+			add({ type = "text", size = 11, text = strfmt("[c=#f5c518]%s%s[/c] %d of %d %s (%d%%)%s", state == "reading" and "READING" or state == "variants" and "STEP 2 OF 2" or "STEP 1 OF 2", dots, done, total, what, floor(100 * done / total), el and (", " .. el .. " s") or "") })
 			if state == "scanning" and (live.round or 0) == 0 then
 				add({ type = "text", size = 10, muted = true, text = strfmt("Step 1: each different item once, at its cheapest auction. Step 2: every single auction, for the random-stat ones (of the Owl and so on).") })
 			end
@@ -3186,12 +3326,15 @@ local function buildAhGear()
 		add({ type = "text", text = "Forever Leveling BiS is not loaded, so items cannot be rated.", muted = true })
 	elseif state == "noscan" then
 		add({ type = "text", text = "No auction scan yet. Type /cj scan and keep this window open." })
+	elseif state == "reading" then
+		add({ type = "text", text = "Reading the auctions of your scan...", muted = true })
 	elseif state == "scanning" then
 		add({ type = "text", text = strfmt("Rating the scan: %d of %d items...", min(G.i, G.total), G.total), muted = true })
 	elseif state == "variants" then
-		add({ type = "text", text = strfmt("Rating random-stat items: %d of %d auctions...", min(G.repI or 0, G.repN or 0), G.repN or 0), muted = true })
+		add({ type = "text", text = strfmt("Rating random-stat items: %d of %d...", min(G.repI or 0, G.repN or 0), G.repN or 0), muted = true })
 	else
 		local money = plainNum(call(GetMoney)) or 0
+		local pricesT = showSnap and (showSnap.scanT or showSnap.at) or live.scanT
 		local total = UI.gearTotal()
 		local function pct(g) return UI.gearPct(g, total) end
 		local buyN, buyCost, none = 0, 0, {}
@@ -3199,7 +3342,7 @@ local function buildAhGear()
 		S.gearBought = S.gearBought or {}
 		for _, slot in ipairs(GEAR_ORDER) do
 			local b = G.best[slot]
-			if b and not b.link then b.price = livePrice(b.id, b.price) end   -- Auctionator's newest price (by base item: not for an exact random-stat link)
+			if b and not b.link and not b.seen then b.price = livePrice(b.id, b.price, pricesT) end   -- Auctionator's newest price (by base item: not for an exact random-stat link)
 			if b and pct(b.gain) >= 0.5 then
 				local verdict, hex = UI.gearVerdict(pct(b.gain), b.price, money)
 				local label = itemLabel(b.id, b.link)
@@ -3218,7 +3361,7 @@ local function buildAhGear()
 						end
 					end
 					if alt then
-						if not alt.link then alt.price = livePrice(alt.id, alt.price) end
+						if not alt.link and not alt.seen then alt.price = livePrice(alt.id, alt.price, pricesT) end
 						altV, altHex = UI.gearVerdict(pct(alt.gain), alt.price, money)
 						if GOOD[altV] then
 							local al = itemLabel(alt.id, alt.link)
@@ -3259,9 +3402,13 @@ local function buildAhGear()
 			add({ type = "text", size = 10, muted = true, text = strfmt("Step 1: %d different items rated, each at its cheapest auction%s.", live.baseN, (live.nrep and live.nrep > 0) and strfmt(" (together they are %d auctions)", live.nrep) or "") })
 		end
 		if T and T.secs then
-			add({ type = "text", size = 10, muted = true, text = strfmt("Step 2, random-stat: all %d auctions read%s in %.1f s (%d different exact items rated, %d repeats skipped, %d too dear to bother).", T.rows, T.saved and " (saved from the scan)" or "", T.secs, T.rated, T.cached, T.filtered) })
-		elseif not showSnap and live.baseN and (live.nrep or 0) == 0 then
-			add({ type = "text", size = 10, text = "[c=#f5c518]Step 2, random-stat, did not run: the game dropped its auction list (a /reload or closing the auction house clears it) and none was saved for this scan.[/c] After the scan cooldown, run /cj scan and keep this window open: step 2 then runs by itself and is saved." })
+			add({ type = "text", size = 10, muted = true, text = strfmt("Step 2, random-stat: %d auctions read%s in %.1f s (%d different exact items rated, %d repeats skipped, %d too dear to bother).", T.rows, T.saved and " (saved from the scan)" or "", T.secs, T.rated, T.cached, T.filtered) })
+			if T.partial then add({ type = "text", size = 10, text = strfmt("[c=#f5c518]Only %d of %d auctions were read before the list was gone[/c], so random-stat items may be missing.", T.rows or 0, T.total or 0) }) end
+			if (T.unloaded or 0) > 0 then add({ type = "text", size = 10, text = strfmt("[c=#f5c518]%d random-stat items never loaded and are not rated.[/c]", T.unloaded) }) end
+		elseif not showSnap and live.baseN then
+			local why = live.noList == "busy" and "a scan is running; they are rated when it finishes" or live.noList == "other" and "the game's auction list is not the one this scan was made from"
+				or "the game no longer holds this scan's auctions (a /reload or closing the auction house clears them)"
+			add({ type = "text", size = 10, text = "[c=#f5c518]Step 2, random-stat, did not run: " .. why .. ".[/c] The next /cj scan brings them: keep the auction house open until READING is done." })
 		end
 		local okT, clock = pcall(function() return date("%H:%M") end)
 		add({ type = "text", size = 10, muted = true, text = strfmt("Updated %s. It rates when you open the auction house and after a new scan; /wfui gear rate rates now. Gold changes only change the verdicts.", okT and clock or "now") })
@@ -6280,7 +6427,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "1 Jan b: DoT log"
+UI.BUILD = "1 Jan c: fresh scan"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)
