@@ -5357,7 +5357,22 @@ function UI.boardBuild()
 		end
 		-- Click a spell icon on a row: target that enemy and cast the spell, one click (28 Dec 2026). One secure button per icon,
 		-- made once on top of the row's own button; aimed between fights at the row's enemy (by name) and the icon's spell.
+		-- 1 Jan 2027: an enemy that joined after the pull sat on a row with no cast buttons, so a click on its icons fell through to the row
+		-- and only changed the target. Free rows are armed too now (see UI.boardSpare). On a free row without a name the first click steps to
+		-- the next enemy and casts; further clicks on that same row only cast, or the second DoT would go on to the next enemy. Which row was
+		-- clicked last is kept by the game's own secure handler, the one kind of code that may change a button in a fight.
 		f.cast = {}
+		pcall(function()
+			if not (SecureHandlerWrapScript and SecureHandlerSetFrameRef) then return end
+			local h = CreateFrame("Frame", nil, f, "SecureHandlerStateTemplate")
+			h:SetAttribute("_onstate-wftarget", [[ if newstate == "none" then self:SetAttribute("onrow", 0) end ]])
+			RegisterStateDriver(h, "wftarget", "[@target,harm,nodead] enemy; none")
+			for r = 1, BOARD_ROWS do
+				f.btn[r]:SetAttribute("wfrow", r); SecureHandlerSetFrameRef(f.btn[r], "wfmem", h)
+				SecureHandlerWrapScript(f.btn[r], "OnClick", h, [[ if not down then self:GetFrameRef("wfmem"):SetAttribute("onrow", self:GetAttribute("wfrow")) end ]])
+			end
+			f.secure = h
+		end)
 		for r = 1, BOARD_ROWS do
 			f.cast[r] = {}
 			for k = 1, 4 do
@@ -5366,11 +5381,27 @@ function UI.boardBuild()
 				c:RegisterForClicks("AnyUp", "AnyDown"); c:SetAttribute("useOnKeyDown", false)
 				pcall(c.SetFrameLevel, c, (draw:GetFrameLevel() or 1) + 8)
 				c.hl = c:CreateTexture(nil, "HIGHLIGHT"); c.hl:SetAllPoints(); c.hl:SetColorTexture(1, 1, 1, 0.25)
+				if f.secure then
+					local okW = pcall(function()
+						c:SetAttribute("wfrow", r); SecureHandlerSetFrameRef(c, "wfmem", f.secure)
+						SecureHandlerWrapScript(c, "OnClick", f.secure, [[
+							if down then return end
+							local mem, row, step = self:GetFrameRef("wfmem"), self:GetAttribute("wfrow"), self:GetAttribute("wfstep")
+							if step then self:SetAttribute("macrotext", mem:GetAttribute("onrow") == row and self:GetAttribute("wfstay") or step) end
+							mem:SetAttribute("onrow", row)
+						]])
+					end)
+					c.wfWrapped = okW
+				end
 				c:HookScript("OnEnter", function(self)
+					local there = f.row[r] and f.row[r].hpUnit ~= nil            -- an empty row: nothing drawn, so nothing lights up
+					self.hl:SetAlpha(there and 1 or 0)
+					if not there then return end
 					pcall(function()
 						GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 						GameTooltip:AddLine((self.spell or "?") .. " on " .. (self.who or "?"), 1, 1, 1)
-						GameTooltip:AddLine("Click: target him and cast it.", 0.6, 0.9, 0.6, true)
+						if self.step then GameTooltip:AddLine("He joined after the pull: the first click goes to the next enemy and casts, more clicks on this row stay on that enemy. The white frame shows who it is.", 0.6, 0.9, 0.6, true)
+						else GameTooltip:AddLine("Click: target him and cast it.", 0.6, 0.9, 0.6, true) end
 						if self.dup then GameTooltip:AddLine("Several enemies share this name: the game picks one of them (the white frame shows which).", 1, 0.8, 0.3, true) end
 						GameTooltip:Show()
 					end)
@@ -5430,7 +5461,19 @@ function UI.boardBuild()
 	return S.board
 end
 -- which row each enemy nameplate sits on. Returns { [row] = info }. Pure bookkeeping, so it can be tested.
-function UI.boardAssign(slotOf, enemies, canMove, homeOf)
+-- Names for the free rows, chosen before the pull: enemies close by that are not in the fight yet. Two free rows stay nameless, for
+-- enemies nobody saw coming or that share a name. names: in order; used: names already on a row; free: how many rows are free.
+function UI.boardSpare(names, used, free)
+	local out, seen = {}, {}
+	for _, nm in ipairs(names) do
+		if #out >= free - 2 then break end
+		if nm and nm ~= "" and not used[nm] and not seen[nm] then seen[nm] = true; out[#out + 1] = nm end
+	end
+	return out
+end
+-- aims (in a fight): what each row's buttons were aimed at, a name or "tab". A newcomer takes the free row that carries its name, else a
+-- nameless one, and only then a row aimed at somebody else.
+function UI.boardAssign(slotOf, enemies, canMove, homeOf, aims)
 	local used, rows = {}, {}
 	for tok in pairs(slotOf) do if not enemies[tok] then slotOf[tok] = nil end end          -- gone: its row is free again
 	for tok, r in pairs(slotOf) do used[r] = tok end
@@ -5442,7 +5485,12 @@ function UI.boardAssign(slotOf, enemies, canMove, homeOf)
 			local home = (not homeOf) and ((tok - 1) % BOARD_ROWS + 1) or homeOf[tok]   -- the row where its button waits (0: parked away)
 			if home == 0 then home = nil end
 			local r
-			if canMove then for k = 1, BOARD_ROWS do if not used[k] then r = k; break end end     -- between fights: the top free row, the button follows
+			if aims then
+				local nm = enemies[tok].name ~= "Enemy" and cleanName(enemies[tok].tname or enemies[tok].name) or nil
+				for k = 1, BOARD_ROWS do if not used[k] and nm and aims[k] == nm then r = k; break end end
+				if not r then for k = 1, BOARD_ROWS do if not used[k] and aims[k] == "tab" then r = k; break end end end
+				if not r then for k = 1, BOARD_ROWS do if not used[k] then r = k; break end end end
+			elseif canMove then for k = 1, BOARD_ROWS do if not used[k] then r = k; break end end     -- between fights: the top free row, the button follows
 			elseif home and not used[home] then r = home
 			else for k = 1, BOARD_ROWS do if not used[k] then r = k; break end end end
 			if r then slotOf[tok] = r; used[r] = tok end
@@ -5672,7 +5720,7 @@ function UI.boardTick()
 		local tok = tonumber(tostring(unit):match("^nameplate(%d+)$"))
 		if tok and not info.playerPet then info.plate = "nameplate" .. tok; enemies[tok] = info; n = n + 1 end
 	end
-	local rows = UI.boardAssign(f.slotOf, enemies, true)         -- a newcomer takes the top free row; nobody already listed moves
+	local rows = UI.boardAssign(f.slotOf, enemies, true, nil, inCombat and S.boardAim or nil)         -- a newcomer takes the top free row; nobody already listed moves
 	pcall(UI.hitApply, f)
 	if not inCombat then
 		-- aim each row's click at its enemy by name, where the game shows the name
@@ -5683,6 +5731,17 @@ function UI.boardTick()
 			local n0 = info and info.name ~= "Enemy" and cleanName(info.tname or info.name) or nil
 			if n0 and n0 ~= "" then nameCount[n0] = (nameCount[n0] or 0) + 1 end
 		end
+		local spare = {}
+		if DB.rowMode ~= "redirect" and not inst then
+			local free, near = 0, {}
+			for r = 1, BOARD_ROWS do if not rows[r] then free = free + 1 end end
+			for i = 1, 40 do
+				local np = "nameplate" .. i
+				if not enemies[i] and truthy(call(UnitExists, np)) and truthy(call(UnitCanAttack, "player", np)) and not truthy(call(UnitIsDead, np)) then near[#near + 1] = cleanName(plainStr(call(UnitName, np))) end
+			end
+			spare = UI.boardSpare(near, nameCount, free)
+		end
+		S.boardAim = {}
 		for r = 1, BOARD_ROWS do
 			local info, b = rows[r], f.btn[r]
 			local nm = info and info.name ~= "Enemy" and cleanName(info.tname or info.name) or nil
@@ -5695,6 +5754,7 @@ function UI.boardTick()
 			-- and works in combat. So: a row whose name is unique gets its name button; only nameless or duplicate rows use the redirect.
 			-- /wfui rows redirect: the redirect only. /wfui rows buttons: a button for every named row, duplicates too.
 			local want = nm
+			if not info then want = table.remove(spare, 1) end
 			if want and DB.rowMode == "redirect" then want = nil end
 			if want and DB.rowMode == "unique" and (nameCount[want] or 0) > 1 then want = nil end
 			-- the hidden name (dungeons): the game may take it into the button without showing it to us (probe, 28 Dec 2026)
@@ -5706,6 +5766,7 @@ function UI.boardTick()
 			-- an empty row steps like Tab: an enemy that arrives mid-fight takes it, and rows cannot be re-aimed in combat
 			local wantKey = want or (hidden and ("h:" .. tostring(info.key or info.plate or r))) or "tab"
 			hiddenOf[r] = hidden and { n = hidden, k = tostring(info.key or info.plate or r) } or nil
+			S.boardAim[r] = want or (hidden and "hidden") or "tab"
 			if b.wfWant ~= wantKey then
 				b.wfWant = wantKey
 				b.wfAimName = want
@@ -5744,17 +5805,29 @@ function UI.boardTick()
 				if c then
 					local sp = seqA[k]
 					local key = (want and sp) and (want .. "|" .. sp) or (hiddenOf[r] and sp and ("h:" .. hiddenOf[r].k .. "|" .. sp)) or false
+					-- a free row acts only in a fight; a nameless one steps, never in a dungeon (it could pull the next pack)
+					local step = not key and not info and sp and not inst and c.wfWrapped and DB.rowMode ~= "redirect"
+					if step then key = "step|" .. sp elseif key and not info then key = "spare|" .. key end
 					if c.wfKey ~= key then
 						c.wfKey = key
 						local took = false
-						if key and want then
+						if c.wfWrapped then pcall(c.SetAttribute, c, "wfstep", nil); pcall(c.SetAttribute, c, "wfstay", nil) end
+						c.step = step and true or nil
+						if step then
+							local stay = "/cast [combat,harm,nodead] " .. sp
+							took = pcall(function()
+								c:SetAttribute("wfstay", stay); c:SetAttribute("wfstep", "/targetenemy [combat]\n" .. stay); c:SetAttribute("macrotext", "/targetenemy [combat]\n" .. stay)
+							end)
+						elseif key and want and not info then
+							took = pcall(c.SetAttribute, c, "macrotext", "/targetexact [combat] " .. want .. "\n/targetlasttarget [combat,dead]\n/cast [combat,harm,nodead] " .. sp)
+						elseif key and want then
 							took = pcall(c.SetAttribute, c, "macrotext", "/targetexact " .. want .. "\n/targetlasttarget [dead]\n/cast [harm,nodead] " .. sp)
 						elseif key then                                -- dungeon: the hidden name, if the game takes it
 							took = pcall(function() c:SetAttribute("macrotext", "/targetexact " .. hiddenOf[r].n .. "\n/targetlasttarget [dead]\n/cast [harm,nodead] " .. sp) end)
 						end
 						if took then
 							pcall(c.SetAttribute, c, "type", "macro")
-							c.spell, c.who = sp, want or "this enemy"
+							c.spell, c.who = sp, want or (step and "the next enemy") or "this enemy"
 							c:Show()
 						else
 							pcall(c.SetAttribute, c, "type", nil); c.spell, c.who = nil, nil
@@ -6521,7 +6594,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "1 Jan d: order by matchup"
+UI.BUILD = "1 Jan e: lower rows cast"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)
