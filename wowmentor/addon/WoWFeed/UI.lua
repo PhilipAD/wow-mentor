@@ -6616,7 +6616,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "2 Jan b: clicks after a reload"
+UI.BUILD = "2 Jan c: fewer demon buttons"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)

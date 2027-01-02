@@ -10,19 +10,14 @@
 local UI = WoWFeedUI
 if not UI or not UI.state then return end
 local S = UI.state
-local TOOL0 = 16       -- 17-23: three demon abilities, pet attack, Will to Survive, Shadow Ward, PvP trinket or Perception
-local SLOTS = 23       -- 1-6 the spell row; 7-13 finishers, wand, Life Tap, Healthstone, Drain Life; 14-16 the coach's hints
+local TOOL0 = 16       -- 17-21: Will to Survive, Shadow Ward, PvP trinket or Perception, then what the demon does not do by itself
+local SLOTS = 21       -- 1-6 the spell row; 7-13 finishers, wand, Life Tap, Healthstone, Drain Life; 14-16 the coach's hints
 -- buttons that need a macro: his demon's spells, and who they go on
 local MAC = {
 	["Spell Lock"] = { pet = "Felhunter", spell = "Spell Lock", id = 19244, tex = "Spell_Shadow_MindRot", text = "/cast [mod:shift,@focus,harm,nodead] Spell Lock; Spell Lock" },
-	["Devour his buff"] = { pet = "Felhunter", spell = "Devour Magic", id = 19505, tex = "Spell_Nature_Purge", text = "/cast [mod:shift,@focus,nodead] Devour Magic; Devour Magic" },
 	["Devour off you"] = { pet = "Felhunter", spell = "Devour Magic", id = 19505, tex = "Spell_Nature_Purge", text = "/cast [@player] Devour Magic", me = true },
 	["Sacrifice"] = { pet = "Voidwalker", spell = "Sacrifice", id = 7812, tex = "Spell_Shadow_SacrificialShield", text = "/cast Sacrifice", me = true },
-	["Torment"] = { pet = "Voidwalker", spell = "Torment", id = 3716, tex = "Spell_Shadow_GatherShadows", text = "/cast Torment" },
-	["Suffering"] = { pet = "Voidwalker", spell = "Suffering", id = 17735, tex = "Spell_Shadow_BlackPlague", text = "/cast Suffering" },
 	["Seduction"] = { pet = "Succubus", spell = "Seduction", id = 6358, tex = "Spell_Shadow_MindSteal", text = "/cast [mod:shift,@focus,harm,nodead] Seduction; Seduction" },
-	["Fire Shield on you"] = { pet = "Imp", spell = "Fire Shield", id = 2947, tex = "Spell_Fire_FireArmor", text = "/cast [@player] Fire Shield", me = true },
-	["Pet attack"] = { spell = "Pet attack", tex = "Ability_GhoulFrenzy", text = "/petattack [mod:shift,@focus,harm,nodead][harm,nodead]" },
 }
 local strip, btn
 
@@ -411,10 +406,11 @@ SlashCmdList.WFCAST = function(msg)
 	return slash2(msg)
 end
 
--- The demon and escape row (2 Jan 2027): three demon abilities, pet attack, Will to Survive, Shadow Ward, PvP trinket (or Perception).
--- Always seven places, so nothing moves. The buttons are aimed at the demon that is out when the fight starts. Advice by colour only.
+-- The escape and demon row (2 Jan 2027): Will to Survive, Shadow Ward, PvP trinket (or Perception), then at most two demon abilities.
+-- Only what the demon does not do by itself: no attack, no taunts, no Fire Shield, no taking enemy buffs, and nothing set to autocast.
+-- "Devour off you" stays: 28 Devours in the 1 Jan log, every one on an enemy, none on him. Fixed places, so nothing moves. The buttons are aimed at the demon that is out when the fight starts. Advice by colour only.
 local function knowsSpell(n) local ok, i = pcall(function() return C_Spell.GetSpellInfo(n) end); return ok and i ~= nil end
-local PET_ROW = { Felhunter = { "Spell Lock", "Devour his buff", "Devour off you" }, Voidwalker = { "Sacrifice", "Suffering", "Torment" }, Succubus = { "Seduction" }, Imp = { "Fire Shield on you" } }
+local PET_ROW = { Felhunter = { "Spell Lock", "Devour off you" }, Voidwalker = { "Sacrifice" }, Succubus = { "Seduction" } }
 local petHad = {}                -- demon -> ability -> true: seen on its bar (the game can hide the bar's names in a fight)
 local function petAbility(fam, spell)
 	local found, left = false, 0
@@ -425,15 +421,18 @@ local function petAbility(fam, spell)
 end
 local function family() local ok, f = pcall(function() return UI.petFamilyName and UI.petFamilyName() end); return ok and f or nil end
 function UI.toolLabels()
-	local out = { false, false, false, false, false, false, false }
-	local fam = family()
-	for i, label in ipairs(PET_ROW[fam or ""] or {}) do if petAbility(fam, MAC[label].spell) or knowsSpell(MAC[label].spell) then out[i] = label end end
-	if fam then out[4] = "Pet attack" end
-	if knowsSpell("Will to Survive") then out[5] = "Will to Survive" end
-	if knowsSpell("Shadow Ward") then out[6] = "Shadow Ward" end
+	local out = { false, false, false, false, false }
+	local fam, n = family(), 3
+	for _, label in ipairs(PET_ROW[fam or ""] or {}) do
+		local sp = MAC[label].spell
+		local auto = label ~= "Devour off you" and UI.petAuto and UI.petAuto(sp)
+		if not auto and (petAbility(fam, sp) or knowsSpell(sp)) then n = n + 1; out[n] = label end
+	end
+	if knowsSpell("Will to Survive") then out[1] = "Will to Survive" end
+	if knowsSpell("Shadow Ward") then out[2] = "Shadow Ward" end
 	local tid
 	pcall(function() tid = num((UI.pvpTrinket())) end)
-	out[7] = (tid and "item:" .. tid) or (knowsSpell("Perception") and "Perception") or false
+	out[3] = (tid and "item:" .. tid) or (knowsSpell("Perception") and "Perception") or false
 	return out
 end
 -- what has control of him right now: kind and the spell's name (the game always shows his own loss of control)
@@ -478,23 +477,10 @@ function UI.toolCells(combo, blink)
 			end
 			if why == nil then
 				if label == "Spell Lock" then use = type(main.casting) == "string"; why = use and ("he is casting " .. main.casting .. ", stop it now") or "save it for a heal or a big cast"
-				elseif label == "Devour his buff" then
-					local b; pcall(function() b = UI.devourable(unit) end)
-					use = b ~= nil; why = b and ("takes his " .. b) or "takes one magic buff off your target"
 				elseif label == "Devour off you" then use = src ~= nil and UI.magicControl ~= nil and UI.magicControl(src); why = use and ("takes " .. src .. " off you") or "takes one magic effect off you: Polymorph, Fear, roots"
 				elseif label == "Sacrifice" then use = stunned or (hp ~= nil and hp < 0.4); why = "a shield for 30 sec, your casts are not pushed back. The Voidwalker is gone after it"
-				elseif label == "Suffering" then why = "pulls every enemy near the Voidwalker onto it"
-				elseif label == "Torment" then why = "the Voidwalker takes your target's attention"
 				elseif label == "Seduction" then
 					if main.humanoid == false and not main.player then c.dim = true; why = "humanoids only" else use = stunned; why = "humanoids only, any damage breaks it. Shares its limit with Fear" end
-				elseif label == "Fire Shield on you" then why = "burns whoever hits you in melee"
-				elseif label == "Pet attack" then
-					local off = false
-					pcall(function()
-						local same = plain(UnitIsUnit("pettarget", unit))
-						off = locked() and plain(UnitCanAttack("player", unit)) == true and (plain(UnitExists("pettarget")) == false or same == false)
-					end)
-					if not fam then c.dim = true; why = "no demon out" else use = off; why = off and "your demon is not on this target" or "sends your demon at your target" end
 				elseif label == "Will to Survive" then use = stunned and not hold; why = hold and "let Cheap Shot run, keep this for Kidney Shot" or "ends a stun and nothing else, 3 min cooldown"
 				elseif label == "Shadow Ward" then use = type(main.casting) == "string" and UI.shadowCast ~= nil and UI.shadowCast(main.casting); why = "soaks Shadow damage"
 				elseif label == "Perception" then why = "helps you see stealthed enemies"
@@ -508,6 +494,7 @@ function UI.toolCells(combo, blink)
 			cells[i] = c
 		end
 	end
+	for i = #cells + 1, 7 do cells[i] = { type = "spacer", height = 1 } end      -- same grid as the spell row above
 	return cells
 end
 -- seconds since this fight began, nil outside one (PvPCoach.lua: the opener step and the first-seconds hints)

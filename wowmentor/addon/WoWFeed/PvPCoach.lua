@@ -45,6 +45,17 @@ local function petSpell(name)
 	end)
 	return found, left
 end
+-- set to autocast on the pet bar: the demon uses it by itself, so no button and no advice (last seen state kept: a fight can hide the bar)
+local autoSeen = {}
+local function petAuto(name)
+	pcall(function()
+		for i = 1, 10 do
+			local n, _, _, _, allowed, on = GetPetActionInfo(i)
+			if str(n) == name and not secret(allowed) and not secret(on) then autoSeen[name] = (allowed and on) and true or false; return end
+		end
+	end)
+	return autoSeen[name] == true
+end
 local function petReady(name) local f, l = petSpell(name); return f and l < 0.5 end
 local function petFamily()
 	local ok, fam = pcall(UnitCreatureFamily, "pet")
@@ -120,22 +131,22 @@ local ROWS = {
 	HUNTER = { { "Bane of Agony", "Corruption", { "Curse of Exhaustion", "Curse of Tongues" }, "Fear", "Drain Life", "Death Coil" },
 		{ { "Close in behind cover, fight inside 8 yd." }, { "Devour his trap or roots off you.", "fel" }, { "Viper Sting is a poison: no Devour.", "fel" }, { "Bestial Wrath: Coil him.", "Death Coil" }, { "Feign Death: keep him targeted." } } },
 	MAGE = { { "Bane of Agony", "Curse of Tongues", "Corruption", { "Siphon Life", "Immolate" }, "Searing Pain", "Fear" },
-		{ { "Devour Ice Barrier.", "fel" }, { "He clears one curse per cast: keep both on." }, { "Fear only after his Counterspell." }, { "Counterspelled: Fire spells." },
+		{ { "Devour Ice Barrier.", "devour" }, { "He clears one curse per cast: keep both on." }, { "Fear only after his Counterspell." }, { "Counterspelled: Fire spells." },
 		  { "Polymorph: Devour it.", "fel" }, { "Polymorph: trinket it.", "trinket" } } },
 	PRIEST = { { "Bane of Agony", "Curse of Tongues", "Corruption", { "Siphon Life", "Immolate" }, "Fear", "Drain Life" },
-		{ { "He cannot remove your bane or curse." }, { "Devour Fear Ward and Shield, then Fear.", "fel" }, { "Coil ignores Fear Ward.", "Death Coil" },
-		  { "Stay 9+ yd from Scream." }, { "Spell Lock Mind Blast or heals.", "fel" } } },
+		{ { "He cannot remove your bane or curse." }, { "Devour Fear Ward and Shield, then Fear.", "devour" }, { "Coil ignores Fear Ward.", "Death Coil" },
+		  { "Stay 9+ yd from Scream." }, { "Spell Lock Mind Blast or heals.", "lock" } } },
 	WARLOCK = { { "Bane of Agony", "Curse of Tongues", "Corruption", "Fear", "Siphon Life", "Drain Life" },
-		{ { "Bait his Spell Lock with Searing Pain.", "Searing Pain" }, { "Spell Lock his Fear, Banish his Felhunter.", "fel" }, { "Banish his Felhunter.", "-fel", "Banish" },
+		{ { "Bait his Spell Lock with Searing Pain.", "Searing Pain" }, { "Spell Lock his Fear, Banish his Felhunter.", "lock" }, { "Banish his Felhunter.", "-lock", "Banish" },
 		  { "Shadow Ward on cooldown.", "Shadow Ward" }, { "Never trinket a Coil.", "trinket" } } },
 	SHAMAN = { { "Bane of Agony", "Curse of Tongues", "Corruption", { "Siphon Life", "Immolate" }, "Fear", "Drain Life" },
 		{ { "Kill Tremor and Grounding totems first (wand)." }, { "Fear only with no Tremor up." }, { "He cannot remove curses: Tongues stays." }, { "Earth Shock lock: Immolate.", "Immolate" },
 		  { "Purge took your armor: recast it." } } },
 	DRUID = { { "Bane of Agony", "Corruption", "Curse of Tongues", { "Siphon Life", "Immolate" }, "Fear", "Drain Life" },
-		{ { "He removes bane and curse: reapply." }, { "Fear his heals in caster form." }, { "Spell Lock them instead when it is ready.", "fel" },
-		  { "Devour Rejuvenation, Barkskin, Innervate.", "fel" } } },
+		{ { "He removes bane and curse: reapply." }, { "Fear his heals in caster form." }, { "Spell Lock them instead when it is ready.", "lock" },
+		  { "Devour Rejuvenation, Barkskin, Innervate.", "devour" } } },
 	PALADIN = { { "Bane of Agony", { "Curse of Exhaustion", "Curse of Tongues" }, "Corruption", { "Siphon Life", "Immolate" }, "Fear", "Drain Life" },
-		{ { "Stay out of melee." }, { "He cannot remove your bane or curse." }, { "Devour Blessing of Freedom, Spell Lock Holy Light.", "fel" }, { "Bubble: wait, DoT again after." } } },
+		{ { "Stay out of melee." }, { "He cannot remove your bane or curse." }, { "Devour Blessing of Freedom.", "devour" }, { "Spell Lock Holy Light.", "lock" }, { "Bubble: wait, DoT again after." } } },
 }
 -- a note piece shows only when he has what it needs: "fel" (Felhunter out), "trinket" (PvP trinket worn), a spell name he knows,
 -- or the same with "-" in front for "does not have"
@@ -145,6 +156,8 @@ local function has(need)
 	if neg then need = need:sub(2) end
 	local r
 	if need == "fel" then r = petFamily() == "Felhunter"
+	elseif need == "devour" then r = petFamily() == "Felhunter" and not petAuto("Devour Magic")      -- enemy buffs: only when it is not doing it already
+	elseif need == "lock" then r = petFamily() == "Felhunter" and not petAuto("Spell Lock")
 	elseif need == "trinket" then r = (trinket()) ~= nil
 	else r = knows(need) end
 	if neg then return not r end
@@ -241,7 +254,8 @@ function UI.pvpNow(t)
 	local class = t.class or ""
 	local fel = petFamily() == "Felhunter"
 	local devour = fel and petReady("Devour Magic")
-	local lock = fel and petReady("Spell Lock")
+	local strip = devour and not petAuto("Devour Magic")      -- taking enemy buffs
+	local lock = fel and petReady("Spell Lock") and not petAuto("Spell Lock")
 	local main, also = nil, {}
 	local immune = false
 	local function addAlso(h) if h and #also < 2 then also[#also + 1] = h end end
@@ -301,7 +315,7 @@ function UI.pvpNow(t)
 	local nf = anyAura(u, NO_FEAR, "HELPFUL")
 	if nf then
 		immune = true
-		if nf == "Fear Ward" and devour then set(iconHint(ICON.devour, "Fear Ward: Devour Magic it, then Fear", { immune = true }))
+		if nf == "Fear Ward" and strip then set(iconHint(ICON.devour, "Fear Ward: Devour Magic it, then Fear", { immune = true }))
 		elseif ready("Death Coil") then set(spellHint("Death Coil", nf .. ": no Fear now. Death Coil instead", { immune = true }))
 		else set(iconHint(ICON.note, nf .. ": no Fear now. DoT and drain until it ends", { immune = true })) end
 	end
@@ -330,7 +344,7 @@ function UI.pvpNow(t)
 	end
 
 	-- 5. a buff to strip
-	if devour then
+	if strip then
 		local b = anyAura(u, DEVOUR_BUFFS, "HELPFUL")
 		if b and b ~= "Fear Ward" then addAlso(iconHint(ICON.devour, "Devour Magic: take his " .. b)) end
 	end
@@ -385,28 +399,28 @@ local PLANS = {
 		pressure = { { "Fear the hunter, not the beast." }, { "Bestial Wrath: Coil him.", "Death Coil" }, { "Sacrifice against the beast.", "pet:Voidwalker" } },
 		watch = { { "Frozen or rooted: Devour it off you.", "fel" }, { "Will to Survive does not break Freezing Trap." }, { "Viper Sting is a poison: Devour cannot take it." }, { "Feign Death: target him again." } } },
 	MAGE = { before = { { "Felhunter attacks him: hits push his casts back.", "fel" } },
-		opener = { { "Devour Ice Barrier.", "fel" }, { "Agony, Tongues, Corruption. He clears one curse per cast, so keep both on." } },
+		opener = { { "Devour Ice Barrier.", "devour" }, { "Agony, Tongues, Corruption. He clears one curse per cast, so keep both on." } },
 		pressure = { { "Start a Fear and cancel it to bait Counterspell, then Fear." }, { "Coil if he Blinks out.", "Death Coil" } },
-		watch = { { "Polymorph: Spell Lock it, or Devour it off you.", "fel" }, { "Polymorph: trinket it.", "trinket", "-fel" }, { "Frost Nova: Devour it off you.", "fel" }, { "Counterspelled: Fire spells." } } },
+		watch = { { "Polymorph: Spell Lock the cast.", "lock" }, { "Polymorph: Devour it off you.", "fel" }, { "Polymorph: trinket it.", "trinket", "-fel" }, { "Frost Nova: Devour it off you.", "fel" }, { "Counterspelled: Fire spells." } } },
 	PRIEST = { before = { { "Stay out of his 8 yd: Psychic Scream." } },
-		opener = { { "Agony, Tongues, Corruption. He cannot remove the bane or the curse." }, { "Devour Shield and Fear Ward.", "fel" } },
-		pressure = { { "Fear, then Drain Life." }, { "Spell Lock Mind Blast, Mana Burn or a big heal.", "fel" }, { "Coil ignores Fear Ward.", "Death Coil" } },
+		opener = { { "Agony, Tongues, Corruption. He cannot remove the bane or the curse." }, { "Devour Shield and Fear Ward.", "devour" } },
+		pressure = { { "Fear, then Drain Life." }, { "Spell Lock Mind Blast, Mana Burn or a big heal.", "lock" }, { "Coil ignores Fear Ward.", "Death Coil" } },
 		watch = { { "Scream or Silence: Devour it off you.", "fel" }, { "Scream or Silence: trinket, Will to Survive does not work.", "trinket", "-fel" }, { "He dispels Corruption: put it back." } } },
 	WARLOCK = { before = { { "Shadow Ward before he casts.", "Shadow Ward" } },
 		opener = { { "Agony, Tongues, Corruption, then Fear first." }, { "Searing Pain baits his Spell Lock.", "Searing Pain" } },
-		pressure = { { "Spell Lock his Fear.", "fel" }, { "Banish his Felhunter.", "Banish" }, { "Drain Life." } },
+		pressure = { { "Spell Lock his Fear.", "lock" }, { "Banish his Felhunter.", "Banish" }, { "Drain Life." } },
 		watch = { { "His Coil is only 3 sec: wait it out." }, { "Feared: Devour it off you.", "fel" } } },
 	SHAMAN = { before = { { "Look for Tremor and Grounding totems." } },
 		opener = { { "Wand the totems, then Agony, Tongues, Corruption." }, { "He cannot remove curses." } },
-		pressure = { { "Fear only with no Tremor up." }, { "Spell Lock his heals.", "fel" }, { "Drain Life." } },
+		pressure = { { "Fear only with no Tremor up." }, { "Spell Lock his heals.", "lock" }, { "Drain Life." } },
 		watch = { { "Earth Shock locks a school: Immolate.", "Immolate" }, { "Purge took your armor: recast it." } } },
 	DRUID = { before = { { "Watch for a stealthed Cat." } },
 		opener = { { "Agony, Corruption, Tongues. He removes bane and curse: put them back." } },
-		pressure = { { "Fear him when he leaves form to heal." }, { "Spell Lock the heal.", "fel" }, { "Devour Rejuvenation, Barkskin, Innervate.", "fel" } },
+		pressure = { { "Fear him when he leaves form to heal." }, { "Spell Lock the heal.", "lock" }, { "Devour Rejuvenation, Barkskin, Innervate.", "devour" } },
 		watch = { { "Roots: you can still cast." }, { "Bash is a stun: Will to Survive." } } },
 	PALADIN = { before = { { "Start at range, stay out of melee." } },
 		opener = { { "Agony, a curse, Corruption. He cannot remove the bane or the curse." } },
-		pressure = { { "Fear, then Drain Life." }, { "Spell Lock Holy Light, Devour Blessing of Freedom.", "fel" }, { "Sacrifice for his burst.", "pet:Voidwalker" } },
+		pressure = { { "Fear, then Drain Life." }, { "Spell Lock Holy Light.", "lock" }, { "Devour Blessing of Freedom.", "devour" }, { "Sacrifice for his burst.", "pet:Voidwalker" } },
 		watch = { { "Hammer of Justice: Devour it or Will to Survive.", "fel" }, { "Will to Survive is for Hammer of Justice.", "-fel" }, { "Bubble: run, then put every DoT back." } } },
 }
 local function planHas(need)
@@ -443,7 +457,7 @@ function UI.pvpPlan(class)
 	add("Watch", line(p.watch))
 	return out
 end
-UI.petSpellState, UI.petFamilyName, UI.pvpTrinket = petSpell, petFamily, trinket
+UI.petSpellState, UI.petFamilyName, UI.pvpTrinket, UI.petAuto = petSpell, petFamily, trinket, petAuto
 function UI.devourable(unit) return anyAura(unit, DEVOUR_BUFFS, "HELPFUL") end
 function UI.magicControl(name) return MAGIC_CC[name or ""] == true end
 function UI.shadowCast(name) return SHADOW_CASTS[name or ""] == true end

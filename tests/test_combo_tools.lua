@@ -43,7 +43,7 @@ local function row()
 	local data = spec.build()
 	local out = {}
 	local function walk(n) if type(n) ~= "table" then return end
-		if n.castSlot and n.castSlot <= 23 then out[n.castSlot] = n end
+		if n.castSlot and n.castSlot <= 21 then out[n.castSlot] = n end
 		for _, c in ipairs(n.children or n) do walk(c) end
 		for _, c in ipairs(n.kids or {}) do walk(c) end
 	end
@@ -53,44 +53,55 @@ end
 local fam, bar = "Felhunter", { "PET_ACTION_ATTACK", "Devour Magic", "Spell Lock" }
 UnitCreatureFamily = function() return fam end
 UnitExists = function(u) return u == "target" or u == "player" or (u == "pet" and fam ~= nil) end
-GetPetActionInfo = function(i) return bar[i] end
+local auto = {}
+GetPetActionInfo = function(i) return bar[i], nil, false, false, bar[i] ~= nil, auto[bar[i]] or false end
 local pcd = 0
 GetPetActionCooldown = function(i) if bar[i] == "Spell Lock" and pcd > 0 then return GetTime(), pcd end return 0, 0 end
 local loc, auras = nil, {}
 C_LossOfControl = { GetActiveLossOfControlData = function() return loc end }
 AuraUtil = { FindAuraByName = function(n, u) return auras[u .. ":" .. n] end }
 GetInventoryItemLink = function() return nil end
-local function names() local r, o = row(), {}; for i = 17, 23 do o[#o + 1] = r[i] and r[i].castAs or "-" end return table.concat(o, ","), r end
+local function names() local r, o = row(), {}; for i = 17, 21 do o[#o + 1] = r[i] and r[i].castAs or "-" end return table.concat(o, ","), r end
 local s, r = names()
-assert(s == "Spell Lock,Devour his buff,Devour off you,Pet attack,Will to Survive,Shadow Ward,Perception", s)
-assert(S.castSeq[17] == "Spell Lock" and not r[17].glow, "named for the buttons, quiet with nothing to do")
+assert(s == "Will to Survive,Shadow Ward,Perception,Spell Lock,Devour off you", s)
+assert(S.castSeq[20] == "Spell Lock" and not r[20].glow, "named for the buttons, quiet with nothing to do")
 -- states
 loc = { locType = "STUN", displayText = "Hammer of Justice" }; _, r = names()
-assert(r[21].glow and r[19].glow, "stun: Will to Survive; a magic stun: Devour too")
+assert(r[17].glow and r[21].glow, "stun: Will to Survive; a magic stun: Devour too")
 loc = { locType = "FEAR", displayText = "Psychic Scream" }; _, r = names()
-assert(not r[21].glow and r[19].glow, "a fear: never Will to Survive, Devour it")
+assert(not r[17].glow and r[21].glow, "a fear: never Will to Survive, Devour it")
 local h = UI.comboNow({ unit = "target" }); assert(not (h and h.spell == "Will to Survive"), "fear in PvE: no Will to Survive hint")
 loc = { locType = "STUN" }; h = UI.comboNow({ unit = "target" }); assert(h and h.spell == "Will to Survive", "stun in PvE: hint")
 loc = { locType = "STUN", displayText = "Cheap Shot" }
-local c = UI.toolCells({ main = { class = "ROGUE", player = true, unit = "target" } }, true); assert(c[5].badge == "!" and c[5].tip:find("Kidney", 1, true), "Cheap Shot: hold it")
+local c = UI.toolCells({ main = { class = "ROGUE", player = true, unit = "target" } }, true); assert(c[1].badge == "!" and c[1].tip:find("Kidney", 1, true), "Cheap Shot: hold it")
 loc = nil
-c = UI.toolCells({ main = { casting = "Polymorph", unit = "target" } }, true); assert(c[1].glow and c[1].tip:find("Polymorph", 1, true), "Spell Lock lit on a cast")
-pcd = 30; c = UI.toolCells({ main = { casting = "Polymorph" } }, true); assert(c[1].dim and c[1].badge == "30" and not c[1].glow, "Spell Lock on cooldown"); pcd = 0
-auras["target:Ice Barrier"] = true; c = UI.toolCells({ main = { unit = "target" } }, true); assert(c[2].glow and c[2].tip:find("Ice Barrier", 1, true), "Devour his buff"); auras = {}
+c = UI.toolCells({ main = { casting = "Polymorph", unit = "target" } }, true); assert(c[4].glow and c[4].tip:find("Polymorph", 1, true), "Spell Lock lit on a cast")
+pcd = 30; c = UI.toolCells({ main = { casting = "Polymorph" } }, true); assert(c[4].dim and c[4].badge == "30" and not c[4].glow, "Spell Lock on cooldown"); pcd = 0
+-- automatic on the pet bar: no button, no advice; Devour off him stays (the demon never does that by itself)
+auras["target:Ice Barrier"] = true
+local foe = { player = true, class = "MAGE", unit = "target" }
+local function said() local h = UI.pvpNow(foe) or {}; local o = tostring(h.text); for _, x in ipairs(h.also or {}) do o = o .. "|" .. tostring(x.text) end return o end
+assert(said():find("take his Ice Barrier", 1, true), "Devour by hand: says so")
+auto = { ["Devour Magic"] = true, ["Spell Lock"] = true }; s = names()
+assert(s == "Will to Survive,Shadow Ward,Perception,Devour off you,-", "automatic ones gone: " .. s)
+assert(not said():find("Devour", 1, true), "automatic Devour: no advice to press it: " .. said())
+for _, cl in ipairs({ "MAGE", "PRIEST", "PALADIN", "DRUID" }) do for _, x in ipairs(UI.pvpPlan(cl)) do
+	for _, bad in ipairs({ "Devour Ice", "Devour Shield", "Devour Blessing", "Devour Rejuv", "Spell Lock" }) do assert(not x.text:find(bad, 1, true), cl .. ": " .. x.text) end end end
+auto, auras = {}, {}; names()
 -- not learned: no button (his Felhunter has never cast Spell Lock)
 -- the secure buttons: a pull with the row off screen keeps them, for the demon he has then; frozen in the fight
 local function icon(x) local i = W.newStub("texture"); i.GetCenter = function() return x, 300 end; i.GetSize = function() return 26, 26 end; i.shown = true; return i end
-names(); S.castTex = {}; for i = 17, 23 do S.castTex[i] = icon(i * 30) end
+names(); S.castTex = {}; for i = 17, 21 do S.castTex[i] = icon(i * 30) end
 UI.castSync()
-assert(sec[17].attr.type == "macro" and sec[17].attr.macrotext:find("Spell Lock", 1, true), "Spell Lock button is a macro")
-assert(sec[19].attr.macrotext == "/cast [@player] Devour Magic" and sec[21].attr.type == "spell" and sec[21].attr.spell == "Will to Survive" and sec[21].attr.macrotext == nil, "who they go on")
+assert(sec[20].attr.type == "macro" and sec[20].attr.macrotext:find("Spell Lock", 1, true), "Spell Lock button is a macro")
+assert(sec[21].attr.macrotext == "/cast [@player] Devour Magic" and sec[17].attr.type == "spell" and sec[17].attr.spell == "Will to Survive" and sec[17].attr.macrotext == nil, "who they go on")
 fam, bar = "Voidwalker", { "Torment", "Sacrifice", "Suffering" }; S.castSeq = {}
 for _, t in pairs(S.castTex) do t.IsVisible = function() return false end end
 local ev; for _, f in ipairs(W.frames) do if f.events.PLAYER_REGEN_DISABLED and f.events.PLAYER_REGEN_ENABLED and f.scripts.OnUpdate then ev = ev or f; if f ~= ev then f.scripts.OnEvent(f, "PLAYER_REGEN_DISABLED") end end end
 ev.scripts.OnEvent(ev, "PLAYER_REGEN_DISABLED")
-assert(S.toolLock and S.toolLock[1] == "Sacrifice" and sec[17].attr.macrotext == "/cast Sacrifice", "swapped demon: aimed at the one out now: " .. tostring(S.toolLock and S.toolLock[1]))
+assert(S.toolLock and S.toolLock[4] == "Sacrifice" and not sec[21].shown and sec[20].attr.macrotext == "/cast Sacrifice", "swapped demon: aimed at the one out now: " .. tostring(S.toolLock and S.toolLock[4]))
 lock = true; touched = 0; fam = nil
-loc = { locType = "STUN" }; s, r = names(); assert(s:find("^Sacrifice,Suffering,Torment,Pet attack") and r[17].dim and not r[17].glow, "demon gone: same places, dim: " .. s)
+loc = { locType = "STUN" }; s, r = names(); assert(s == "Will to Survive,Shadow Ward,Perception,Sacrifice,-" and r[20].dim and not r[20].glow, "demon gone: same places, dim: " .. s)
 assert(touched == 0, "nothing secure touched in the fight")
 -- plans
 lock = false; loc = nil; W.combat = false; fam = "Felhunter"; bar = { "Devour Magic" }
