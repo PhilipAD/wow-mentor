@@ -75,8 +75,10 @@ loc = { locType = "STUN" }; h = UI.comboNow({ unit = "target" }); assert(h and h
 loc = { locType = "STUN", displayText = "Cheap Shot" }
 local c = UI.toolCells({ main = { class = "ROGUE", player = true, unit = "target" } }, true); assert(c[1].badge == "!" and c[1].tip:find("Kidney", 1, true), "Cheap Shot: hold it")
 loc = nil
-c = UI.toolCells({ main = { casting = "Polymorph", unit = "target" } }, true); assert(c[4].glow and c[4].tip:find("Polymorph", 1, true), "Spell Lock lit on a cast")
-pcd = 30; c = UI.toolCells({ main = { casting = "Polymorph" } }, true); assert(c[4].dim and c[4].badge == "30" and not c[4].glow, "Spell Lock on cooldown"); pcd = 0
+local cast = { target = "Polymorph" }
+UnitCastingInfo = function(u) if cast[u] then return cast[u], nil, 136071, 1, 2, false, "x", nil, 118, 77 end end; UnitChannelInfo = function() end
+c = UI.toolCells({ main = { unit = "target" } }, true); assert(c[4].glow and c[4].tip:find("Polymorph", 1, true), "Spell Lock lit on a cast")
+pcd = 30; c = UI.toolCells({ main = {} }, true); assert(c[4].dim and c[4].badge == "30" and not c[4].glow, "Spell Lock on cooldown"); pcd = 0
 -- automatic on the pet bar: no button, no advice; Devour off him stays (the demon never does that by itself)
 auras["target:Ice Barrier"] = true
 local foe = { player = true, class = "MAGE", unit = "target" }
@@ -123,4 +125,28 @@ fam = "Felhunter"; UnitAffectingCombat = function() return true end; lock = true
 assert(UI.pvpPlan("MAGE")[1].now and not UI.pvpPlan("MAGE")[2].now, "first seconds: the opener")
 S.combatAt = GetTime() - 10; assert(UI.pvpPlan("MAGE")[2].now and UI.pvpPlan("MAGE")[2].name == "Then", "later: the pressure step"); lock = false
 assert(UI.combatSince() == nil, "nil outside a fight")
+fam = "Felhunter"; bar = { "Devour Magic", "Spell Lock" }; cast = {}; pcd = 0
+-- the real window, drawn, with the fight's values hidden: gold frames that follow health, the cast's picture, the "casting" words
+local function boom() error("a hidden value was used", 2) end
+local function H() return setmetatable({}, { __eq = boom, __lt = boom, __le = boom, __add = boom, __sub = boom, __div = boom, __concat = boom, __len = boom, __index = boom, __tostring = boom, __call = boom }) end
+issecretvalue = function(v) return type(v) == "table" and getmetatable(v) ~= nil and getmetatable(v).__concat == boom end
+UnitCastingInfo = function(u) if u == "target" then return H(), H(), H(), H(), H(), false, H(), H(), H(), 5 end end
+UnitHealth = function() return H() end; UnitHealthMax = function() return H() end
+local kind = "MAGE"
+UnitIsPlayer = function(u) return u == "target" end; UnitClass = function(u) if u == "target" then return "X", kind end return "Warlock", "WARLOCK" end
+UnitAffectingCombat = function() return true end; lock = true; S.castLock, S.toolLock = { "Corruption" }, nil
+for k in pairs(loc or {}) do loc[k] = nil end; loc = nil
+local painted, real = 0, UI.castPaint
+UI.castPaint = function(...) local r = real(...); if r then painted = painted + 1 end return r end
+local function draw() S.castTex = {}; painted = 0; W.texts = {}; UI.refreshBuiltin(); S.panels["sys-combo"].dirty = true; for _, f in ipairs(W.frames) do if f.scripts.OnUpdate then pcall(f.scripts.OnUpdate, f, 1) end end; return table.concat(W.texts, "\n") end
+local said2 = draw()
+assert(#S.errors == 0, tostring(S.errors[1])); assert(painted >= 1, "the cast's picture is drawn: " .. painted); assert(S.castTex[17] and S.castTex[20] and S.castTex[21], "row drawn")
+assert(said2:find("He is casting: Spell Lock", 1, true), "the hint says he is casting")
+fam, bar = "Voidwalker", { "Sacrifice" }; draw()
+local P, n = S.panels["sys-combo"], 0
+for _, e in ipairs(P.hpList) do if (e.unit == "player" and e.thr == 0.40 and e.mode == "below" and not e.power) or (e.unit == "pet" and e.thr == 0.20) then n = n + 1 end end
+assert(n == 2, "Sacrifice's two health frames are live: " .. n)
+-- immune: wait, not "recast it"
+S.lastMiss = { spell = "Corruption", key = UI.unitKey("target"), at = GetTime(), kind = "IMMUNE" }; UnitCastingInfo = function() end; fam = nil
+assert(draw():find("Immune: stop spending", 1, true), "immune says wait")
 io.stdout:write("tools ok\n")

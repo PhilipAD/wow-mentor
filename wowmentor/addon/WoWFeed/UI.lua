@@ -988,7 +988,7 @@ do
 	local hf = CreateFrame("Frame")
 	for _, ev in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "PLAYER_TARGET_CHANGED", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER" }) do pcall(hf.RegisterEvent, hf, ev) end
 	hf:SetScript("OnEvent", function(_, ev, unit)
-		if ev == "PLAYER_TARGET_CHANGED" then UI.hpRefresh("target") elseif unit == "target" or unit == "player" then UI.hpRefresh(unit) end
+		if ev == "PLAYER_TARGET_CHANGED" then UI.hpRefresh("target") elseif unit == "target" or unit == "player" or unit == "pet" then UI.hpRefresh(unit) end
 		if S.board and type(unit) == "string" and unit:sub(1, 9) == "nameplate" then
 			for _, row in ipairs(S.board.row) do
 				if row.hpUnit == unit then pcall(function() row.hp:SetMinMaxValues(0, UnitHealthMax(unit)); row.hp:SetValue(UnitHealth(unit)) end) end
@@ -1220,6 +1220,18 @@ render.icon = function(P, c, x, w, y)
 	end
 	if hover then tex:SetTexCoord(0.07, 0.93, 0.07, 0.93); tex:SetDrawLayer("ARTWORK", 2) end
 	tex:SetSize(size, size); tex:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y)
+	if c.glowHp then                                           -- gold frames the game itself shows while that unit's health is under thr
+		for _, h in ipairs(c.glowHp) do
+			local g = nextTex(P, "ARTWORK"); g:SetColorTexture(hex(c.glowHp.color or "#f5c518")); g:SetDrawLayer("ARTWORK", 1)
+			g:SetSize(size + 6, size + 6); g:SetPoint("TOPLEFT", P.body, "TOPLEFT", x - 3, -y + 3)
+			local e = { unit = h.unit, mode = "below", thr = h.thr, fallback = 0, regions = { g } }
+			P.hpList[#P.hpList + 1] = e; UI.hpApply(e)
+		end
+	end
+	if c.castOf and UI.castPaint then                          -- what that unit is casting, small in the corner (ComboCast.lua)
+		local o = nextTex(P, "OVERLAY"); o:SetTexCoord(0.07, 0.93, 0.07, 0.93); o:SetSize(floor(size * 0.55), floor(size * 0.55)); o:SetPoint("BOTTOMRIGHT", tex, "BOTTOMRIGHT", 4, -4)
+		if not UI.castPaint(c.castOf, o, bd) then o:SetAlpha(0) end
+	end
 	if c.castSlot then S.castTex = S.castTex or {}; S.castTex[c.castSlot] = tex end      -- where ComboCast.lua puts its click-to-cast button
 	local secRow
 	if hover then
@@ -1261,7 +1273,8 @@ render.icon = function(P, c, x, w, y)
 	else P.hpLast = nil end
 	if c.mask then                                             -- a cover over the icon that the game shows while that unit's health is at or under thr
 		local m = nextTex(P, "OVERLAY"); m:SetColorTexture(hex(c.mask.color or "#3a0a0a"))
-		m:SetSize(size, size); m:SetPoint("TOPLEFT", P.body, "TOPLEFT", x, -y)
+		local out = c.mask.frame and 3 or 0                    -- frame: covers the gold edge too
+		m:SetSize(size + 2 * out, size + 2 * out); m:SetPoint("TOPLEFT", P.body, "TOPLEFT", x - out, -y + out)
 		local e = { unit = c.mask.unit or "player", mode = "below", thr = c.mask.thr or 0.5, peak = c.mask.peak or 0.8, fallback = 0, regions = { m } }
 		P.hpList[#P.hpList + 1] = e
 		UI.hpApply(e)
@@ -3774,7 +3787,9 @@ local function unitInfo(u)
 	local isPet = (not isPlayer) and truthy(call(UnitPlayerControlled, u))
 	local npcClass = (not isPlayer) and okC and plainStr(classFile) or nil
 	local castNow = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u)))
-	if castNow and not isPlayer and okN and plainStr(nm) then       -- remembered by name: this one casts (a caster or a healer), also next time
+	local castingNow = castNow ~= nil
+	if not castNow and UI.castLive then local okL, on, _, _, trade = pcall(UI.castLive, u); castingNow = okL and on == true and not trade end      -- in a fight the name is hidden, the cast is not
+	if castingNow and not isPlayer and okN and plainStr(nm) then       -- remembered by name: this one casts (a caster or a healer), also next time
 		DB.mobKinds = DB.mobKinds or {}
 		local k = DB.mobKinds[plainStr(nm)] or { c = 0 }
 		if k.c < 50 then k.c = k.c + 1 end
@@ -3787,7 +3802,7 @@ local function unitInfo(u)
 		elite = okK and (kind == "elite" or kind == "rareelite" or kind == "worldboss") or false, humanoid = okT and plainStr(ctype) == "Humanoid" or false,
 		demon = okT and plainStr(ctype) == "Demon" or nil, race = isPlayer and plainStr((select(2, pcall(function() return select(2, UnitRace(u)) end)))) or nil,
 		realGuid = okG and plainStr(guid) or nil, guid = (UI.unitKey(u)), level = plainNum(call(UnitLevel, u)), playerPet = isPet or nil,
-		casting = plainStr((call(UnitCastingInfo, u))) or plainStr((call(UnitChannelInfo, u))), onParty = UI.partyTargetOf(u),
+		casting = castNow, castingNow = castingNow or nil, onParty = UI.partyTargetOf(u),
 		onMe = truthy(call(UnitIsUnit, u .. "target", "player")), onPet = truthy(call(UnitIsUnit, u .. "target", "pet")) }
 end
 -- What the game reveals about the enemy nameplates right now, in one line (y yes, n no, h hidden). Kept from the last group fight so
@@ -4596,13 +4611,13 @@ function UI.comboFor(threats, pet, me)
 			local o = threats[i]
 			if o.onMe or o.onPet or not grouped then mine[#mine + 1] = o else theirs[#theirs + 1] = o end
 		end
-		table.sort(theirs, function(a, b) return (a.casting and 1 or 0) > (b.casting and 1 or 0) end)
+		table.sort(theirs, function(a, b) return (a.castingNow and 1 or 0) > (b.castingNow and 1 or 0) end)
 		local folded, byName, extra = { t }, {}, 0
 		local function fold(list, counts)
 			for i = (list == mine) and 2 or 1, #list do
 				local o = list[i]
 				local first = (not o.player) and byName[o.name]
-				if first then first.count = (first.count or 1) + 1; first.casting = first.casting or o.casting
+				if first then first.count = (first.count or 1) + 1; first.casting = first.casting or o.casting; first.castingNow = first.castingNow or o.castingNow
 				else
 					if not o.player then byName[o.name] = o end
 					o.counts = counts
@@ -4858,14 +4873,14 @@ function UI.comboFor(threats, pet, me)
 		o.action, o.seq, o.states = act, oseq, ost
 		if not o.player then
 			res.others[#res.others + 1] = { name = o.name .. ((o.count or 1) > 1 and (" x" .. o.count) or ""), action = act, seq = oseq, states = ost, unit = o.unit, onMe = o.onMe, onPet = o.onPet and not o.onMe, player = o.player,
-				onParty = (not o.onMe and not o.onPet) and o.onParty or nil, partyOn = (not o.onMe and not o.onPet and not o.onParty) and o.partyOn or nil, casting = o.casting }
+				onParty = (not o.onMe and not o.onPet) and o.onParty or nil, partyOn = (not o.onMe and not o.onPet and not o.onParty) and o.partyOn or nil, casting = o.casting, castingNow = o.castingNow }
 		end
 	end
 	res.main = { unit = t.unit, name = t.name, class = t.class, player = t.player, guid = t.guid }
 	-- every enemy player in view gets a face he can click to target: engaged ones first, then the ones only watching
 	local function face(o)
 		res.players[#res.players + 1] = { name = o.name, class = o.class, level = o.level, action = o.action, seq = (o ~= t) and o.seq or nil, states = o.states, unit = o.unit, isTarget = o.isTarget, idle = o.idle, onMe = o.onMe,
-			onPet = o.onPet and not o.onMe, onParty = (not o.onMe and not o.onPet) and o.onParty or nil, casting = o.casting, history = UI.pvpHistory(o.name) }
+			onPet = o.onPet and not o.onMe, onParty = (not o.onMe and not o.onPet) and o.onParty or nil, casting = o.casting, castingNow = o.castingNow, history = UI.pvpHistory(o.name) }
 	end
 	for _, o in ipairs(threats) do if o.player then face(o) end end
 	for _, o in ipairs(watching) do if o ~= t then face(o) end end
@@ -4981,6 +4996,7 @@ local function buildCombo()
 			local lm = S.lastMiss
 			if st.state ~= "casting" and lm and lm.spell == name and combo.main and lm.key == combo.main.guid and now() - lm.at < 6 then
 				if st.state == "cd" then cell.tip = name .. ": " .. string.lower(lm.kind or "missed") .. ", and the game still put it on cooldown"   -- a real cooldown stays
+				elseif lm.kind == "IMMUNE" then cell.glow = nil; cell.dim = true; cell.tick = nil; cell.badge = "!"; cell.badgeColor = "#ff3b30"; cell.tip = name .. ": he is immune to it right now, do not recast yet"
 				else
 					cell.glow = "#ff3b30"; cell.dim = nil; cell.tick = nil; cell.badge = "!"; cell.badgeColor = "#ff3b30"
 					cell.tip = name .. ": " .. string.lower(lm.kind or "missed") .. " - recast it"
@@ -5012,6 +5028,12 @@ local function buildCombo()
 		local len = combo.predict and combo.predict.len or "normal"
 		local thr = (len == "long") and 0.12 or 0.25
 		S.comboThr = thr                                           -- the enemy rows put their notch at the same point
+		do   -- the game hides Divine Shield and Ice Block in a fight; his own spell bouncing off shows it
+			local lm = S.lastMiss
+			if not combo.now and lm and lm.kind == "IMMUNE" and combo.main and lm.key == combo.main.guid and now() - lm.at < 6 then
+				combo.now = { texture = "Spell_Holy_DivineIntervention", text = combo.main.player and "Immune: stop spending, DoT again when it drops" or ("Immune to " .. tostring(lm.spell) .. ": use something else") }
+			end
+		end
 		-- click-to-cast (ComboCast.lua, 28 Dec 2026): the game forbids re-aiming a cast button in a fight, so from the pull the row keeps
 		-- the spells its buttons were aimed at; their states (next, on him, cooldown) still update. What he sees is what a click casts.
 		if S.castLock and #S.castLock > 0 and truthy(call(InCombatLockdown)) then
@@ -5044,7 +5066,9 @@ local function buildCombo()
 			if name == "Howl of Terror" then cell.tip = "Howl of Terror: fears up to 5 enemies within 10 yd, 40 sec cooldown. Shares its diminishing returns with Fear and Seduction." end
 			if name == "Rain of Fire" or name == "Hellfire" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.25, fallback = 1 }; cell.tip = name .. ": on 3 or more together; it fades when your mana is under 25%" end
 			-- Siphon Life and Drain Soul give the least damage per mana: they fade under 40% mana, when mana is better spent elsewhere
-			if name == "Siphon Life" or name == "Drain Soul" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.40, fallback = 1 }; cell.tip = name .. ": low damage per mana, only while mana is above 40%" end
+			if name == "Siphon Life" or name == "Drain Soul" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.40, fallback = 1 }; cell.tip = name .. ": low damage per mana, only while mana is above 40%"
+				if name == "Siphon Life" and live and state ~= "up" then cell.mask = { unit = "target", thr = thr, peak = 1, color = "#14161a", frame = true }; cell.tip = cell.tip .. ". Covered when he is nearly dead" end
+			end
 			if name == "Rain of Fire" and rofDue and not S.rofPinged then S.rofPinged = true; if not DB.noIdleSound then pcall(playSound, "ping") end end
 			if name == "Rain of Fire" and rofDue and state ~= "casting" then cell.glow = blink and "#ff3b30" or "#f5c518"; cell.badge = "!"; cell.badgeColor = "#ff3b30"; cell.tip = "Rain of Fire now: the pack is standing together" end
 			-- a DoT in its last 3 seconds in a fight that goes on: flash it so it is recast as it ends, not seconds later
@@ -5066,7 +5090,7 @@ local function buildCombo()
 			for _, name in ipairs(onlyKnown(fin)) do
 				if #strip < 2 then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS[name], iconSize = 22, glow = "#f5c518", tip = name .. ": he is nearly dead, finish with this, no new DoTs", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 }, castAs = name } end
 			end
-			if knows("Shoot") then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Shoot"], iconSize = 22, tip = "Wand: free damage to finish", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 }, castAs = "Shoot" } end
+			if knows("Shoot") then strip[#strip + 1] = { type = "icon", spell = SPELL_IDS["Shoot"], iconSize = 22, glow = (#strip == 0) and "#f5c518" or nil, tip = "Wand: free damage to finish", hp = { unit = "target", mode = "below", thr = thr, fallback = 0 }, castAs = "Shoot" } end
 			while #strip < 3 do strip[#strip + 1] = { type = "spacer", height = 1 } end
 			-- Shadow Bolt, always the fourth (slot 10), so its button is aimed before the fight: dim until Shadow Trance makes it instant, then it flashes
 			if knows("Shadow Bolt") then
@@ -5091,7 +5115,7 @@ local function buildCombo()
 			else strip[#strip + 1] = { type = "spacer", height = 1 } end
 			-- his own health: the lifesavers light up when he is low
 			for _, sv in ipairs({ { "Healthstone", 0.5 }, { "Drain Life", 0.6 } }) do
-				local ok, stoneId
+				local ok, stoneId, potion
 				if sv[1] == "Healthstone" then                      -- only a stone he carries and can use now (it has its own cooldown)
 					ok = false
 					pcall(function()
@@ -5107,7 +5131,15 @@ local function buildCombo()
 						end
 					end)
 				else ok = knows(sv[1]) end
-				strip[#strip + 1] = ok and { type = "icon", spell = SPELL_IDS[sv[1]], iconSize = 22, glow = "#ff5a36", tip = sv[1] .. ": your health is low", hp = { unit = "player", mode = "below", thr = sv[2], fallback = 0 }, castAs = stoneId and ("item:" .. stoneId) or sv[1] } or { type = "spacer", height = 1 }
+				if sv[1] == "Healthstone" then
+					local fight = truthy(call(InCombatLockdown))
+					if not fight then
+						if not ok and UI.healPotion then stoneId = UI.healPotion(); ok = stoneId ~= nil; potion = ok end
+						S.lifeItem, S.lifePotion = ok and stoneId or nil, potion or nil
+					elseif S.lifePotion and UI.healPotion and UI.healPotion() == S.lifeItem then ok, stoneId, potion = true, S.lifeItem, true
+					elseif stoneId ~= S.lifeItem then ok = false end
+				end
+				strip[#strip + 1] = ok and { type = "icon", spell = (not potion) and SPELL_IDS[sv[1]] or nil, item = potion and stoneId or nil, iconSize = 22, glow = "#ff5a36", tip = (potion and "Healing potion" or sv[1]) .. ": your health is low", hp = { unit = "player", mode = "below", thr = sv[2], fallback = 0 }, castAs = stoneId and ("item:" .. stoneId) or sv[1] } or { type = "spacer", height = 1 }
 			end
 			for k, c in ipairs(strip) do if c.castAs and k <= 7 then c.castSlot = 6 + k; S.castSeq[6 + k] = c.castAs end end   -- click-to-cast, ComboCast.lua
 			add({ type = "row", gap = 4, children = strip })
@@ -5139,7 +5171,7 @@ local function buildCombo()
 				end
 			end
 		end
-		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] next  [c=#5fd35f]green[/c] on him  [c=#ff5a36]red[/c] cooldown" }) end
+		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] press  [c=#5fd35f]green[/c] on him  [c=#ff5a36]red[/c] cooldown" }) end
 		if combo.predict then add({ type = "text", size = 10, muted = true, text = combo.predict.sure and ("About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. ((combo.predict.len == "burst") and "burst it" or (combo.predict.len .. " fight"))) or ("Length not known yet for this one (" .. combo.predict.from .. " " .. combo.predict.secs .. " sec)") }) end
 		if UI.castDead and UI.castDead() then add({ type = "text", size = 11, text = "[c=#ff5a36]Clicks are off this fight: use your own bars.[/c]" }) end
 		for _, st in ipairs(combo.plan or {}) do
@@ -5159,7 +5191,7 @@ local function buildCombo()
 			if label and label ~= "" and label ~= "Enemy" then add({ type = "text", size = 10, text = label }) end
 		end
 		for _, o in ipairs(S.board and {} or combo.others) do      -- with the enemy board up, the other enemies live there (clickable)
-			enemyRow(o, o.name .. (o.onMe and ", [c=#ff5a36]on you[/c]" or "") .. (o.onPet and ", on your demon" or "") .. (o.onParty and (", on " .. o.onParty) or "") .. (o.partyOn and (", " .. o.partyOn .. " is on it") or "") .. (o.casting and (", casting " .. o.casting) or ""))
+			enemyRow(o, o.name .. (o.onMe and ", [c=#ff5a36]on you[/c]" or "") .. (o.onPet and ", on your demon" or "") .. (o.onParty and (", on " .. o.onParty) or "") .. (o.partyOn and (", " .. o.partyOn .. " is on it") or "") .. (o.casting and (", casting " .. o.casting) or o.castingNow and ", casting" or ""))
 		end
 		for _, o in ipairs(combo.players or {}) do
 			local bits = { o.name }
@@ -5167,7 +5199,7 @@ local function buildCombo()
 			if cls then bits[#bits + 1] = cls .. ((o.level and o.level > 0) and (" " .. o.level) or (o.level and " ??" or "")) end
 			if o.isTarget then bits[#bits + 1] = "your target" end
 			if o.onMe then bits[#bits + 1] = "on you" elseif o.onPet then bits[#bits + 1] = "on your demon" elseif o.onParty then bits[#bits + 1] = "on " .. o.onParty end
-			if o.casting then bits[#bits + 1] = "casting " .. o.casting end
+			if o.casting then bits[#bits + 1] = "casting " .. o.casting elseif o.castingNow then bits[#bits + 1] = "[c=#ff5a36]casting[/c]" end
 			if o.history and o.history.deaths > 0 then bits[#bits + 1] = "killed you " .. o.history.deaths .. "x" end
 			if o.history and o.history.kills > 0 then bits[#bits + 1] = "you killed " .. o.history.kills .. "x" end
 			local col = (o.onMe or o.onPet or o.onParty) and "#ff5a36" or (o.idle and "#c8c8c8" or "#f5c518")
@@ -5921,7 +5953,7 @@ function UI.boardTick()
 				row.bg:SetColorTexture(0, 0, 0, 0)
 			end
 			row.face:SetAlpha(1)
-			row.note:SetText(info.onMe and "[on you]" or (info.casting and "cast" or ""))
+			row.note:SetText(info.onMe and "[on you]" or ((info.casting or info.castingNow) and "cast" or ""))
 			local st = UI.comboStates(seq, info.guid, info.plate)
 			-- what is being cast on this enemy right now (or was, a moment ago)
 			local csp, cph = UI.castOn(info.guid)
@@ -6616,7 +6648,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "2 Jan c: fewer demon buttons"
+UI.BUILD = "2 Jan d: gold that works in fights"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)

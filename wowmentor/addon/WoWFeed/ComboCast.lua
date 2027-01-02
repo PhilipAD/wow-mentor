@@ -435,30 +435,205 @@ function UI.toolLabels()
 	out[3] = (tid and "item:" .. tid) or (knowsSpell("Perception") and "Perception") or false
 	return out
 end
--- what has control of him right now: kind and the spell's name (the game always shows his own loss of control)
-local function control()
-	local loc, src
+-- What lights the row (2 Jan 2027). In a fight the game hides what an enemy casts, everyone's health and most cooldowns. It does show
+-- THAT someone casts (the cast's name is there but hidden), the player's own loss of control, and it can fade a frame by a hidden health
+-- value. So: Spell Lock goes by "is casting", Sacrifice by health-driven frames, demon cooldowns by the demon's own casts.
+-- Kept to check against real fights: WoWFeedDB.goldLog (what lit and why), ctlLog (each loss of control as the game gave it), castSeen.
+local function hid(v) return issecretvalue ~= nil and issecretvalue(v) == true end
+local function keep(list, rec, n) local d = db(); d[list] = d[list] or {}; local L = d[list]; L[#L + 1] = rec; while #L > n do table.remove(L, 1) end end
+local function stamp() return date and date("%m-%d %H:%M:%S") or "" end
+-- is this unit casting: on, name (nil while hidden), cast id (never hidden), tradeskill
+function UI.castLive(unit)
+	local on, name, id, trade = false, nil, nil, false
 	pcall(function()
-		local d = C_LossOfControl.GetActiveLossOfControlData(1)
-		if type(d) ~= "table" then return end
-		loc = plain(d.locType)
-		local id = num(d.spellID)
-		if id then local i = C_Spell.GetSpellInfo(id); src = plain(i and i.name) end
-		src = src or plain(d.displayText)
+		local n, _, _, _, _, tr, _, _, _, bar = UnitCastingInfo(unit)
+		if not hid(n) and n == nil then local _; n, _, _, _, _, tr, _, _, _, _, bar = UnitChannelInfo(unit) end
+		if hid(n) then on = true elseif n ~= nil then on = true; name = n end
+		id = num(bar); trade = plain(tr) == true
 	end)
-	return loc, src
+	return on, name, id, trade
+end
+-- the picture of that cast in the button's corner, and no gold when the game says it cannot be interrupted: both may be hidden values,
+-- which only the game's own draw calls accept
+function UI.castPaint(unit, pic, frame)
+	local done = false
+	pcall(function()
+		local n, _, tex, _, _, _, _, locked1 = UnitCastingInfo(unit)
+		if not hid(n) and n == nil then local _; n, _, tex, _, _, _, locked1 = UnitChannelInfo(unit) end
+		if not hid(n) and n == nil then return end
+		pic:SetTexture(tex); done = true
+		if frame then
+			if hid(locked1) then frame:SetAlphaFromBoolean(locked1, 0, 1) elseif locked1 == true then frame:SetAlpha(0) end
+		end
+	end)
+	return done
+end
+-- demon cooldowns: the bar's own number when it can be read, else counted from the demon's last cast
+local PET_CD = { ["Spell Lock"] = 30, ["Devour Magic"] = 8 }
+local petUsed, petBarLeft = {}, petAbility
+petAbility = function(fam, spell)
+	local has, left = petBarLeft(fam, spell)
+	local at, len = petUsed[spell], PET_CD[spell]
+	if at and len then left = math.max(left, len - (clock() - at)) end
+	return has, math.max(0, left)
+end
+local pe = CreateFrame("Frame")
+if not pcall(pe.RegisterUnitEvent, pe, "UNIT_SPELLCAST_SUCCEEDED", "pet") then pcall(pe.RegisterEvent, pe, "UNIT_SPELLCAST_SUCCEEDED") end
+pcall(pe.RegisterEvent, pe, "UNIT_PET")
+pe:SetScript("OnEvent", function(_, e, unit, _, id)
+	if e == "UNIT_PET" then if family() == nil then petUsed = {} end return end
+	if unit ~= "pet" then return end
+	local name
+	if hid(id) then name = pend and MAC[pend.spell or ""] and MAC[pend.spell].spell       -- hidden: it is the button he just clicked, if any
+	else pcall(function() local i = C_Spell.GetSpellInfo(id); name = plain(i and i.name) end) end
+	if name then petUsed[name] = clock() end
+end)
+-- everything that has control of him, all at once (a root under a stun and the like)
+local NOT_HARD = { ROOT = true, SCHOOL_INTERRUPT = true, SILENCE = true, PACIFY = true, PACIFYSILENCE = true, DISARM = true, SNARE = true, DAZE = true }
+local function controls()
+	local c, n = { left = nil }, 1
+	pcall(function() n = num(C_LossOfControl.GetActiveLossOfControlDataCount()) or 1 end)
+	for i = 1, math.min(n, 6) do pcall(function()
+		local d = C_LossOfControl.GetActiveLossOfControlData(i)
+		if type(d) ~= "table" then return end
+		local loc, src, id = plain(d.locType), nil, num(d.spellID)
+		if id then local s = C_Spell.GetSpellInfo(id); src = plain(s and s.name) end
+		src = src or plain(d.displayText)
+		c.any = true; c.src = c.src or src
+		if loc == nil then c.hidden = true
+		elseif loc == "STUN" or loc == "STUN_MECHANIC" then c.stun = src or "a stun"; c.cheap = c.cheap or src == "Cheap Shot"; c.left = num(d.timeRemaining)
+		elseif not NOT_HARD[loc] and src ~= "Death Coil" then c.hard = src or "this"; c.hardLeft = num(d.timeRemaining) end
+		if src and UI.magicControl and UI.magicControl(src) then c.magic = src end
+		c.log = (c.log and c.log .. " + " or "") .. tostring(loc or "hidden") .. " " .. tostring(src or "hidden")
+	end) end
+	if c.any then
+		if not S.ctlAt or S.ctlSig ~= c.log then S.ctlAt, S.ctlSig = clock(), c.log; keep("ctlLog", stamp() .. " | " .. tostring(c.log), 30) end
+		c.age = clock() - S.ctlAt
+	else S.ctlAt, S.ctlSig = nil, nil end
+	return c
+end
+-- mobs that cast Shadow at him: from his own combat logs, by name, and any seen starting a Shadow spell before the fight hides it
+local SHADOW_MOB = { ["Twilight Shadowmancer"] = true, ["Twilight Ritualist"] = true, ["Shadowforge Darkweaver"] = true, ["Chogg'Zac"] = true }
+local function shadowMob(name)
+	if not name then return false end
+	if SHADOW_MOB[name] or (db().shadowMobs and db().shadowMobs[name]) then return true end
+	local l = name:lower()
+	for _, w in ipairs({ "warlock", "shadowmancer", "necromancer", "darkweaver", "shadowcaster", "shadow priest" }) do if l:find(w, 1, true) then return true end end
+	return false
+end
+local SHADOW_CLASS = { WARLOCK = true, PRIEST = true }
+local NO_LOCK_CLASS = { WARRIOR = true, ROGUE = true, HUNTER = true }       -- nothing of theirs is stopped by it
+local DOTS = { "Corruption", "Bane of Agony", "Siphon Life", "Immolate", "Wrack", "Drain Life" }
+-- the situation once per redraw
+local function look(combo)
+	local main = combo and combo.main or {}
+	local v = { c = controls(), fight = locked(), class = main.class, player = main.player, onMe = 0 }
+	pcall(function() v.foe = plain(UnitExists("target")) == true and plain(UnitCanAttack("player", "target")) == true and plain(UnitIsDead("target")) ~= true end)
+	if v.foe then
+		pcall(function() v.name = plain(UnitName("target")); v.hits = plain(UnitIsUnit("targettarget", "player")) == true end)
+		pcall(function() v.humanoid = plain(UnitCreatureType("target")) end)
+		v.cast, v.castName, v.castId, v.trade = UI.castLive("target")
+		if v.cast then
+			if v.castId == nil or v.castId ~= S.castSeenId then
+				S.castSeenId = v.castId
+				local d = db(); d.castSeen = d.castSeen or { hidden = 0, named = 0 }; local k = v.castName and "named" or "hidden"; d.castSeen[k] = (d.castSeen[k] or 0) + 1
+			end
+			if v.castName and not v.player and v.name and UI.shadowCast and UI.shadowCast(v.castName) then local d = db(); d.shadowMobs = d.shadowMobs or {}; d.shadowMobs[v.name] = true end
+		end
+	end
+	pcall(function()
+		if plain(UnitExists("focus")) == true and plain(UnitCanAttack("player", "focus")) == true and plain(UnitIsUnit("focus", "target")) ~= true then
+			local _
+			v.fcast, v.fname, _, v.ftrade = UI.castLive("focus")
+			local _, cl = UnitClass("focus"); v.fclass = plain(UnitIsPlayer("focus")) == true and plain(cl) or nil
+		end
+	end)
+	if v.hits then v.onMe = 1 end
+	for _, o in ipairs(combo and combo.others or {}) do if o.onMe then
+		v.onMe = v.onMe + 1
+		if shadowMob(type(o.name) == "string" and o.name:gsub(" x%d+$", "") or nil) then v.shadow = o.name end
+	end end
+	for _, p in ipairs(combo and combo.players or {}) do if p.onMe and not p.isTarget then
+		v.onMe = v.onMe + 1
+		if SHADOW_CLASS[p.class or ""] then v.shadow = p.name end
+	end end
+	if v.foe and ((v.player and SHADOW_CLASS[v.class or ""]) or (not v.player and shadowMob(v.name) and (v.hits or v.cast))) then v.shadow = v.name or "he" end
+	local _, dl = petAbility("Felhunter", "Devour Magic")
+	v.devour = family() == "Felhunter" and dl < 0.5
+	return v
+end
+local function lockable(cast, name, trade, class)
+	if not cast or trade or NO_LOCK_CLASS[class or ""] then return false end
+	return name == nil or UI.worthLock == nil or UI.worthLock(name)
+end
+-- label -> use, why, extra { badge, hp = frames that follow health, castOf = show that unit's cast, hold, dim }
+local RULE = {}
+RULE["Will to Survive"] = function(v)
+	local c = v.c
+	if c.stun and c.cheap then return false, "let Cheap Shot run, keep this for Kidney Shot. Gold if your health is low", { hold = true, hp = { { unit = "player", thr = 0.35 } } } end
+	if c.stun and c.left and c.left < 1 then return false, "the stun is nearly over, keep it" end
+	if c.stun then return true, "ends " .. c.stun .. " now" end
+	if c.hidden and not c.hard then return true, "you lost control. Press it if this is a stun", { badge = "?" } end
+	return false, "ends a stun and nothing else, 3 min cooldown"
+end
+RULE["Devour off you"] = function(v)
+	local c = v.c
+	if c.magic then return true, "takes " .. c.magic .. " off you" end
+	if c.hidden then return true, "you lost control. Takes it off if it is magic", { badge = "?" } end
+	return false, "takes one magic effect off you: Polymorph, Fear, roots, silences"
+end
+RULE["trinket"] = function(v)
+	local c = v.c
+	if c.stun and not c.cheap then
+		if (num(UI.comboCooldown and UI.comboCooldown("Will to Survive")) or 0) > 0.5 and not (c.left and c.left < 1.5) then return true, "Will to Survive is on cooldown: trinket " .. c.stun end
+	elseif c.hard or c.hidden then
+		if c.hardLeft and c.hardLeft < 1.5 then return false, "nearly over, keep it" end
+		if c.magic and v.devour and (c.age or 0) < 1.5 then return false, "Devour it first, trinket if that does not work" end
+		return true, "breaks " .. (c.hard or "this"), c.hidden and { badge = "?" } or nil
+	end
+	return false, "PvP trinket: for a fear or Polymorph that Will to Survive cannot end"
+end
+RULE["Spell Lock"] = function(v)
+	if v.foe and lockable(v.cast, v.castName, v.trade, v.class) then return true, (v.castName and "he is casting " .. v.castName or "he is casting") .. ", stop it now", { castOf = "target", castId = v.castId } end
+	if lockable(v.fcast, v.fname, v.ftrade, v.fclass) then return true, "your focus is casting: shift-click", { castOf = "focus", badge = "S" } end
+	return false, "save it for a heal or a big cast"
+end
+RULE["Shadow Ward"] = function(v)
+	if v.shadow and v.fight then return true, v.shadow .. " does Shadow damage: keep it up" end
+	if v.foe and v.castName and UI.shadowCast and UI.shadowCast(v.castName) then return true, "he is casting " .. v.castName end
+	return false, "soaks Shadow damage"
+end
+RULE["Sacrifice"] = function(v)
+	local why = "a shield for 30 sec, your casts are not pushed back. The Voidwalker is gone after it"
+	if not v.fight then return false, why end
+	if v.c.stun then return true, "you are stunned: shield yourself" end
+	if v.onMe >= 3 then return true, v.onMe .. " enemies on you: shield yourself" end
+	return false, why .. ". Gold when you are under 40% or it is about to die", { hp = { { unit = "player", thr = 0.40 }, { unit = "pet", thr = 0.20 } } }
+end
+RULE["Seduction"] = function(v, combo)
+	local why = "humanoids only, any damage breaks it. Shares its limit with Fear"
+	if v.foe and not v.player and v.humanoid and v.humanoid ~= "Humanoid" then return false, "humanoids only", { dim = true } end
+	if not (v.foe and v.fight and v.humanoid) then return false, why end
+	if petUsed["Seduction"] and clock() - petUsed["Seduction"] < 12 then return false, "he is seduced: no damage on him" end
+	for _, d in ipairs(DOTS) do
+		local ok, l = pcall(UI.comboLeft, d, combo and combo.main and combo.main.guid, "target")
+		if ok and (num(l) or 0) > 0 then return false, "your " .. d .. " on him would break it" end
+	end
+	if v.c.stun then return true, "you are stunned and he has no DoT: seduce him" end
+	if v.hits and (v.player or v.onMe >= 2) then return true, "he is on you and has no DoT: seduce him" end
+	return false, why
+end
+RULE["Perception"] = function(v)
+	if v.player and v.class == "ROGUE" and not v.fight then return true, "a rogue: spot him when he stealths" end
+	return false, "helps you see stealthed enemies"
 end
 local ICONS = { ["Will to Survive"] = 1259718, ["Shadow Ward"] = 6229, ["Perception"] = 20600 }
+local goldOn = {}
 function UI.toolCells(combo, blink)
 	local labels = (locked() and S.toolLock) or UI.toolLabels()
-	local main = combo and combo.main or {}
-	local unit = main.unit or "target"
-	local loc, src = control()
-	local stunned = loc == "STUN" or loc == "STUN_MECHANIC"
-	local hold = stunned and src == "Cheap Shot" and main.class == "ROGUE"
-	local fam = family()
-	local hp
-	pcall(function() local h, m = num(UnitHealth("player")), num(UnitHealthMax("player")); if h and m and m > 0 then hp = h / m end end)
+	local fam, v = family(), look(combo)
+	local petDead = false
+	pcall(function() petDead = plain(UnitIsDead("pet")) == true end)
 	local lit = blink and "#ffffff" or "#f5c518"
 	local cells = {}
 	for i = 1, SLOTS - TOOL0 do
@@ -466,30 +641,27 @@ function UI.toolCells(combo, blink)
 		if not label then cells[i] = { type = "spacer", height = 1 }
 		else
 			local mac, iid = MAC[label], itemOf(label)
-			local c = { type = "icon", iconSize = 26, spell = (mac and mac.id) or ICONS[label], texture = mac and mac.tex, item = iid and tonumber(iid) or nil, tip = label, castSlot = TOOL0 + i, castAs = label }
-			local left, use, why = 0, false, nil
+			local c = { type = "icon", iconSize = 26, spell = (mac and mac.id) or ICONS[label], texture = mac and mac.tex, item = iid and tonumber(iid) or nil, castSlot = TOOL0 + i, castAs = label }
+			local left, out = 0, nil
 			if mac and mac.pet then
-				if fam ~= mac.pet then c.dim = true; why = "your " .. mac.pet .. " is gone"
+				if fam ~= mac.pet or petDead then c.dim = true; out = "your " .. mac.pet .. " is gone"
 				else local _; _, left = petAbility(fam, mac.spell) end
-			elseif not iid and not mac then left = num(UI.comboCooldown and UI.comboCooldown(label)) or 0
 			elseif iid then
-				pcall(function() local id, rdy = UI.pvpTrinket(); if id and rdy == false then left = 1; why = "on cooldown" end end)
+				pcall(function() local id, rdy = UI.pvpTrinket(); if id and rdy == false then left = 1; out = "on cooldown" end end)
+			else left = num(UI.comboCooldown and UI.comboCooldown(label)) or 0 end
+			local use, why, x = RULE[iid and "trinket" or label](v, combo)
+			x = x or {}
+			if x.dim then c.dim = true end
+			if left > 0.5 then c.dim = true; if not iid then c.badge = left >= 60 and (math.floor(left / 60 + 0.5) .. "m") or tostring(math.floor(left + 0.5)); c.badgeColor = "#ff5a36" end end
+			if not c.dim then
+				if use then c.glow = lit; c.badge = x.badge; c.castOf, c.castId = x.castOf, x.castId
+				elseif x.hold then c.glow = "#ff3b30"; c.badge = "!"; c.badgeColor = "#ff3b30" end
+				if x.hp then c.glowHp = { color = lit }; for k, h in ipairs(x.hp) do c.glowHp[k] = h end end
 			end
-			if why == nil then
-				if label == "Spell Lock" then use = type(main.casting) == "string"; why = use and ("he is casting " .. main.casting .. ", stop it now") or "save it for a heal or a big cast"
-				elseif label == "Devour off you" then use = src ~= nil and UI.magicControl ~= nil and UI.magicControl(src); why = use and ("takes " .. src .. " off you") or "takes one magic effect off you: Polymorph, Fear, roots"
-				elseif label == "Sacrifice" then use = stunned or (hp ~= nil and hp < 0.4); why = "a shield for 30 sec, your casts are not pushed back. The Voidwalker is gone after it"
-				elseif label == "Seduction" then
-					if main.humanoid == false and not main.player then c.dim = true; why = "humanoids only" else use = stunned; why = "humanoids only, any damage breaks it. Shares its limit with Fear" end
-				elseif label == "Will to Survive" then use = stunned and not hold; why = hold and "let Cheap Shot run, keep this for Kidney Shot" or "ends a stun and nothing else, 3 min cooldown"
-				elseif label == "Shadow Ward" then use = type(main.casting) == "string" and UI.shadowCast ~= nil and UI.shadowCast(main.casting); why = "soaks Shadow damage"
-				elseif label == "Perception" then why = "helps you see stealthed enemies"
-				else use = loc ~= nil and not stunned and loc ~= "ROOT" and loc ~= "SCHOOL_INTERRUPT" and src ~= "Death Coil"; why = "PvP trinket: for a fear or Polymorph that Will to Survive cannot end" end
-			end
-			if left > 0.5 then c.dim = true; if not iid then c.badge = left >= 60 and (math.floor(left / 60 + 0.5) .. "m") or tostring(math.floor(left + 0.5)); c.badgeColor = "#ff5a36" end
-			elseif use and not c.dim then c.glow = lit
-			elseif hold and label == "Will to Survive" then c.glow = "#ff3b30"; c.badge = "!"; c.badgeColor = "#ff3b30" end
-			c.tip = (iid and "Trinket" or label) .. ": " .. why
+			local now1 = use and not c.dim or false
+			if now1 and not goldOn[label] then keep("goldLog", stamp() .. " | " .. label .. " | " .. tostring(why), 60) end
+			goldOn[label] = now1
+			c.tip = (iid and "Trinket" or label) .. ": " .. tostring(out or why)
 			S.castSeq = S.castSeq or {}; S.castSeq[c.castSlot] = label
 			cells[i] = c
 		end

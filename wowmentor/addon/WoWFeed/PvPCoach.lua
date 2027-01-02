@@ -197,7 +197,7 @@ local NO_FEAR = { "Berserker Rage", "Death Wish", "Recklessness", "Fear Ward", "
 -- control on him (the player) that the Felhunter can Devour off him: magic effects
 local MAGIC_CC = { ["Polymorph"] = true, ["Fear"] = true, ["Psychic Scream"] = true, ["Seduction"] = true, ["Howl of Terror"] = true, ["Freezing Trap Effect"] = true,
 	["Freezing Trap"] = true, ["Hammer of Justice"] = true, ["Repentance"] = true, ["Silence"] = true, ["Frost Nova"] = true, ["Frostbite"] = true, ["Entangling Roots"] = true,
-	["Entrapment"] = true, ["Nature's Grasp"] = true, ["Chastise"] = true, ["Confounding Flash"] = true, ["Death Coil"] = false }
+	["Entrapment"] = true, ["Nature's Grasp"] = true, ["Chastise"] = true, ["Confounding Flash"] = true, ["Spell Lock"] = true, ["Counterspell - Silenced"] = true, ["Blackout"] = true, ["Impact"] = true, ["Pyroclasm"] = true, ["Death Coil"] = false }
 
 local function spellName(id)
 	local ok, n = pcall(function() return (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id)) end)
@@ -329,6 +329,16 @@ function UI.pvpNow(t)
 
 	-- 4. what he is casting
 	local c = t.casting
+	if not c and FEL_CLASSES[class] and class ~= "HUNTER" and UI.castLive then       -- in a fight the game hides what he casts, not that he casts
+		local on, _, _, trade = UI.castLive(u)
+		if on and not trade then
+			local fearOn = false
+			pcall(function() fearOn = UI.comboUp and UI.comboUp("Fear") == true end)
+			if lock then set(iconHint(ICON.lock, "He is casting: Spell Lock if it is a heal or a big spell"))
+			elseif ready("Death Coil") then set(spellHint("Death Coil", "He is casting: Death Coil stops it if it is a heal or a big spell"))
+			elseif class ~= "MAGE" and not immune and not fearOn and knows("Fear") then set(spellHint("Fear", "He is casting: Fear if it is a long heal")) end
+		end
+	end
 	if c then
 		if HEALS[c] then
 			if lock then set(iconHint(ICON.lock, "Healing (" .. c .. "): Spell Lock now"))
@@ -458,6 +468,8 @@ function UI.pvpPlan(class)
 	return out
 end
 UI.petSpellState, UI.petFamilyName, UI.pvpTrinket, UI.petAuto = petSpell, petFamily, trinket, petAuto
+function UI.healPotion() return usable(ITEMS.healing) end
 function UI.devourable(unit) return anyAura(unit, DEVOUR_BUFFS, "HELPFUL") end
 function UI.magicControl(name) return MAGIC_CC[name or ""] == true end
+function UI.worthLock(name) return HEALS[name or ""] == true or LOCKABLE[name or ""] == true end
 function UI.shadowCast(name) return SHADOW_CASTS[name or ""] == true end
