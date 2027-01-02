@@ -10,7 +10,20 @@
 local UI = WoWFeedUI
 if not UI or not UI.state then return end
 local S = UI.state
-local SLOTS = 16       -- 1-6 the spell row; 7-13 finishers, wand, Life Tap, Healthstone, Drain Life; 14-16 the coach's hints
+local TOOL0 = 16       -- 17-23: three demon abilities, pet attack, Will to Survive, Shadow Ward, PvP trinket or Perception
+local SLOTS = 23       -- 1-6 the spell row; 7-13 finishers, wand, Life Tap, Healthstone, Drain Life; 14-16 the coach's hints
+-- buttons that need a macro: his demon's spells, and who they go on
+local MAC = {
+	["Spell Lock"] = { pet = "Felhunter", spell = "Spell Lock", id = 19244, tex = "Spell_Shadow_MindRot", text = "/cast [mod:shift,@focus,harm,nodead] Spell Lock; Spell Lock" },
+	["Devour his buff"] = { pet = "Felhunter", spell = "Devour Magic", id = 19505, tex = "Spell_Nature_Purge", text = "/cast [mod:shift,@focus,nodead] Devour Magic; Devour Magic" },
+	["Devour off you"] = { pet = "Felhunter", spell = "Devour Magic", id = 19505, tex = "Spell_Nature_Purge", text = "/cast [@player] Devour Magic", me = true },
+	["Sacrifice"] = { pet = "Voidwalker", spell = "Sacrifice", id = 7812, tex = "Spell_Shadow_SacrificialShield", text = "/cast Sacrifice", me = true },
+	["Torment"] = { pet = "Voidwalker", spell = "Torment", id = 3716, tex = "Spell_Shadow_GatherShadows", text = "/cast Torment" },
+	["Suffering"] = { pet = "Voidwalker", spell = "Suffering", id = 17735, tex = "Spell_Shadow_BlackPlague", text = "/cast Suffering" },
+	["Seduction"] = { pet = "Succubus", spell = "Seduction", id = 6358, tex = "Spell_Shadow_MindSteal", text = "/cast [mod:shift,@focus,harm,nodead] Seduction; Seduction" },
+	["Fire Shield on you"] = { pet = "Imp", spell = "Fire Shield", id = 2947, tex = "Spell_Fire_FireArmor", text = "/cast [@player] Fire Shield", me = true },
+	["Pet attack"] = { spell = "Pet attack", tex = "Ability_GhoulFrenzy", text = "/petattack [mod:shift,@focus,harm,nodead][harm,nodead]" },
+}
 local strip, btn
 
 local function locked() local ok, v = pcall(InCombatLockdown); return ok and v == true end
@@ -18,6 +31,7 @@ local function db() WoWFeedDB = WoWFeedDB or {}; return WoWFeedDB end
 local function itemOf(name) return type(name) == "string" and name:match("^item:(%d+)$") end
 local function spellTex(name)
 	local iid = itemOf(name)
+	if MAC[name] then return "Interface\\Icons\\" .. MAC[name].tex end
 	if iid then local ok, t = pcall(function() return (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(tonumber(iid))) or (GetItemIcon and GetItemIcon(tonumber(iid))) end); return ok and t or nil end
 	local ok, t = pcall(function() return (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(name)) or (GetSpellTexture and GetSpellTexture(name)) end)
 	return ok and t or nil
@@ -46,10 +60,11 @@ local function build()
 				pcall(function()
 					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 					local iid = itemOf(self.spell)
-					local id = self.spell and not iid and spellID(self.spell)
+					local mac = MAC[self.spell or ""]
+					local id = (mac and mac.id) or (self.spell and not iid and not mac and spellID(self.spell))
 					if iid and GameTooltip.SetItemByID then GameTooltip:SetItemByID(tonumber(iid))
 					elseif id and GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(id) else GameTooltip:AddLine(self.spell or "?", 1, 1, 1) end
-					GameTooltip:AddLine("Click: cast on your target.  Shift-click: on your focus.", 0.6, 0.9, 0.6, true)
+					GameTooltip:AddLine((mac and mac.me and (self.spell .. ": click to use it.")) or (mac and (self.spell .. ": click for your target.  Shift-click: your focus.")) or "Click: cast on your target.  Shift-click: on your focus.", 0.6, 0.9, 0.6, true)
 					if locked() then GameTooltip:AddLine("This row stays as it was at the pull until the fight ends.", 0.7, 0.7, 0.7, true) end
 					GameTooltip:Show()
 				end)
@@ -82,6 +97,8 @@ local function sync(atPull)
 	-- the last drawn row is kept whole: a shorter row must not leave an older row's spells behind in the slots after it
 	-- (28 Dec 2026: a curse showed twice after a pull built from such a mix)
 	if shownNow and not off then S.castLast, S.castPos = { [PROC] = S.castLast and S.castLast[PROC] }, { [PROC] = S.castPos and S.castPos[PROC] } end
+	S.toolPos = S.toolPos or {}
+	local tools = atPull and not off and UI.toolLabels and UI.toolLabels() or nil
 	for i = 1, SLOTS do
 		local b = btn[i]
 		local name = (not off) and S.castSeq and S.castSeq[i] or nil
@@ -93,16 +110,21 @@ local function sync(atPull)
 			local k = (tex:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
 			local w, h = tex:GetSize()
 			pos = { cx * k, cy * k, (w or 30) * k, (h or 30) * k }
+			if i > TOOL0 then S.toolPos[i] = pos end
 			if i <= 6 or i == PROC then S.castPos = S.castPos or {}; S.castLast = S.castLast or {}; S.castPos[i] = pos; S.castLast[i] = name end
 		elseif fallback and i <= 6 and S.castLast[i] and S.castPos[i] then
 			name, pos = S.castLast[i], S.castPos[i]
 		elseif atPull and not off and i == PROC and S.castLast and S.castPos and S.castLast[i] == "Shadow Bolt" and S.castPos[i] then
 			name, pos = S.castLast[i], S.castPos[i]
+		elseif tools and i > TOOL0 and tools[i - TOOL0] and S.toolPos[i] then      -- its line was not on screen: the place it last had, for the demon he has now
+			name, pos = tools[i - TOOL0], S.toolPos[i]
 		end
 		if pos then
 			if b.spell ~= name then
 				local iid = itemOf(name)
-				if iid then b:SetAttribute("type", "item"); b:SetAttribute("item", name); b:SetAttribute("spell", nil)
+				b:SetAttribute("macrotext", MAC[name] and MAC[name].text or nil)
+				if MAC[name] then b:SetAttribute("type", "macro"); b:SetAttribute("spell", nil); b:SetAttribute("item", nil)
+				elseif iid then b:SetAttribute("type", "item"); b:SetAttribute("item", name); b:SetAttribute("spell", nil)
 				else b:SetAttribute("type", "spell"); b:SetAttribute("spell", name); b:SetAttribute("item", nil) end
 				b.spell = name; b.icon:SetTexture(spellTex(name) or "Interface\\Icons\\INV_Misc_QuestionMark")
 			end
@@ -110,7 +132,7 @@ local function sync(atPull)
 			b.icon:SetAlpha((cx and cy) and 0 or 0.9)
 			b:Show()
 		else
-			b:Hide(); b.spell = nil; b:SetAttribute("spell", nil); b:SetAttribute("item", nil)
+			b:Hide(); b.spell = nil; b:SetAttribute("spell", nil); b:SetAttribute("item", nil); b:SetAttribute("macrotext", nil)
 		end
 	end
 end
@@ -156,8 +178,11 @@ ev:SetScript("OnEvent", function(_, e)
 			seen[sp] = true; lock[i] = sp
 		end end
 		S.castLock = lock
+		local tl, lab = {}, (UI.toolLabels and UI.toolLabels()) or {}
+		for i = 1, SLOTS - TOOL0 do local b = btn and btn[TOOL0 + i]; tl[i] = (b and b:IsShown() and b.spell) or lab[i] or false end
+		S.toolLock = tl
 	else
-		S.castLock = nil
+		S.castLock = nil; S.toolLock = nil
 		if UI.unpinCombo then pcall(UI.unpinCombo) end
 	end
 end)
@@ -223,7 +248,7 @@ local function hookButtons()
 		local b = btn[i]
 		b:HookScript("PreClick", function(self, mb, down)
 			if down then return end                                   -- acts on release only
-			local where = (i <= 6 and ("row " .. i)) or (i <= 13 and ("strip " .. (i - 6))) or ("hint " .. (i - 13))
+			local where = (i <= 6 and ("row " .. i)) or (i <= 13 and ("strip " .. (i - 6))) or (i > TOOL0 and ("tool " .. (i - TOOL0))) or ("hint " .. (i - 13))
 			pcall(UI.logCastClick, where, self.spell, alignedOf(i))
 		end)
 	end
@@ -241,9 +266,11 @@ logEv:SetScript("OnEvent", function(_, e, a1, a2, a3)
 		return
 	end
 	if pend.result then return end
-	if a1 ~= "player" then return end
+	local mac = MAC[pend.spell or ""]
+	if a1 ~= "player" and not (a1 == "pet" and mac) then return end
 	local name
 	pcall(function() local info = C_Spell.GetSpellInfo(a3); name = plain(info and info.name) end)
+	if mac and name ~= mac.spell then return end              -- the demon casts on its own too (Firebolt)
 	if e == "UNIT_SPELLCAST_FAILED" then pend.result = "failed: " .. (name or "?")
 	elseif e == "UNIT_SPELLCAST_SUCCEEDED" then pend.result = "cast: " .. (name or "?")
 	else pend.result = "started: " .. (name or "?") end
@@ -348,3 +375,105 @@ SlashCmdList.WFCAST = function(msg)
 	end
 	return slash2(msg)
 end
+
+-- The demon and escape row (2 Jan 2027): three demon abilities, pet attack, Will to Survive, Shadow Ward, PvP trinket (or Perception).
+-- Always seven places, so nothing moves. The buttons are aimed at the demon that is out when the fight starts. Advice by colour only.
+local function knowsSpell(n) local ok, i = pcall(function() return C_Spell.GetSpellInfo(n) end); return ok and i ~= nil end
+local PET_ROW = { Felhunter = { "Spell Lock", "Devour his buff", "Devour off you" }, Voidwalker = { "Sacrifice", "Suffering", "Torment" }, Succubus = { "Seduction" }, Imp = { "Fire Shield on you" } }
+local petHad = {}                -- demon -> ability -> true: seen on its bar (the game can hide the bar's names in a fight)
+local function petAbility(fam, spell)
+	local found, left = false, 0
+	pcall(function() found, left = UI.petSpellState(spell) end)
+	petHad[fam] = petHad[fam] or {}
+	if found then petHad[fam][spell] = true end
+	return found or petHad[fam][spell] or false, num(left) or 0
+end
+local function family() local ok, f = pcall(function() return UI.petFamilyName and UI.petFamilyName() end); return ok and f or nil end
+function UI.toolLabels()
+	local out = { false, false, false, false, false, false, false }
+	local fam = family()
+	for i, label in ipairs(PET_ROW[fam or ""] or {}) do if petAbility(fam, MAC[label].spell) or knowsSpell(MAC[label].spell) then out[i] = label end end
+	if fam then out[4] = "Pet attack" end
+	if knowsSpell("Will to Survive") then out[5] = "Will to Survive" end
+	if knowsSpell("Shadow Ward") then out[6] = "Shadow Ward" end
+	local tid
+	pcall(function() tid = num((UI.pvpTrinket())) end)
+	out[7] = (tid and "item:" .. tid) or (knowsSpell("Perception") and "Perception") or false
+	return out
+end
+-- what has control of him right now: kind and the spell's name (the game always shows his own loss of control)
+local function control()
+	local loc, src
+	pcall(function()
+		local d = C_LossOfControl.GetActiveLossOfControlData(1)
+		if type(d) ~= "table" then return end
+		loc = plain(d.locType)
+		local id = num(d.spellID)
+		if id then local i = C_Spell.GetSpellInfo(id); src = plain(i and i.name) end
+		src = src or plain(d.displayText)
+	end)
+	return loc, src
+end
+local ICONS = { ["Will to Survive"] = 1259718, ["Shadow Ward"] = 6229, ["Perception"] = 20600 }
+function UI.toolCells(combo, blink)
+	local labels = (locked() and S.toolLock) or UI.toolLabels()
+	local main = combo and combo.main or {}
+	local unit = main.unit or "target"
+	local loc, src = control()
+	local stunned = loc == "STUN" or loc == "STUN_MECHANIC"
+	local hold = stunned and src == "Cheap Shot" and main.class == "ROGUE"
+	local fam = family()
+	local hp
+	pcall(function() local h, m = num(UnitHealth("player")), num(UnitHealthMax("player")); if h and m and m > 0 then hp = h / m end end)
+	local lit = blink and "#ffffff" or "#f5c518"
+	local cells = {}
+	for i = 1, SLOTS - TOOL0 do
+		local label = labels[i]
+		if not label then cells[i] = { type = "spacer", height = 1 }
+		else
+			local mac, iid = MAC[label], itemOf(label)
+			local c = { type = "icon", iconSize = 26, spell = (mac and mac.id) or ICONS[label], texture = mac and mac.tex, item = iid and tonumber(iid) or nil, tip = label, castSlot = TOOL0 + i, castAs = label }
+			local left, use, why = 0, false, nil
+			if mac and mac.pet then
+				if fam ~= mac.pet then c.dim = true; why = "your " .. mac.pet .. " is gone"
+				else local _; _, left = petAbility(fam, mac.spell) end
+			elseif not iid and not mac then left = num(UI.comboCooldown and UI.comboCooldown(label)) or 0
+			elseif iid then
+				pcall(function() local id, rdy = UI.pvpTrinket(); if id and rdy == false then left = 1; why = "on cooldown" end end)
+			end
+			if why == nil then
+				if label == "Spell Lock" then use = type(main.casting) == "string"; why = use and ("he is casting " .. main.casting .. ", stop it now") or "save it for a heal or a big cast"
+				elseif label == "Devour his buff" then
+					local b; pcall(function() b = UI.devourable(unit) end)
+					use = b ~= nil; why = b and ("takes his " .. b) or "takes one magic buff off your target"
+				elseif label == "Devour off you" then use = src ~= nil and UI.magicControl ~= nil and UI.magicControl(src); why = use and ("takes " .. src .. " off you") or "takes one magic effect off you: Polymorph, Fear, roots"
+				elseif label == "Sacrifice" then use = stunned or (hp ~= nil and hp < 0.4); why = "a shield for 30 sec, your casts are not pushed back. The Voidwalker is gone after it"
+				elseif label == "Suffering" then why = "pulls every enemy near the Voidwalker onto it"
+				elseif label == "Torment" then why = "the Voidwalker takes your target's attention"
+				elseif label == "Seduction" then
+					if main.humanoid == false and not main.player then c.dim = true; why = "humanoids only" else use = stunned; why = "humanoids only, any damage breaks it. Shares its limit with Fear" end
+				elseif label == "Fire Shield on you" then why = "burns whoever hits you in melee"
+				elseif label == "Pet attack" then
+					local off = false
+					pcall(function()
+						local same = plain(UnitIsUnit("pettarget", unit))
+						off = locked() and plain(UnitCanAttack("player", unit)) == true and (plain(UnitExists("pettarget")) == false or same == false)
+					end)
+					if not fam then c.dim = true; why = "no demon out" else use = off; why = off and "your demon is not on this target" or "sends your demon at your target" end
+				elseif label == "Will to Survive" then use = stunned and not hold; why = hold and "let Cheap Shot run, keep this for Kidney Shot" or "ends a stun and nothing else, 3 min cooldown"
+				elseif label == "Shadow Ward" then use = type(main.casting) == "string" and UI.shadowCast ~= nil and UI.shadowCast(main.casting); why = "soaks Shadow damage"
+				elseif label == "Perception" then why = "helps you see stealthed enemies"
+				else use = loc ~= nil and not stunned and loc ~= "ROOT" and loc ~= "SCHOOL_INTERRUPT" and src ~= "Death Coil"; why = "PvP trinket: for a fear or Polymorph that Will to Survive cannot end" end
+			end
+			if left > 0.5 then c.dim = true; if not iid then c.badge = left >= 60 and (math.floor(left / 60 + 0.5) .. "m") or tostring(math.floor(left + 0.5)); c.badgeColor = "#ff5a36" end
+			elseif use and not c.dim then c.glow = lit
+			elseif hold and label == "Will to Survive" then c.glow = "#ff3b30"; c.badge = "!"; c.badgeColor = "#ff3b30" end
+			c.tip = (iid and "Trinket" or label) .. ": " .. why
+			S.castSeq = S.castSeq or {}; S.castSeq[c.castSlot] = label
+			cells[i] = c
+		end
+	end
+	return cells
+end
+-- seconds since this fight began, nil outside one (PvPCoach.lua: the opener step and the first-seconds hints)
+function UI.combatSince() return S.combatAt and locked() and clock() - S.combatAt or nil end

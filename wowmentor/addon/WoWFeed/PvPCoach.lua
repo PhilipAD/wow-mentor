@@ -366,3 +366,84 @@ function UI.pvpNow(t)
 	if immune then main.immune = true end
 	return main
 end
+
+-- The plan as steps (2 Jan 2027), from the player's own matchup notes, kept only where they agree with this game's spell data:
+-- Will to Survive removes stuns and nothing else, so never for a fear, a silence or a Freezing Trap. Same "needs" as the rows above.
+local BEST = { ROGUE = { "Voidwalker", "Succubus" }, WARRIOR = { "Voidwalker", "Succubus" }, HUNTER = { "Felhunter", "Voidwalker" }, MAGE = { "Felhunter" }, PRIEST = { "Felhunter" },
+	WARLOCK = { "Felhunter" }, SHAMAN = { "Felhunter" }, DRUID = { "Felhunter" }, PALADIN = { "Felhunter", "Voidwalker" } }
+local PLANS = {
+	ROGUE = { before = { { "Perception near flags and chokepoints.", "Perception" }, { "Healthstone ready, no Life Tap near him." } },
+		opener = { { "Let Cheap Shot run." }, { "Sacrifice for the shield.", "pet:Voidwalker" }, { "Seduce him.", "pet:Succubus" }, { "Will to Survive is for Kidney Shot." }, { "Then Death Coil.", "Death Coil" }, { "Then Fear.", "-Death Coil" } },
+		pressure = { { "Corruption and Agony at once, so Vanish cannot reset the fight." }, { "Start a Fear and cancel it to bait Kick, then Fear for real." }, { "Drain Life." } },
+		watch = { { "Kicked: Searing Pain.", "Searing Pain" }, { "His Sap keeps him stealthed here." } } },
+	WARRIOR = { before = { { "Start at 25 yd: in combat he cannot Charge, only Intercept." } },
+		opener = { { "Every DoT, then slow or weaken him." }, { "Sacrifice when he reaches you.", "pet:Voidwalker" } },
+		pressure = { { "Fear, drain, keep the distance." }, { "Coil, then Fear as it ends.", "Death Coil" } },
+		watch = { { "No Fear during Berserker Rage or Death Wish." }, { "Stay over 20% (Execute)." } } },
+	HUNTER = { before = { { "Come in behind cover." } },
+		opener = { { "Run at him: inside 8 yd he cannot shoot." }, { "DoT the hunter first, then his beast." } },
+		pressure = { { "Fear the hunter, not the beast." }, { "Bestial Wrath: Coil him.", "Death Coil" }, { "Sacrifice against the beast.", "pet:Voidwalker" } },
+		watch = { { "Frozen or rooted: Devour it off you.", "fel" }, { "Will to Survive does not break Freezing Trap." }, { "Viper Sting is a poison: Devour cannot take it." }, { "Feign Death: target him again." } } },
+	MAGE = { before = { { "Felhunter attacks him: hits push his casts back.", "fel" } },
+		opener = { { "Devour Ice Barrier.", "fel" }, { "Agony, Tongues, Corruption. He clears one curse per cast, so keep both on." } },
+		pressure = { { "Start a Fear and cancel it to bait Counterspell, then Fear." }, { "Coil if he Blinks out.", "Death Coil" } },
+		watch = { { "Polymorph: Spell Lock it, or Devour it off you.", "fel" }, { "Polymorph: trinket it.", "trinket", "-fel" }, { "Frost Nova: Devour it off you.", "fel" }, { "Counterspelled: Fire spells." } } },
+	PRIEST = { before = { { "Stay out of his 8 yd: Psychic Scream." } },
+		opener = { { "Agony, Tongues, Corruption. He cannot remove the bane or the curse." }, { "Devour Shield and Fear Ward.", "fel" } },
+		pressure = { { "Fear, then Drain Life." }, { "Spell Lock Mind Blast, Mana Burn or a big heal.", "fel" }, { "Coil ignores Fear Ward.", "Death Coil" } },
+		watch = { { "Scream or Silence: Devour it off you.", "fel" }, { "Scream or Silence: trinket, Will to Survive does not work.", "trinket", "-fel" }, { "He dispels Corruption: put it back." } } },
+	WARLOCK = { before = { { "Shadow Ward before he casts.", "Shadow Ward" } },
+		opener = { { "Agony, Tongues, Corruption, then Fear first." }, { "Searing Pain baits his Spell Lock.", "Searing Pain" } },
+		pressure = { { "Spell Lock his Fear.", "fel" }, { "Banish his Felhunter.", "Banish" }, { "Drain Life." } },
+		watch = { { "His Coil is only 3 sec: wait it out." }, { "Feared: Devour it off you.", "fel" } } },
+	SHAMAN = { before = { { "Look for Tremor and Grounding totems." } },
+		opener = { { "Wand the totems, then Agony, Tongues, Corruption." }, { "He cannot remove curses." } },
+		pressure = { { "Fear only with no Tremor up." }, { "Spell Lock his heals.", "fel" }, { "Drain Life." } },
+		watch = { { "Earth Shock locks a school: Immolate.", "Immolate" }, { "Purge took your armor: recast it." } } },
+	DRUID = { before = { { "Watch for a stealthed Cat." } },
+		opener = { { "Agony, Corruption, Tongues. He removes bane and curse: put them back." } },
+		pressure = { { "Fear him when he leaves form to heal." }, { "Spell Lock the heal.", "fel" }, { "Devour Rejuvenation, Barkskin, Innervate.", "fel" } },
+		watch = { { "Roots: you can still cast." }, { "Bash is a stun: Will to Survive." } } },
+	PALADIN = { before = { { "Start at range, stay out of melee." } },
+		opener = { { "Agony, a curse, Corruption. He cannot remove the bane or the curse." } },
+		pressure = { { "Fear, then Drain Life." }, { "Spell Lock Holy Light, Devour Blessing of Freedom.", "fel" }, { "Sacrifice for his burst.", "pet:Voidwalker" } },
+		watch = { { "Hammer of Justice: Devour it or Will to Survive.", "fel" }, { "Will to Survive is for Hammer of Justice.", "-fel" }, { "Bubble: run, then put every DoT back." } } },
+}
+local function planHas(need)
+	local fam = type(need) == "string" and need:match("^pet:(.+)$")
+	if fam then return petFamily() == fam end
+	return has(need)
+end
+function UI.pvpPlan(class)
+	local p = PLANS[class or ""]
+	if not p then return nil end
+	local function line(list)
+		local out = {}
+		for _, piece in ipairs(list) do
+			local ok = true
+			for i = 2, #piece do if not planHas(piece[i]) then ok = false end end
+			if ok then out[#out + 1] = piece[1] end
+		end
+		return table.concat(out, " ")
+	end
+	local fighting = inCombat()
+	local since = UI.combatSince and num(UI.combatSince()) or 99
+	local out = {}
+	local function add(name, text, isNow) if text ~= "" then out[#out + 1] = { name = name, text = text, now = isNow or false } end end
+	if not fighting then
+		local fam, demon = petFamily(), nil
+		for _, d in ipairs(BEST[class]) do if d == fam then demon = d .. " is right for him." end end
+		if not demon then for _, d in ipairs(BEST[class]) do if knows("Summon " .. d) then demon = "Best demon: " .. d .. " (a soul shard)."; break end end end
+		add("Before", ((demon and demon .. " ") or "") .. line(p.before), true)
+		add("Opener", line(p.opener))
+	else
+		add("Opener", line(p.opener), since < 6)
+		add("Then", line(p.pressure), since >= 6)
+	end
+	add("Watch", line(p.watch))
+	return out
+end
+UI.petSpellState, UI.petFamilyName, UI.pvpTrinket = petSpell, petFamily, trinket
+function UI.devourable(unit) return anyAura(unit, DEVOUR_BUFFS, "HELPFUL") end
+function UI.magicControl(name) return MAGIC_CC[name or ""] == true end
+function UI.shadowCast(name) return SHADOW_CASTS[name or ""] == true end

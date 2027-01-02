@@ -1,0 +1,115 @@
+-- Demon and escape row + the class plan, drawn in the real combo window; then the secure buttons and the plan texts.
+package.path = "tests/?.lua;" .. package.path
+local W = require("wowstub")
+W.install()
+dofile("wowmentor/addon/WoWFeed/JSON.lua")
+WoWFeed_API = { push = function() end, coords = function() return 50, 50 end }
+local traces = {}
+local watches = {}
+WoWFeedCoach = { event = function(k, d) if k == "dot_trace" then traces[#traces + 1] = d.text elseif k == "dot_watch" then watches[#watches + 1] = d.text end end }
+dofile("wowmentor/addon/WoWFeed/UI.lua")
+local lock, touched, sec = false, 0, {}
+InCombatLockdown = function() return lock end
+local real0 = CreateFrame
+CreateFrame = function(k, n, p, t) local f = real0(k, n, p, t); if t == "SecureActionButtonTemplate" and tostring(n):find("^WoWFeedCast%d") then f.attr = {}; f.SetAttribute = function(s, a, v) if lock then touched = touched + 1 end; s.attr[a] = v end; sec[#sec + 1] = f end; return f end
+dofile("wowmentor/addon/WoWFeed/PvPCoach.lua"); dofile("wowmentor/addon/WoWFeed/ComboCast.lua")
+local UI, S = WoWFeedUI, WoWFeedUI.state
+local _, BUILTINS = debug.getupvalue(UI.registerBuiltin, 1)
+local spec; for _, b in ipairs(BUILTINS) do if b.id == "sys-combo" then spec = b end end
+W.slots["WFSlot000"] = { rev = 5, json = '{"v":1,"rev":5,"panels":[]}' }
+W.meta = 5
+for _, f in ipairs(W.frames) do if f.events.PLAYER_LOGIN and f.scripts.OnEvent then f.scripts.OnEvent(f, "PLAYER_LOGIN") end end
+W.runTimers()
+local KNOWN = {}
+for _, n in ipairs({ "Bane of Agony", "Corruption", "Siphon Life", "Wrack", "Drain Life", "Curse of Tongues", "Fear", "Shoot", "Life Tap", "Shadow Bolt", "Will to Survive", "Shadow Ward", "Perception", "Summon Voidwalker", "Summon Felhunter" }) do KNOWN[n] = 1 end
+local IDS = { [11711] = "Bane of Agony", [7648] = "Corruption" }
+C_Spell.GetSpellInfo = function(x) if type(x) == "number" then return IDS[x] and { name = IDS[x], spellID = x } end return KNOWN[x] and { name = x } or nil end
+-- one mob targeted, outdoors, ids visible
+UnitExists = function(u) return u == "target" or u == "player" end
+UnitGUID = function(u) if u == "target" then return "Creature-0-1-2-3-4" end end
+UnitCanAttack = function(a, b) return b == "target" end
+UnitIsDead = function() return false end
+UnitName = function(u) if u == "target" then return "Razorfen Thornweaver" end return "Tester" end
+UnitIsPlayer = function() return false end
+UnitPlayerControlled = function() return false end
+UnitClassification = function() return "elite" end
+UnitCreatureType = function() return "Humanoid" end
+UnitIsUnit = function(a, b) return a == b end
+UnitHealth = function() return 100 end; UnitHealthMax = function() return 100 end
+UnitLevel = function(u) return u == "target" and 34 or 40 end
+W.combat = true
+local function fire(e, ...) for _, f in ipairs(W.frames) do if f.events[e] and f.scripts.OnEvent then f.scripts.OnEvent(f, e, ...) end end end
+local function row()
+	local data = spec.build()
+	local out = {}
+	local function walk(n) if type(n) ~= "table" then return end
+		if n.castSlot and n.castSlot <= 23 then out[n.castSlot] = n end
+		for _, c in ipairs(n.children or n) do walk(c) end
+		for _, c in ipairs(n.kids or {}) do walk(c) end
+	end
+	walk(data)
+	return out
+end
+local fam, bar = "Felhunter", { "PET_ACTION_ATTACK", "Devour Magic", "Spell Lock" }
+UnitCreatureFamily = function() return fam end
+UnitExists = function(u) return u == "target" or u == "player" or (u == "pet" and fam ~= nil) end
+GetPetActionInfo = function(i) return bar[i] end
+local pcd = 0
+GetPetActionCooldown = function(i) if bar[i] == "Spell Lock" and pcd > 0 then return GetTime(), pcd end return 0, 0 end
+local loc, auras = nil, {}
+C_LossOfControl = { GetActiveLossOfControlData = function() return loc end }
+AuraUtil = { FindAuraByName = function(n, u) return auras[u .. ":" .. n] end }
+GetInventoryItemLink = function() return nil end
+local function names() local r, o = row(), {}; for i = 17, 23 do o[#o + 1] = r[i] and r[i].castAs or "-" end return table.concat(o, ","), r end
+local s, r = names()
+assert(s == "Spell Lock,Devour his buff,Devour off you,Pet attack,Will to Survive,Shadow Ward,Perception", s)
+assert(S.castSeq[17] == "Spell Lock" and not r[17].glow, "named for the buttons, quiet with nothing to do")
+-- states
+loc = { locType = "STUN", displayText = "Hammer of Justice" }; _, r = names()
+assert(r[21].glow and r[19].glow, "stun: Will to Survive; a magic stun: Devour too")
+loc = { locType = "FEAR", displayText = "Psychic Scream" }; _, r = names()
+assert(not r[21].glow and r[19].glow, "a fear: never Will to Survive, Devour it")
+local h = UI.comboNow({ unit = "target" }); assert(not (h and h.spell == "Will to Survive"), "fear in PvE: no Will to Survive hint")
+loc = { locType = "STUN" }; h = UI.comboNow({ unit = "target" }); assert(h and h.spell == "Will to Survive", "stun in PvE: hint")
+loc = { locType = "STUN", displayText = "Cheap Shot" }
+local c = UI.toolCells({ main = { class = "ROGUE", player = true, unit = "target" } }, true); assert(c[5].badge == "!" and c[5].tip:find("Kidney", 1, true), "Cheap Shot: hold it")
+loc = nil
+c = UI.toolCells({ main = { casting = "Polymorph", unit = "target" } }, true); assert(c[1].glow and c[1].tip:find("Polymorph", 1, true), "Spell Lock lit on a cast")
+pcd = 30; c = UI.toolCells({ main = { casting = "Polymorph" } }, true); assert(c[1].dim and c[1].badge == "30" and not c[1].glow, "Spell Lock on cooldown"); pcd = 0
+auras["target:Ice Barrier"] = true; c = UI.toolCells({ main = { unit = "target" } }, true); assert(c[2].glow and c[2].tip:find("Ice Barrier", 1, true), "Devour his buff"); auras = {}
+-- not learned: no button (his Felhunter has never cast Spell Lock)
+-- the secure buttons: a pull with the row off screen keeps them, for the demon he has then; frozen in the fight
+local function icon(x) local i = W.newStub("texture"); i.GetCenter = function() return x, 300 end; i.GetSize = function() return 26, 26 end; i.shown = true; return i end
+names(); S.castTex = {}; for i = 17, 23 do S.castTex[i] = icon(i * 30) end
+UI.castSync()
+assert(sec[17].attr.type == "macro" and sec[17].attr.macrotext:find("Spell Lock", 1, true), "Spell Lock button is a macro")
+assert(sec[19].attr.macrotext == "/cast [@player] Devour Magic" and sec[21].attr.type == "spell" and sec[21].attr.spell == "Will to Survive" and sec[21].attr.macrotext == nil, "who they go on")
+fam, bar = "Voidwalker", { "Torment", "Sacrifice", "Suffering" }; S.castSeq = {}
+for _, t in pairs(S.castTex) do t.IsVisible = function() return false end end
+local ev; for _, f in ipairs(W.frames) do if f.events.PLAYER_REGEN_DISABLED and f.events.PLAYER_REGEN_ENABLED and f.scripts.OnUpdate then ev = ev or f; if f ~= ev then f.scripts.OnEvent(f, "PLAYER_REGEN_DISABLED") end end end
+ev.scripts.OnEvent(ev, "PLAYER_REGEN_DISABLED")
+assert(S.toolLock and S.toolLock[1] == "Sacrifice" and sec[17].attr.macrotext == "/cast Sacrifice", "swapped demon: aimed at the one out now: " .. tostring(S.toolLock and S.toolLock[1]))
+lock = true; touched = 0; fam = nil
+loc = { locType = "STUN" }; s, r = names(); assert(s:find("^Sacrifice,Suffering,Torment,Pet attack") and r[17].dim and not r[17].glow, "demon gone: same places, dim: " .. s)
+assert(touched == 0, "nothing secure touched in the fight")
+-- plans
+lock = false; loc = nil; W.combat = false; fam = "Felhunter"; bar = { "Devour Magic" }
+UnitAffectingCombat = function() return false end
+for _, cl in ipairs({ "ROGUE", "WARRIOR", "HUNTER", "MAGE", "PRIEST", "WARLOCK", "SHAMAN", "DRUID", "PALADIN" }) do
+	for _, f in ipairs({ "Felhunter", "Voidwalker", "Imp" }) do
+		fam = f; for _, fight in ipairs({ false, true }) do UnitAffectingCombat = function() return fight end
+			local p, n = UI.pvpPlan(cl), 0
+			assert(#p == 3, cl .. " three steps"); for _, x in ipairs(p) do if x.now then n = n + 1 end; assert(#x.text < 240, cl .. " " .. x.name .. " too long: " .. #x.text); assert(f == "Felhunter" or not x.text:find("Devour", 1, true) or x.text:find("cannot take", 1, true), cl .. ": Devour without a Felhunter: " .. x.text) end
+			assert(n == 1, cl .. " one step is now")
+		end
+	end
+end
+UnitAffectingCombat = function() return false end; fam = "Imp"
+assert(UI.pvpPlan("ROGUE")[1].text:find("Best demon: Voidwalker", 1, true), "names the demon to bring")
+local res = UI.comboFor({ { name = "M", player = true, class = "MAGE", guid = "m", level = 40, isTarget = true } }, "Imp", { level = 41 })
+assert(res.plan and #res.plan == 3, "plan reaches the window")
+fam = "Felhunter"; UnitAffectingCombat = function() return true end; lock = true; S.combatAt = GetTime()
+assert(UI.pvpPlan("MAGE")[1].now and not UI.pvpPlan("MAGE")[2].now, "first seconds: the opener")
+S.combatAt = GetTime() - 10; assert(UI.pvpPlan("MAGE")[2].now and UI.pvpPlan("MAGE")[2].name == "Then", "later: the pressure step"); lock = false
+assert(UI.combatSince() == nil, "nil outside a fight")
+io.stdout:write("tools ok\n")

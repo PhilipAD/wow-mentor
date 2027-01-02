@@ -4369,7 +4369,7 @@ function UI.comboNow(t)
 	pcall(function()
 		if C_LossOfControl and C_LossOfControl.GetActiveLossOfControlData then local d = C_LossOfControl.GetActiveLossOfControlData(1); lost = d and (plainStr(d.locType) or "control") end
 	end)
-	if lost and knows("Will to Survive") then return { spell = "Will to Survive", text = "You are controlled: Will to Survive" } end
+	if lost and lost:sub(1, 4) == "STUN" and knows("Will to Survive") and (UI.comboCooldown("Will to Survive") or 0) < 0.5 then return { spell = "Will to Survive", text = "Stunned: Will to Survive" } end
 	for buff, text in pairs(IMMUNE) do
 		local ok, res = pcall(function() return AuraUtil and AuraUtil.FindAuraByName and AuraUtil.FindAuraByName(buff, t.unit or "target", "HELPFUL") end)
 		if ok and res ~= nil and not (issecretvalue and issecretvalue(res)) then return { texture = "Spell_Holy_DivineIntervention", text = text, immune = buff } end
@@ -4642,7 +4642,11 @@ function UI.comboFor(threats, pet, me)
 		local c = PVP_COMBO[t.class or ""] or { { "Bane of Agony", "Corruption", "Fear", "Drain Life" }, "DoT, Fear, drain." }
 		do   -- the researched matchup row (PvPCoach.lua), when that file loaded
 			local okR, r = pcall(function() return UI.pvpRow and UI.pvpRow(t.class) end)
-			if okR and type(r) == "table" and type(r[1]) == "table" and #r[1] > 0 then c = r end
+			if okR and type(r) == "table" and type(r[1]) == "table" and #r[1] > 0 then
+				c = r
+				local okL, pl = pcall(function() return UI.pvpPlan and UI.pvpPlan(t.class) end)
+				if okL and type(pl) == "table" then res.plan = pl; c = { r[1], "" } end      -- drawn as steps, so the note keeps only what the plan does not say
+			end
 		end
 		res.title = (quiet and "Player nearby" or "Player") .. (t.class and CLASS_NAME[t.class] and (": " .. CLASS_NAME[t.class]) or "") .. (n > 1 and (" + " .. (n - 1) .. " more") or "")
 		res.seq, res.note, res.tuned = rowFor("pvp:" .. (t.class or "?"), c[1], c[2])
@@ -5107,6 +5111,8 @@ local function buildCombo()
 			end
 			for k, c in ipairs(strip) do if c.castAs and k <= 7 then c.castSlot = 6 + k; S.castSeq[6 + k] = c.castAs end end   -- click-to-cast, ComboCast.lua
 			add({ type = "row", gap = 4, children = strip })
+			-- the demon's abilities, pet attack and his ways out of control (ComboCast.lua): always the same seven places
+			if UI.toolCells then local okT, tc = pcall(UI.toolCells, combo, blink); if okT and tc then add({ type = "row", gap = 4, children = tc }) end end
 			-- the next enemy's first DoT, lit as soon as this one is nearly dead: the gap between mobs was the biggest idle loss.
 			-- The row always takes the same height so the rows below do not move in a fight.
 			local nx = combo.others and combo.others[1]
@@ -5135,7 +5141,10 @@ local function buildCombo()
 		end
 		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] next  [c=#5fd35f]green[/c] on him  [c=#ff5a36]red[/c] cooldown" }) end
 		if combo.predict then add({ type = "text", size = 10, muted = true, text = combo.predict.sure and ("About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. ((combo.predict.len == "burst") and "burst it" or (combo.predict.len .. " fight"))) or ("Length not known yet for this one (" .. combo.predict.from .. " " .. combo.predict.secs .. " sec)") }) end
-		add({ type = "text", size = 11, muted = true, text = combo.note })
+		for _, st in ipairs(combo.plan or {}) do
+			add({ type = "text", size = 11, muted = not st.now, text = (st.now and "[c=#f5c518]" or "[c=#9aa4b2]") .. st.name .. ":[/c] " .. st.text })
+		end
+		if (combo.note or "") ~= "" then add({ type = "text", size = 11, muted = true, text = combo.note }) end
 		-- every other enemy: picture, his own icons, then one line saying who he is and what he is doing
 		local function enemyRow(o, label)
 			local rc = { faceFor(o, 24) }
@@ -6606,7 +6615,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "1 Jan f: Shadow Trance button"
+UI.BUILD = "2 Jan a: demon buttons, plans"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)
