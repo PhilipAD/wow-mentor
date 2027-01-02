@@ -4189,6 +4189,10 @@ function UI.comboCast(name, guid, t)                         -- he finished cast
 	if S.lastMiss and S.lastMiss.spell == name then S.lastMiss = nil end      -- recast: the red "missed" cell clears
 	if COOLDOWN[name] or (DB.cdLen and DB.cdLen[name] and DB.cdLen[name] >= 8) then S.myCds[name] = t end
 	if name == "Rain of Fire" then S.rofCastAt = t end
+	if name == "Fear" then
+		DUR["Fear"] = UI.fearFull()
+		if guid ~= nil then for k, g in pairs(S.myDots) do if k ~= guid then g["Fear"] = nil end end end      -- one Fear at a time: a new one frees the last
+	end
 	if DUR[name] and guid then
 		local g = S.myDots[guid]; if not g then g = {}; S.myDots[guid] = g end
 		if CURSES[name] then for k in pairs(g) do if CURSES[k] then g[k] = nil end end end   -- one curse per target: the new one replaces the old
@@ -4260,6 +4264,44 @@ function UI.lockedStates(lock, seq, states, guid)
 	if want and out[want].state == "ready" and S.myCasting == nil then out[want].state = "next" end
 	return out, missing
 end
+-- Fear (2 Jan 2027). Its length goes by rank (5782 10 sec, 6213 15, 6215 20), and it often breaks early: 50 Fears on players in his logs
+-- lasted 3 sec in the middle case. The game hides the debuff in a fight, so the end is read from what a Feared enemy cannot do: cast,
+-- or (a mob) have a target. Where the game sends its own crowd control event in plain values, that counts too.
+UI.FEAR_LEN = { [5782] = 10, [6213] = 15, [6215] = 20 }
+function UI.fearFull()
+	local id
+	pcall(function() local i = C_Spell.GetSpellInfo("Fear"); id = plainNum(i and i.spellID) end)
+	return (id and UI.FEAR_LEN[id]) or 10
+end
+function UI.fearOver(e, how)
+	if not e or e.over then return end
+	e.over = now()
+	UI.dotLog("fear over", ("after %.1fs, seen by: %s"):format(e.over - e.at, how))
+end
+function UI.fearCheck(e, guid, u)
+	local age = now() - e.at
+	if e.over or not u or age < 0.7 then return end
+	local k = UI.unitKey(u)
+	if guid ~= nil and k ~= guid and S.keyAlias[k] ~= guid then return end      -- not this enemy any more
+	if UI.castLive and UI.castLive(u) then return UI.fearOver(e, "he is casting") end
+	if age >= 1 and not truthy(call(UnitPlayerControlled, u)) and not truthy(call(UnitIsPlayer, u)) and truthy(call(UnitExists, u .. "target")) then
+		e.aimAt = e.aimAt or now()
+		if now() - e.aimAt >= 0.5 then UI.fearOver(e, "it has a target again") end
+	else e.aimAt = nil end
+end
+do
+	local f = CreateFrame("Frame")
+	pcall(f.RegisterEvent, f, "UNIT_SPELL_DIMINISH_CATEGORY_STATE_UPDATED")
+	f:SetScript("OnEvent", function(_, _, unit, info)
+		pcall(function()                                             -- a hidden value raises here and nothing is concluded
+			if info.category ~= Enum.SpellDiminishCategory.Disorient or info.showCountdown ~= true or not (info.duration > 0) then return end
+			local e = UI.dotRecord("Fear", UI.unitKey(unit))
+			if e and now() - e.at > 0.3 then UI.fearOver(e, "the game's own event") end
+		end)
+	end)
+end
+-- Wrack hits every second and doubles the DoT ticks, and breaks a Fear nearly every time (EU forum, 28 Dec 2026): held while it is up.
+UI.FEAR_HOLD = { ["Wrack"] = true }
 -- seconds left of his own `name` on the target: number, 0 when not up, nil when unknown. Second value true when it is an estimate.
 function UI.comboLeft(name, guid, unit)
 	if not DUR[name] then return 0 end
@@ -4296,6 +4338,10 @@ function UI.comboLeft(name, guid, unit)
 		if left then return left, false end
 		return (est > 0) and est or DUR[name], true
 	end
+	if name == "Fear" and e and est > 0 then
+		pcall(UI.fearCheck, e, guid, unit or (same and "target") or nil)
+		if e.over then return 0, true end
+	end
 	if est <= 0 then pcall(UI.dotTrace, name, guid, e, found, hidden, fighting) end
 	if same and not hidden and not fighting and not truthy(call(UnitAffectingCombat, u)) and e and e.seen and now() - e.at > 1.5 then
 		e.goneAt = e.goneAt or now()
@@ -4331,7 +4377,7 @@ function UI.comboCooldown(name)
 	local fromCast = (at and len) and max(0, len - (now() - at)) or 0
 	return max(fromEnd, fromCast)
 end
--- what each icon of the row looks like right now: up (seconds left), cd (seconds), casting, next (the one to press), or ready
+-- what each icon of the row looks like right now: up (seconds left), cd (seconds), hold (would break his Fear, seconds), casting, next (the one to press), or ready
 function UI.comboStates(seq, guid, unit)
 	local out, nextSet = {}, false
 	local casting = S.myCasting
@@ -4344,7 +4390,11 @@ function UI.comboStates(seq, guid, unit)
 		-- (before: casting Immolate on a second mob hid the first mob's Immolate timer until the cast ended).
 		if casting == name and (S.myCastKey == nil or guid == nil or S.myCastKey == guid) then st = { state = "casting" }
 		elseif left and left > 0.3 then st = { state = "up", left = left, est = est }
-		elseif cd > 0.5 then st = { state = "cd", left = cd } end
+		elseif cd > 0.5 then st = { state = "cd", left = cd }
+		elseif UI.FEAR_HOLD[name] then
+			local fl, fe = UI.comboLeft("Fear", guid, unit)
+			if fl and fl > 0.3 then st = { state = "hold", left = fl, est = fe } end
+		end
 		if st.state == "ready" and not nextSet and casting == nil then st.state = "next"; nextSet = true end
 		out[i] = st
 	end
@@ -4676,7 +4726,8 @@ function UI.comboFor(threats, pet, me)
 		-- Wrack only against classes without an interrupt or silence (Hunter, Paladin, Druid in this ruleset)
 		if UI.WRACK_SAFE[t.class or ""] and knows("Wrack") then
 			UI.addWrack(res.seq); UI.comboTrim(res.seq)
-			res.note = (res.note or "") .. " He cannot interrupt: Wrack after your DoTs (full 6 sec)."
+			res.wrackNote = " He cannot interrupt: Wrack after your DoTs (full 6 sec)."
+			res.note = (res.note or "") .. res.wrackNote
 		end
 		do   -- his spec, from WarlockSense's out-of-combat inspect (added 28 Dec 2026): shown in the title, and a healer or tank changes the plan
 			local okS, sp, role = pcall(function()
@@ -4793,7 +4844,8 @@ function UI.comboFor(threats, pet, me)
 		-- own fights, and Wrack and Siphon Life pushed its icon off the row.
 		if n <= 2 and pack < 3 and not short and knows("Wrack") then
 			UI.addWrack(res.seq)
-			res.note = res.note .. " Wrack after Corruption, Agony and Siphon Life: channel all 6 sec; Drain Life instead when you need health."
+			res.wrackNote = " Wrack after Corruption, Agony and Siphon Life: channel all 6 sec; Drain Life instead when you need health."
+			res.note = res.note .. res.wrackNote
 		end
 		-- Rain of Fire on 3 or more standing together: on him alone, or held by the tank in a group. The icon fades under 25% mana.
 		if pack >= 3 and not short and knows("Rain of Fire") then
@@ -4846,6 +4898,12 @@ function UI.comboFor(threats, pet, me)
 			if f then res.seq[#res.seq + 1] = f; st = UI.comboStates(res.seq, t.guid) end
 		end
 		res.states = st
+		for _, x in ipairs(st) do if x.state == "hold" then      -- the advice to Wrack gives way while he is Feared
+			local a, b = (res.note or ""):find(res.wrackNote or "\0", 1, true)
+			if a then res.note = res.note:sub(1, a - 1) .. res.note:sub(b + 1) end
+			res.note = "Feared: no Wrack, it breaks Fear. Let the DoTs tick, Life Tap if you need mana. " .. (res.note or "")
+			break
+		end end
 	end
 	res.wantShard = (not t.player) and me.shards == 0
 	if not t.player and me.shards == 0 and knows("Drain Soul") then res.seq[#res.seq + 1] = "Drain Soul"; res.note = res.note .. " Last hit with Drain Soul: you have no shard." end
@@ -4987,6 +5045,7 @@ local function buildCombo()
 			local cell = { type = "icon", spell = SPELL_IDS[name], tip = name, iconSize = size }
 			if st.state == "up" then cell.dim = true; cell.tick = true; cell.badge = (st.est and "~" or "") .. tostring(floor(st.left + 0.5)); cell.badgeColor = "#5fd35f"; cell.tip = name .. ": on the target, do not recast"
 			elseif st.state == "cd" then cell.dim = true; cell.tick = true; cell.badge = (st.left >= 60) and (tostring(floor(st.left / 60 + 0.5)) .. "m") or tostring(floor(st.left + 0.5)); cell.badgeColor = "#ff5a36"; cell.tip = name .. ": on cooldown"
+			elseif st.state == "hold" then cell.dim = true; cell.badge = (st.est and "~" or "") .. tostring(floor(st.left + 0.5)); cell.badgeColor = "#ff3b30"; cell.tip = name .. ": hold, it breaks his Fear. Let the DoTs tick"
 			elseif st.state == "casting" then cell.glow = "#ffffff"; cell.tip = name .. ": casting now"
 			elseif st.state == "next" then cell.glow = "#f5c518"; cell.tip = name .. ": press this next" end
 			-- just cast on the target: green for a moment, so an instant spell is seen going off
@@ -4994,7 +5053,7 @@ local function buildCombo()
 			if st.state ~= "casting" and lc and lc.spell == name and combo.main and lc.key == combo.main.guid and now() - lc.at < 1.2 then cell.glow = "#5fd35f"; cell.tip = name .. ": just cast on the target" end
 			-- it was resisted / missed / immune: red until he casts it again (UI.comboCombatText)
 			local lm = S.lastMiss
-			if st.state ~= "casting" and lm and lm.spell == name and combo.main and lm.key == combo.main.guid and now() - lm.at < 6 then
+			if st.state ~= "casting" and st.state ~= "hold" and lm and lm.spell == name and combo.main and lm.key == combo.main.guid and now() - lm.at < 6 then
 				if st.state == "cd" then cell.tip = name .. ": " .. string.lower(lm.kind or "missed") .. ", and the game still put it on cooldown"   -- a real cooldown stays
 				elseif lm.kind == "IMMUNE" then cell.glow = nil; cell.dim = true; cell.tick = nil; cell.badge = "!"; cell.badgeColor = "#ff3b30"; cell.tip = name .. ": he is immune to it right now, do not recast yet"
 				else
@@ -5062,7 +5121,7 @@ local function buildCombo()
 			local cell, state = cellFor(name, combo.states and combo.states[i], 30)
 			cell.castSlot = i; S.castSeq[i] = name
 			if live and LASTING[name] and name ~= "Fear" and name ~= "Seduction" and name ~= "Curse of Exhaustion" and (state == "next" or state == "ready") then cell.hp = { unit = "target", mode = "above", thr = thr, fallback = 1 } end
-			if name == "Wrack" then cell.hp = { unit = "player", mode = "above", thr = 0.5, fallback = 1 }; cell.tip = "Wrack: after Corruption, Agony and Siphon Life are on, they tick twice as fast while you channel. Channel the full 6 sec. Fades under 50% health: Drain Life then (Wrack does not heal)." end
+			if name == "Wrack" and state ~= "hold" then cell.hp = { unit = "player", mode = "above", thr = 0.5, fallback = 1 }; cell.tip = "Wrack: after Corruption, Agony and Siphon Life are on, they tick twice as fast while you channel. Channel the full 6 sec. Fades under 50% health: Drain Life then (Wrack does not heal)." end
 			if name == "Howl of Terror" then cell.tip = "Howl of Terror: fears up to 5 enemies within 10 yd, 40 sec cooldown. Shares its diminishing returns with Fear and Seduction." end
 			if name == "Rain of Fire" or name == "Hellfire" then cell.hp = { unit = "player", power = true, mode = "above", thr = 0.25, fallback = 1 }; cell.tip = name .. ": on 3 or more together; it fades when your mana is under 25%" end
 			-- Siphon Life and Drain Soul give the least damage per mana: they fade under 40% mana, when mana is better spent elsewhere
@@ -6648,7 +6707,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "2 Jan d: gold that works in fights"
+UI.BUILD = "2 Jan e: no Wrack into a Fear"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)
