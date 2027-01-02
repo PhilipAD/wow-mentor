@@ -88,15 +88,47 @@ local function rowShown()
 	return false
 end
 local PROC = 10        -- the Shadow Bolt for a Shadow Trance proc: kept clickable even when its line was not on screen at the pull
+local KEEP = { [10] = "Shadow Bolt", [11] = "Life Tap", [13] = "Drain Life" }      -- strip buttons that always hold the same spell
+-- Where the row last was and what it held, saved with the addon's settings (2 Jan 2027: pulled by surprise after a /reload, before any
+-- row had been drawn: no button had a place, and the game does not let one be placed in a fight, so eleven seconds of clicks did
+-- nothing). Only used on the same character and the same screen size.
+local function screenKey()
+	local k
+	pcall(function() k = ("%s|%.0f|%.0f|%.3f"):format(tostring(UnitName("player")), UIParent:GetWidth(), UIParent:GetHeight(), UIParent:GetEffectiveScale()) end)
+	return k
+end
+local function remember() if S.castLast and S.castPos and S.castLast[1] then db().castMem = { key = screenKey(), last = S.castLast, pos = S.castPos, tool = S.toolPos } end end
+local function recall()
+	if S.castLast and S.castLast[1] and S.castPos and S.castPos[1] then return end
+	local m = db().castMem
+	if type(m) ~= "table" or type(m.last) ~= "table" or type(m.pos) ~= "table" or m.key == nil or m.key ~= screenKey() then return end
+	local last, pos, n = {}, {}, 0
+	for i = 1, 6 do                                            -- still known spells only, without a gap
+		local nm = m.last[i]
+		if nm and m.pos[i] then
+			local ok, info = pcall(function() return C_Spell.GetSpellInfo(nm) end)
+			if ok and info then n = n + 1; last[n], pos[n] = nm, m.pos[n] end
+		end
+	end
+	if n == 0 then return end
+	for i in pairs(KEEP) do last[i], pos[i] = m.last[i], m.pos[i] end
+	S.castLast, S.castPos = last, pos
+	if not next(S.toolPos or {}) and type(m.tool) == "table" then S.toolPos = m.tool end
+end
 local function sync(atPull)
 	if locked() or not build() then return end
 	local off = db().noCastClicks
 	local shownNow = rowShown()
+	if atPull and not shownNow and not off then pcall(recall) end
 	local fallback = atPull and not off and not shownNow and S.castLast and S.castPos
-	S.castPullFallback = fallback and true or false
+	S.castPullFallback = (fallback and S.castLast[1] and true) or (not shownNow and "none") or false
 	-- the last drawn row is kept whole: a shorter row must not leave an older row's spells behind in the slots after it
 	-- (28 Dec 2026: a curse showed twice after a pull built from such a mix)
-	if shownNow and not off then S.castLast, S.castPos = { [PROC] = S.castLast and S.castLast[PROC] }, { [PROC] = S.castPos and S.castPos[PROC] } end
+	if shownNow and not off then 
+		local l, p = {}, {}
+		for i in pairs(KEEP) do l[i], p[i] = S.castLast and S.castLast[i], S.castPos and S.castPos[i] end
+		S.castLast, S.castPos = l, p
+	end
 	S.toolPos = S.toolPos or {}
 	local tools = atPull and not off and UI.toolLabels and UI.toolLabels() or nil
 	for i = 1, SLOTS do
@@ -111,10 +143,10 @@ local function sync(atPull)
 			local w, h = tex:GetSize()
 			pos = { cx * k, cy * k, (w or 30) * k, (h or 30) * k }
 			if i > TOOL0 then S.toolPos[i] = pos end
-			if i <= 6 or i == PROC then S.castPos = S.castPos or {}; S.castLast = S.castLast or {}; S.castPos[i] = pos; S.castLast[i] = name end
+			if i <= 6 or KEEP[i] == name then S.castPos = S.castPos or {}; S.castLast = S.castLast or {}; S.castPos[i] = pos; S.castLast[i] = name end
 		elseif fallback and i <= 6 and S.castLast[i] and S.castPos[i] then
 			name, pos = S.castLast[i], S.castPos[i]
-		elseif atPull and not off and i == PROC and S.castLast and S.castPos and S.castLast[i] == "Shadow Bolt" and S.castPos[i] then
+		elseif atPull and not off and KEEP[i] and S.castLast and S.castPos and S.castLast[i] == KEEP[i] and S.castPos[i] then
 			name, pos = S.castLast[i], S.castPos[i]
 		elseif tools and i > TOOL0 and tools[i - TOOL0] and S.toolPos[i] then      -- its line was not on screen: the place it last had, for the demon he has now
 			name, pos = tools[i - TOOL0], S.toolPos[i]
@@ -135,8 +167,11 @@ local function sync(atPull)
 			b:Hide(); b.spell = nil; b:SetAttribute("spell", nil); b:SetAttribute("item", nil); b:SetAttribute("macrotext", nil)
 		end
 	end
+	if shownNow and not off then remember() end
 end
 UI.castSync = sync
+-- a fight in which no row button could be placed: the window says so instead of showing icons that do nothing
+function UI.castDead() return locked() and not db().noCastClicks and S.castLock ~= nil and #S.castLock == 0 end
 
 -- in a fight: nothing moves; a button shows its own icon only where the window no longer draws the same spell under it
 local function combatLook()
@@ -201,7 +236,7 @@ SlashCmdList.WFCAST = function(msg)
 	if msg == "off" then db().noCastClicks = true elseif msg == "on" then db().noCastClicks = nil end
 	pcall(sync)
 	if msg == "why" then
-		print(("|cff00ff00WoWFeed|r last pull: row %s; window moved back under the buttons %d times"):format(S.castPullFallback and "placed from the last drawn row (it was not on screen)" or "aimed where it was drawn", S.castPinMoves or 0))
+		print(("|cff00ff00WoWFeed|r last pull: row %s; window moved back under the buttons %d times"):format(S.castPullFallback == "none" and "had no buttons (nothing drawn yet to place them on)" or S.castPullFallback and "placed from the last drawn row (it was not on screen)" or "aimed where it was drawn", S.castPinMoves or 0))
 		return
 	end
 	print("|cff00ff00WoWFeed|r click-to-cast on the combo row: " .. (db().noCastClicks and "off (/wfcast on)" or "on (/wfcast off). Click = target, Shift-click = focus."))

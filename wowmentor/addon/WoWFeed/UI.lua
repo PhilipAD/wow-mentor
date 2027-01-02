@@ -5141,6 +5141,7 @@ local function buildCombo()
 		end
 		if combo.states then add({ type = "text", size = 10, muted = true, text = "[c=#f5c518]gold[/c] next  [c=#5fd35f]green[/c] on him  [c=#ff5a36]red[/c] cooldown" }) end
 		if combo.predict then add({ type = "text", size = 10, muted = true, text = combo.predict.sure and ("About " .. combo.predict.secs .. " sec (" .. combo.predict.from .. "): " .. ((combo.predict.len == "burst") and "burst it" or (combo.predict.len .. " fight"))) or ("Length not known yet for this one (" .. combo.predict.from .. " " .. combo.predict.secs .. " sec)") }) end
+		if UI.castDead and UI.castDead() then add({ type = "text", size = 11, text = "[c=#ff5a36]Clicks are off this fight: use your own bars.[/c]" }) end
 		for _, st in ipairs(combo.plan or {}) do
 			add({ type = "text", size = 11, muted = not st.now, text = (st.now and "[c=#f5c518]" or "[c=#9aa4b2]") .. st.name .. ":[/c] " .. st.text })
 		end
@@ -5968,7 +5969,7 @@ function UI.boardTick()
 		table.concat(aims, " "), S.boardTagErr and (" | " .. S.boardTagErr) or "")
 	do
 		local D = S.hitDiag
-		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | cast row at pull: " .. (S.castPullFallback == nil and "-" or S.castPullFallback and "from last drawn" or "drawn") .. ", window moved back " .. (S.castPinMoves or 0) .. ", repeated spells removed " .. (S.rowDupes or 0) .. ", DoTs found on by a refused cast " .. (S.bounceFixes or 0)) .. (" | DoTs: id-plate links %d, target rows merged %d, moved with the target %d, kept when its nameplate hid %d, cleared as ended %d, cleared as missed %d"):format(S.aliasN or 0, S.targetDupes or 0, S.dotStats.moved, S.dotStats.keptOnPlateLoss, S.dotStats.seenGone, S.dotStats.missed) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
+		S.boardDiag = S.boardDiag .. (" | hidden name taken: " .. (S.hiddenTook == nil and "not tried" or tostring(S.hiddenTook))) .. (" | cast row at pull: " .. (S.castPullFallback == nil and "-" or S.castPullFallback == "none" and "no buttons" or S.castPullFallback and "from last drawn" or "drawn") .. ", window moved back " .. (S.castPinMoves or 0) .. ", repeated spells removed " .. (S.rowDupes or 0) .. ", DoTs found on by a refused cast " .. (S.bounceFixes or 0)) .. (" | DoTs: id-plate links %d, target rows merged %d, moved with the target %d, kept when its nameplate hid %d, cleared as ended %d, cleared as missed %d"):format(S.aliasN or 0, S.targetDupes or 0, S.dotStats.moved, S.dotStats.keptOnPlateLoss, S.dotStats.seenGone, S.dotStats.missed) .. (" | click redirect: api %s, bound %d, rows bound %d of %d, lost and re-bound %d, Blizzard resets seen %d (put back %d, refused %d), refused now-and-then %d, hooks %d, pointer on a bound row: mouseover yes %d no %d%s"):format(
 			D.api == nil and "untested" or (D.api and "yes" or "NO"), D.bound, D.intactRows, D.rowsNow, D.lost, D.resets, D.rebound, D.resetRefused, D.refused, D.hooks, D.hoverYes, D.hoverNo, D.err and (", " .. D.err) or "")
 	end
 	-- as an event, because events reach the mentor in seconds while feed sections can lag by minutes in a dungeon
@@ -6615,7 +6616,7 @@ ticker:SetScript("OnEvent", function()
 end)
 
 -- which version is loaded, shown once in chat after every login or /reload (29 Dec 2026: a fix was tested on the version before it)
-UI.BUILD = "2 Jan a: demon buttons, plans"
+UI.BUILD = "2 Jan b: clicks after a reload"
 pcall(function()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(4, function() if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffWoWFeed|r loaded: " .. UI.BUILD) end end)
