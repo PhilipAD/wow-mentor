@@ -3,7 +3,7 @@
 // window laid on top of the game hides the strip on screen without hiding it from the bridge.
 //   stdin lines: "x y w h capW"  (pixels in the captured game window; capW = captured width in pixels)
 //                "R <base64>"    fallback only: one row of RGB pixels taken just below the strip, sent by the bridge
-// What the mask shows: the screen row directly below it, re-read 60 times a second (CGWindowListCreateImage of the windows underneath
+// What the mask shows: the screen row directly below it, re-read 20 times a second (60 until 2 Jan 2027: too much work for macOS's capture service) (CGWindowListCreateImage of the windows underneath
 // the mask) and stretched over it, so it blends into the picture even while the camera pans. When the screen cannot be read from this
 // process (no Screen Recording permission) it falls back to the bridge's row, and to black before that arrives.
 // Exits when stdin closes (the bridge died).
@@ -61,19 +61,40 @@ let windowImage: WindowImageFn? = {
     return unsafeBitCast(sym, to: WindowImageFn.self)
 }()
 var liveOK = 0                     // frames in a row for which the live read worked
+let cgQueue = DispatchQueue(label: "wowmask.cg")   // the screen read runs off the main thread: CGWindowListCreateImage can block ~30 s
+var cgBusy = false                 // a screen read is outstanding
+var cgDead = false                 // the live read is slow / impossible here: rows come from the bridge only
+// Sample the 1-px screen row directly below the mask and stretch it over the mask. Runs at most once at a time on a
+// background queue; the result is applied on the main thread only if it came back within 2 s, otherwise live reading is
+// switched off for good (the bridge keeps sending "R" rows, so the mask still shows the scene).
 func sampleBelow() {
+    if cgDead || cgBusy { return }
     let f = win.frame
     guard win.isVisible, f.height > 0, f.width > 0 else { return }
     let primaryH = NSScreen.screens.first?.frame.height ?? 0
     let src = CGRect(x: f.minX, y: primaryH - f.maxY + f.height, width: f.width, height: 1)
-    guard let fn = windowImage, let img = fn(src, 1 << 2, UInt32(win.windowNumber), 1 << 3)?.takeRetainedValue(),
-          img.width > 1, img.height > 0 else {
-        if liveOK > 0 { FileHandle.standardError.write("wowmask: screen read failed, using the bridge's row\n".data(using: .utf8)!) }
-        liveOK = 0; return
+    let wn = UInt32(win.windowNumber)
+    let started = CACurrentMediaTime()
+    cgBusy = true
+    cgQueue.async {
+        let img = windowImage?(src, 1 << 2, wn, 1 << 3)?.takeRetainedValue()
+        DispatchQueue.main.async {
+            cgBusy = false
+            let dt = CACurrentMediaTime() - started
+            if let img = img, img.width > 1, img.height > 0, dt < 2.0 {
+                if liveOK == 0 { FileHandle.standardError.write("wowmask: reading the screen directly\n".data(using: .utf8)!) }
+                liveOK = min(liveOK + 1, 1000)
+                CATransaction.begin(); CATransaction.setDisableActions(true); content.layer?.contents = img; CATransaction.commit()
+            } else {
+                if liveOK > 0 { FileHandle.standardError.write("wowmask: screen read failed, using the bridge's row\n".data(using: .utf8)!) }
+                liveOK = 0
+                if dt >= 2.0 && !cgDead {
+                    cgDead = true
+                    FileHandle.standardError.write("wowmask: screen read is slow, rows from the bridge only\n".data(using: .utf8)!)
+                }
+            }
+        }
     }
-    if liveOK == 0 { FileHandle.standardError.write("wowmask: reading the screen directly\n".data(using: .utf8)!) }
-    liveOK = min(liveOK + 1, 1000)
-    CATransaction.begin(); CATransaction.setDisableActions(true); content.layer?.contents = img; CATransaction.commit()
 }
 
 func place() {
@@ -107,7 +128,7 @@ reader.start()
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in place() }
-let live = Timer(timeInterval: 1.0 / 60.0, repeats: true) { _ in sampleBelow() }
+Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in place() }
+let live = Timer(timeInterval: 1.0 / 20.0, repeats: true) { _ in sampleBelow() }
 RunLoop.main.add(live, forMode: .common)
 app.run()

@@ -349,6 +349,8 @@ def _game_running(cap):
     except Exception:
         return False
 
+FRAME_S = 0.2      # seconds between captures: the addon shows each message for 0.5 s (WoWFeed.lua sendTick), so every one is still seen at least twice
+
 def frames(exit_fn=None, clock=time.time, sleep=time.sleep):
     cap = hostmod.get().capture
     wid = None; wid_t = 0.0; warned = 0.0; blind_since = None
@@ -373,7 +375,7 @@ def frames(exit_fn=None, clock=time.time, sleep=time.sleep):
             if t0 - warned > 30: warned = t0; print("could not capture the game window (%s)" % hostmod.get().text["capture_failed_hint"], flush=True)
             time.sleep(2); continue
         yield im
-        time.sleep(max(0, 0.1 - (time.time() - t0)))
+        time.sleep(max(0, FRAME_S - (time.time() - t0)))
 
 def mask_row(px, y, W, H):
     """One row of the scene just below the strip, as base64 RGB every 4th pixel, so the mask can copy it and vanish into the picture."""
